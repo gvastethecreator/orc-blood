@@ -1,0 +1,4 @@
+# Git on Windows would change the ends of lines: shell scripts don't run then, and no copy has its sum any more.
+* text=auto eol=lf
+# Many write below "Unreleased" at the same time: Git keeps the lines of both.
+CHANGELOG.md merge=union

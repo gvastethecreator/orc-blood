@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+cd "$(git rev-parse --show-toplevel)"
+# Git says once what is about to be pushed, and both have to hear it.
+refs=$(cat)
+printf "%s\n" "$refs" | node tools/check-copied.mjs --push
+printf "%s\n" "$refs" | node tools/guard.mjs --push --need-words
