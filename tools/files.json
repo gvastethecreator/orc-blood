@@ -30,6 +30,9 @@
   "vehicle/hill.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "vehicle/wall.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "wall-jump/chimney.gif": {"from": "made here", "licence": "MIT OR Apache-2.0", "large": "a clip of a few seconds that a pull request shows"},
+  "weather/blizzard.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "weather/rain-at-night.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "weather/storm.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "world-bars/upright.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "world-bars/wide.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
 }
