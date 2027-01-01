@@ -57,5 +57,8 @@
   "joint-jolts/four-moments.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "figure-parts/day.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "figure-parts/night.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
-  "figure-parts/haze.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
+  "figure-parts/haze.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "carry/front.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "carry/side.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "carry/step.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
 }
