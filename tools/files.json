@@ -60,5 +60,8 @@
   "figure-parts/haze.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "carry/front.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "carry/side.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
-  "carry/step.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
+  "carry/step.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "depth-of-field/sharp.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "depth-of-field/soft.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "depth-of-field/soft-painted.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
 }
