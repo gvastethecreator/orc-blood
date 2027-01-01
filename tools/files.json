@@ -63,5 +63,8 @@
   "carry/step.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "depth-of-field/sharp.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "depth-of-field/soft.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
-  "depth-of-field/soft-painted.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
+  "depth-of-field/soft-painted.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "cone-lights/one.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "cone-lights/three.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "cone-lights/mist.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
 }
