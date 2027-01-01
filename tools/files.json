@@ -66,5 +66,7 @@
   "depth-of-field/soft-painted.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "cone-lights/one.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "cone-lights/three.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
-  "cone-lights/mist.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
+  "cone-lights/mist.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "wall-mirrors/whole.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "wall-mirrors/cracked.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
 }
