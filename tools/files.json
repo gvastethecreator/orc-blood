@@ -69,5 +69,7 @@
   "cone-lights/mist.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "wall-mirrors/whole.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "wall-mirrors/cracked.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
-  "refracting-glass/all.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
+  "refracting-glass/all.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "soft-shadows/usual.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "soft-shadows/broad.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
 }
