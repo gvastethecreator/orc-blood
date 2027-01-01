@@ -76,5 +76,7 @@
   "pools/below.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "pools/pools.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
   "highlights/shapes.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
-  "highlights/thermal.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
+  "highlights/thermal.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "room-reflections/far.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"},
+  "room-reflections/walls.jpg": {"from": "made here", "licence": "MIT OR Apache-2.0"}
 }
