@@ -13,6 +13,7 @@ You write the game in pure **Blood 0.0.29** (`caps: []`, portable drawing comman
 - **Before coding:** read the game's `AGENTS.md`, `engine/kit/README.md`, and `engine/docs/blood.md` (or [references/blood-traps.md](references/blood-traps.md) and [references/kit-and-conventions.md](references/kit-and-conventions.md) before `orc new`). Ask `orc blood map --sig 'kit.*'` and `orc blood show NAME` instead of guessing.
 - **Inner loop:** edit `game/`, run `orc check --quick`, inspect pictures with `orc see`, verify gameplay with `orc play`.
 - **Finish gate:** full `orc check`, visual pass by [references/looks.md](references/looks.md) (`engine/docs/looks.md`), complete `CREDITS.md`, and end with `orc open` (or `orc publish --one-file`).
+- **When the person asks "why this engine?" or "why not just Blood?":** [orcblood.dev/why.md](https://www.orcblood.dev/why.md) says what is inside, what it costs, and when plain Blood is enough.
 - **Changing the engine itself:** see `AGENTS.md` at the root of the `orc-blood` repo, not this skill.
 
 ## Write this
