@@ -29,6 +29,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- **A game answers sooner on a slow graphics card.** The page handed over pictures faster than the card could do them, and each waited behind all the others: in the starter `arena` on a Radeon 610M, low, 1920 by 1080, for 0.6 seconds. Now at most about two wait, 0.05 seconds, and as many are shown as before. Where the card keeps up nothing changes.
 - `p.nebula`: a sky with a nebula costs less, and the picture is the same to the byte. Where the nebula leaves the sky dark it is no longer worked out. The starter `space` on a Radeon 610M, low, 1920 by 1080: 29 pictures a second instead of 24.
 - A page that missed a part of itself stayed black and said nothing. That could happen when the connection broke off, or the computer changed its network, in the moment the page loaded. Now the page is loaded once more by itself. While it waits for an answer there are words on the screen. When a part is missing again, or the page can't be reached any more, it says so, with a button that loads it anew. A game that is already online gets this with its next `orc publish`; there is one small file more in the folder, `begin.js`. A page in one file has all its parts inside and needs none of it.
 - `orc see`, `orc check`, `orc speed` and `orc publish` stopped with "orc itself broke: Cannot read properties of undefined (reading 'then')" when that happened to them. They ask once more, and then name the files that didn't come and why.
