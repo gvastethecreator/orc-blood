@@ -4,7 +4,7 @@ namespace plain
 
 priv const RINGS_LAYOUT: u32 = 6084
 priv const RINGS_GROUP: u32 = 6085
-priv const RINGS: u32 = 6086
+priv const RINGS_BUFFER: u32 = 6086
 priv const MOST_RINGS: u64 = 64
 /// How many there are, a box round them, and two times four numbers for each, as ripples.wgsl has it.
 priv const RINGS_BYTES: u64 = 2080
@@ -34,8 +34,8 @@ fn Painter.ringed(p: Painter, code: str) -> str {
 }
 fn Painter.prepare_rings(mut p: Painter) {
     p.out.layout(RINGS_LAYOUT, [.Uniform, .Uniform])
-    p.out.buffer(RINGS, RINGS_BYTES, render.UNIFORM)
-    p.out.group(RINGS_GROUP, RINGS_LAYOUT, [(.Uniform, FRAME), (.Uniform, RINGS)])
+    p.out.buffer(RINGS_BUFFER, RINGS_BYTES, render.UNIFORM)
+    p.out.group(RINGS_GROUP, RINGS_LAYOUT, [(.Uniform, FRAME), (.Uniform, RINGS_BUFFER)])
 }
 /// What the shaders of water have in their first place.
 fn Painter.water_layout(p: Painter) -> u32 { if p.ring_changes.is_empty() { FRAME_LAYOUT } else { RINGS_LAYOUT } }
@@ -60,6 +60,6 @@ fn Painter.send_rings(mut p: Painter, picture: kit.Picture) {
     p.ringing = count > 0
     let head = std.bytes.Bytes.new()
     let _ = put(mut head, [count.to_f32(), 0.0, 0.0, 0.0, low.x, low.z, high.x, high.z])
-    p.out.write_buffer(RINGS, 0, head.view_of())
-    if count > 0 { p.out.write_buffer(RINGS, 32, rows.view_of()) }
+    p.out.write_buffer(RINGS_BUFFER, 0, head.view_of())
+    if count > 0 { p.out.write_buffer(RINGS_BUFFER, 32, rows.view_of()) }
 }
