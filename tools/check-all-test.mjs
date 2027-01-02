@@ -25,6 +25,7 @@ test('list gives the commands in order, with no browser or snippets in fast mode
     'docs/check-snippets.mjs',
     'tools/guard-test.mjs',
     'tools/release-test.mjs',
+    'tools/name-gift-test.mjs',
     'tools/test-cli.mjs cli/tests/*.test.mjs',
     'tools/guard.mjs',
   ];
@@ -32,7 +33,7 @@ test('list gives the commands in order, with no browser or snippets in fast mode
     const r = run('--list', ...(fast ? ['--fast'] : []));
     assert.equal(r.status, 0, r.stderr);
     const got = r.stdout.trim().split(/\r?\n/).map(line => line.split('  node ')[1]);
-    assert.deepEqual(got, fast ? commands.filter((_, i) => i !== 2 && i !== 5) : commands);
+    assert.deepEqual(got, fast ? commands.filter((_, i) => i !== 2 && i !== 6) : commands);
   }
 });
 

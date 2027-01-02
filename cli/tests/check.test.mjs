@@ -323,3 +323,14 @@ test('orc check warns with one LOOK hint for heavy loaded .glb models, ignores u
     assert.deepEqual([...asked], []);
   } finally { noPlay.end(); }
 });
+
+test('what the engine tells the maker is a hint: once, with the place, and the game still passes', async () => {
+  const stats = (json) => ({ swap }) => swap('game/web.blood', '@export("orc_words")', `@export("orc_draw_stats")\npub fn c_draw_stats(_h: u64, mut out: [u8]) -> u32 {\n    copy_out(mut out, std.bytes.of_str(${JSON.stringify(JSON.stringify(json))}))\n}\n@export("orc_words")`);
+  const [told, odd] = await Promise.all([broken(stats({ hint: 'Something is drawn whole.' })), broken(stats({ hint: 7 }))]);
+  assert.equal(told.code, 0, JSON.stringify(told.json));
+  assert.equal(told.json.verdict, 'pass');
+  assert.deepEqual(told.json.hints.filter((h) => h.what === 'Something is drawn whole.').map((h) => h.where), ['the first picture']);
+  // anything but a sentence isn't what the contract says
+  assert.notEqual(odd.code, 0);
+  assert.match(JSON.stringify(odd.json), /orc_draw_stats\.hint/);
+});

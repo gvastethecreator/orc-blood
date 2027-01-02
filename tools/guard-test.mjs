@@ -80,6 +80,40 @@ try {
   { const q = repo({ 'a.md': 'x' }); q.env.GIT_COMMITTER_EMAIL = at('jo', 'home.example-company.com'); q.git('tag', '-a', 'v1', '-m', 'fine'); want('a tagger\'s address', q.run(), 1, 'hidden one'); }
   { const q = repo({ 'a.md': 'x' }); q.git('tag', '-a', 'v1', '-m', 'fine'); want('a good tag', q.run(), 0, '1 signed'); }
   { const q = repo({ 'a.md': 'x' }); q.git('branch', 'zorgblatt-things'); want('a branch\'s name', q.run(), 1, 'line 2 of the list'); }
+  // What was clean on one branch is searched on another as soon as anything is different there: its line in the list, its name, or what it is.
+  for (const [what, here, there, says] of [
+    ['whose line in the list is missing there', { 'a.md': 'No G' + 'PL-3.0 here.', ...listed('a.md', { mentions: 'says what we don\'t take' }) }, { 'tools/files.json': '{}' }, 'a licence we can\'t take'],
+    ['under a private name there', { 'a.md': 'x' }, { 'zorgblatt.md': 'x' }, 'line 2 of the list'], ['with one word more there', { 'a.md': 'fine' }, { 'a.md': 'fine, Q7x' }, 'line 4 of the list']]) for (const first of ['aa', 'zz']) {
+    const q = repo(here); q.git('switch', '-qc', first); for (const [n, c] of Object.entries(there)) { fs.mkdirSync(path.dirname(path.join(q.dir, n)), { recursive: true }); fs.writeFileSync(path.join(q.dir, n), c); } q.git('add', '-A'); q.git('commit', '-qm', 'b'); q.git('switch', '-q', 'main');
+    want(`a clean file, ${what}, ${first === 'aa' ? 'before' : 'behind'} the clean branch`, q.run('--need-words'), 1, says);
+  }
+  // And the same bytes in a place where they aren't allowed: another file, another branch, a name, a commit's words. Found each time, whatever was clean before it.
+  { const mail = at('old', 'company-x.com'), line = `by ${mail}`, fine = { 'm.md': line, ...listed('m.md', { addresses: [mail] }) }, side = (q, branch, name, text, message = 'b') => { q.git('switch', '-qc', branch); if (name) fs.writeFileSync(path.join(q.dir, name), text); q.git('add', '-A'); q.git('commit', '-q', '--allow-empty', '-m', message); q.git('switch', '-q', 'main'); };
+    for (const first of ['aa', 'zz']) for (const [what, args, says] of [['in another file', ['n.md', line], 'n.md:1: a mail address'], ['in a file without its line in the list', ['tools/files.json', '{}'], 'm.md:1: a mail address'], ['in a commit\'s words', [null, null, line], 'itself:'], ['as a name', [line, 'x'], 'name of']]) {
+      const q = repo(fine); want(`an allowed address, ${what}: clean at first`, q.all, 0); fs.rmSync(path.join(q.dir, '.git/guard-clean'), { force: true });
+      side(q, first, ...args); want(`an allowed address, and the same ${what} on a branch ${first}`, q.run('--need-words'), 1, says); want(`and once more, with its memory: ${what}, ${first}`, q.run('--need-words'), 1, says);
+      side(q, `${first}2`, 'z.md', 'fine'); want(`and with one branch more: ${what}, ${first}`, q.run('--need-words'), 1, says); }
+  }
+  // A number too large for JavaScript is a yes in the list, null is a no: one doesn't make the other clean, in the first run or in the second.
+  for (const [word, text, says] of [['large', 'x'.repeat(1100000), 'over 1 MB'], ['mentions', 'No G' + 'PL-3.0 here.', 'a licence we can\'t take']]) for (const yes of [true, false]) {
+    const line = (v) => JSON.stringify({ 'a.md': { from: 'made here', licence: 'MIT OR Apache-2.0', [word]: 'HERE' } }).replace('"HERE"', v), list = (v) => ({ 'tools/files.json': line(v) });
+    const q = repo({ 'a.md': text, ...list(yes ? '1e999' : 'null') }); q.git('switch', '-qc', 'b'); fs.writeFileSync(path.join(q.dir, 'tools/files.json'), line(yes ? 'null' : '1e999')); q.git('commit', '-qam', 'b'); if (yes) q.git('switch', '-q', 'main');
+    fs.rmSync(path.join(q.dir, '.git/guard-clean'), { force: true });
+    for (const run of ['first', 'second']) want(`${word}: 1e999 on ${yes ? 'main' : 'a branch'} and null on the other, ${run} run`, q.run('--need-words'), 1, says);
+  }
+  // And a text that is written like such a number isn't taken for one: where a picture comes from has to be a text.
+  for (const text of ['nInfinity', 'number Infinity', 'Infinity', 'null']) for (const yes of [true, false]) {
+    const line = (from) => JSON.stringify({ 'a.png': { from: 'HERE', licence: 'MIT' } }).replace('"HERE"', from), said = JSON.stringify(text);
+    const q = repo({ 'a.png': Buffer.from([0, 1]), 'THIRD-PARTY-NOTICES.md': 'a.png', 'tools/files.json': line(yes ? said : '1e999') }); q.git('switch', '-qc', 'b'); fs.writeFileSync(path.join(q.dir, 'tools/files.json'), line(yes ? '1e999' : said)); q.git('commit', '-qam', 'b'); if (yes) q.git('switch', '-q', 'main');
+    fs.rmSync(path.join(q.dir, '.git/guard-clean'), { force: true });
+    for (const run of ['first', 'second']) want(`from: "${text}" on ${yes ? 'main' : 'a branch'} and 1e999 on the other, ${run} run`, q.run('--need-words'), 1, 'not a kind of text file we know');
+  }
+  // Many branches with the same files take little longer than one.
+  { const q = repo(Object.fromEntries([1, 2, 3].map((n) => [`${n}.md`, 'a few fine words, and more of them\n'.repeat(25000 + n)]))), clean = () => fs.rmSync(path.join(q.dir, '.git/guard-clean'), { force: true });
+    clean(); const t0 = Date.now(); want('one branch with long texts', q.run('--need-words'), 0); const one = Date.now() - t0;
+    for (let i = 0; i < 40; i++) q.git('update-ref', `refs/heads/b${i}`, q.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', `b${i}`));
+    clean(); const t1 = Date.now(), r = q.run('--need-words'), many40 = Date.now() - t1; want('forty more branches with them', r, 0);
+    want(`the forty more are no longer work (${one} ms, then ${many40} ms)`, { status: many40 < one * 10 ? 0 : 1, stdout: '', stderr: '' }, 0); }
   { const q = repo({ 'a.md': 'x' }); q.git('switch', '-qc', 'other'); fs.writeFileSync(path.join(q.dir, 'b.md'), 'zorgblatt'); q.git('add', 'b.md'); q.git('commit', '-qm', 'b'); q.git('switch', '-q', 'main'); want('a file on another branch', q.run(), 1, 'line 2 of the list'); }
   { const q = repo({ 'a.md': 'x' }); q.git('notes', 'add', '-m', 'fine'); want('Git notes', q.run(), 1, 'Git notes'); }
   { const q = repo({ 'a.md': 'x' }), raw = q.git('cat-file', 'commit', 'HEAD').split('\n'), i = raw.findIndex((l) => l.startsWith('committer')) + 1;
@@ -224,6 +258,40 @@ try {
   built('a phrase over two lines between other bytes', { 'a.wasm': Buffer.from('\0\x01red\nfox\0') }, 1, 'line 5 of the list');
   // found before those, and still
   built('a phrase with blank lines and an indent', { 'a.wasm': Buffer.from('\0\x01secret\r\n\r\n\r\n castle\0') }, 1, 'line 1 of the list');
+  // A page of `orc publish --one-file`: each file is opened, and in its letters every word counts (1 January 2027).
+  {
+    const page = (bytes, { packed = true, name = 'a.glb', letters = bytes.toString('base64'), end = '</script>' } = {}) => ({ 'index.html': `<p>fine</p>\n<script type="text/plain" data-file="${name}"${packed ? ' data-packed' : ''}>${letters}${end}\n` });
+    // Not packed any smaller, so that these letters stand in the page as they are: behind 15 bytes, and three bytes are four letters.
+    const spelt = (letters) => zlib.gzipSync(Buffer.from(letters, 'base64'), { level: 0 }), by = spelt('AAA/Q7x+AAAA'), whole = (b) => b.toString('base64');
+    if (!whole(by).includes('/Q7x+') || Buffer.from('AAA/Q7x+AAAA', 'base64').includes('Q7x')) throw Error('the short word has to stand in the letters alone');
+    built('one-file page: a short word in the letters of a packed file', page(by), 1, 'line 4 of the list');
+    // Each file as what its name says, and none that the guard passes by without a word (the second reader, 1 January 2027).
+    const shut = 'a file in the page that the guard can\'t open', fine = Buffer.from('fine\n').toString('base64');
+    for (const packed of [true, false]) for (const [what, name, text, code, says] of [['a word only for texts, in a text', 'assets/a.json', '"q8y"', 1, 'line 6 of the list'], ['a word only for texts, in no text', 'assets/a.bin', '"q8y"', 0, ''], ['a word in a file with > in its name', 'assets/a>b.json', 'zorgblatt', 1, 'line 2 of the list'], ['a word in a file with < in its name', 'assets/a<b.json', 'zorgblatt', 1, 'line 2 of the list'], ['a word only for texts, & in the name', 'a&amp;b.json', 'q8y', 1, 'line 6 of the list']])
+      built(`one-file page: ${what}, ${packed ? 'packed' : 'not packed'}`, page(packed ? zlib.gzipSync(text) : Buffer.from(text), { name, packed }), code, says);
+    for (const [what, tag] of [['a line end in the letters', `<script type="text/plain" data-file="a">${fine.slice(0, 4)}\n${fine.slice(4)}</script>`], ['no = at the end', `<script type="text/plain" data-file="a">${fine.replace(/=+$/, '')}</script>`], ['another order', `<script data-file="a" type="text/plain">${fine}</script>`], ['single quotes', `<script type='text/plain' data-file='a'>${fine}</script>`],
+      ['a mark with a value', `<script type="text/plain" data-file="a" data-packed="">${fine}</script>`], ['capitals', `<SCRIPT type="text/plain" DATA-FILE="a">${fine}</SCRIPT>`], ['a > in another attribute', `<script title=">" data-file="a">${fine}</script>`], ['a quote that isn\'t one', `<script title=x" data-file=a>${fine}</script>`], ['over two lines', `<script\n data-file="a">${fine}</script>`], ['no end', `<script type="text/plain" data-file="a">${fine}`]]) built(`one-file page, written another way: ${what}`, { 'index.html': `<p>fine</p>\n${tag}\n` }, 1, shut);
+    for (const n of ['game.htm', 'game.HTML', 'game.Htm']) { built(`one-file page called ${n}: a word in a packed file`, { [n]: page(zlib.gzipSync('zorgblatt'))['index.html'] }, 1, 'line 2 of the list'); built(`one-file page called ${n}: written another way`, { [n]: `<script data-file="a">${fine}</script>` }, 1, shut); built(`one-file page called ${n}: clean`, { [n]: page(zlib.gzipSync('fine'))['index.html'] }, 0); }
+    built('a word only for texts, in a .JSON', { 'a.JSON': 'q8y' }, 1, 'line 6 of the list'); built('a word only for texts, in a .JSON in a page', page(zlib.gzipSync('q8y'), { name: 'a.JSON' }), 1, 'line 6 of the list');
+    { const zero = 'a page with a zero byte in it', whole = page(zlib.gzipSync('zorgblatt'))['index.html'];
+      for (const [what, bytes] of [['at its end', `${whole}\0`], ['in a comment', `<!-- \0 -->${whole}`], ['and nothing else wrong', '<p>fine</p>\0'], ['two bytes a letter', Buffer.from(`\ufeff${whole}`, 'utf16le')], ['two bytes a letter, the other way', swap(`\ufeff${whole}`)]]) for (const n of ['index.html', 'a.HTM']) built(`a page with a zero byte called ${n}: ${what}`, { [n]: bytes }, 1, zero);
+      built('a page with a zero byte in a page', page(zlib.gzipSync('<p>fine</p>\0'), { name: 'b.html' }), 1, zero); built('a zero byte in a file that is no page', { 'a.bin': '<p>fine</p>\0' }, 0); }
+    both('a .htm in a repo still needs its line in the list', { 'a.htm': 'fine\n' }, 1, 'not a kind of text file we know');
+    built('a page that only speaks of such files', { 'index.html': '<script>for (const e of document.querySelectorAll("script[data-file]")) e.remove();</script>\n' }, 0);
+    // Five letters, with the capitals as chance has them, and as somebody writes them. A list of its own, for no word above has five.
+    { const five = (name, letters, code, more = {}) => { const d = fs.mkdtempSync(path.join(base, 'f')); fs.mkdirSync(path.join(d, 'out')); fs.writeFileSync(path.join(d, 'out/index.html'), page(more.bytes ?? spelt(letters), more)['index.html']);
+        want(`one-file page, five letters: ${name}`, spawnSync('node', [guard, '--built', path.join(d, 'out')], { cwd: r.dir, env: { ...r.env, ORC_BLOOD_PRIVATE_WORDS: 'zorgb' }, encoding: 'utf8' }), code, code ? 'line 1 of the list' : ''); };
+      five('capitals as chance has them', 'AAA/zOrGb/AA', 1); five('small ones', 'AAA/zorgb/AA', 1); five('a capital in front', 'AAA/Zorgb/AA', 1); five('capitals only', 'AAA/ZORGB/AA', 1);
+      five('as chance has them, in a file that isn\'t packed', 'AAA/zOrGb/AA', 1, { packed: false }); five('as chance has them, in what is packed', '', 1, { bytes: zlib.gzipSync('a zOrGb b') }); five('as chance has them, beside the letters', 'AAAA', 1, { end: '</script> zOrGb' }); }
+    built('one-file page: clean, packed and not', { ...page(zlib.gzipSync('fine\n')), ...Object.fromEntries(Object.entries(page(Buffer.from('fine\n'), { packed: false })).map(([, c]) => ['b.html', c])) }, 0);
+    for (const [what, file, says] of [['a longer word in a packed file', page(zlib.gzipSync('zorgblatt')), 'line 2 of the list'], ['a short word in a packed file', page(zlib.gzipSync('Q7x\n')), 'line 4 of the list'], ['a word in a file packed twice', page(zlib.gzipSync(zlib.gzipSync('zorgblatt'))), 'line 2 of the list'],
+      ['a mail address in a packed file', page(zlib.gzipSync(`by ${at('jo', 'x.de')}\n`))], ['a folder in a packed file', page(zlib.gzipSync(folder)), 'a folder of somebody'], ['a key in a packed file', page(zlib.gzipSync(key))],
+      ['a longer word in a file that isn\'t packed', page(Buffer.from('zorgblatt'), { packed: false }), 'line 2 of the list'], ['a short word in a file that isn\'t packed', page(Buffer.from('Q7x\n'), { packed: false }), 'line 4 of the list'], ['a word in a packed file that isn\'t called so', page(zlib.gzipSync('zorgblatt'), { packed: false }), 'line 2 of the list'],
+      ['a longer word in the letters', page(spelt('AAA/zorgblatt/AA')), 'line 2 of the list'], ['a short word in the letters of a file that isn\'t packed', page(Buffer.from('AAA/Q7x+AAAA', 'base64'), { packed: false }), 'line 4 of the list'], ['a short word in the letters of a packed file that isn\'t called so', page(by, { packed: false }), 'line 4 of the list'],
+      ['a short word in letters that are no gzip file', page(Buffer.from('AAA/Q7x+AAAA', 'base64')), 'line 4 of the list'], ['a short word in letters with something behind the file', page(Buffer.concat([by, Buffer.alloc(3)])), 'line 4 of the list'], ['a short word in letters without an end', page(by, { end: '' }), 'line 4 of the list'],
+      ['a short word in the letters of a file with a name in its head', page((() => { const b = Buffer.concat([by.subarray(0, 10), Buffer.from('ab\0'), by.subarray(10)]); b[3] = 8; return b; })()), 'line 4 of the list'], ['a short word beside the letters', page(by, { end: '</script> Q7x' }), 'line 4 of the list'], ['a short word as the file\'s name', page(by, { name: 'Q7x' }), 'line 4 of the list'],
+      ['a packed file whose sum is wrong', page((() => { const b = Buffer.from(by); b[b.length - 8] ^= 1; return b; })()), 'can\'t be opened']]) built(`one-file page: ${what}`, file, 1, says);
+  }
   built('a phrase with a bit between', { 'a.gz': zlib.gzipSync('my secret\nab\ncastle\n') }, 1, 'line 1 of the list');
   built('what only looks like a short one', { 'a.wasm': Buffer.from('\0aQ7xb\0q7x\0\x04Q7xb\0\x05Q7\0x\0') }, 0);
   // a list or notices that change count for files that don't
@@ -509,6 +577,15 @@ try {
     }
     found('a short word in a model: a name', 'a.glb', glb({ name: 'Q7x' })); found('between its parts', 'a.glb', glb({ gap: short })); found('in a part nobody knows', 'a.glb', glb({ chunks: [['quux', short]] })); found('behind its end', 'a.glb', glb({ after: short }), odd);
     found('beside the corners, where nothing is read', 'a.glb', glb({ stride: 16, corner: (() => { const b = Buffer.alloc(800); short.copy(b, 11); return b; })(), index: Buffer.alloc(600) }));
+    // The same as a file in a page of `orc publish --one-file`, not packed: it is opened, and its letters count.
+    {
+      const page = (b, more = '') => `<script type="text/plain" data-file="a.glb">${b.toString('base64')}</script>${more}\n`, here = '/Q7x+';
+      const by = [0, 1, 2].map((n) => glb({ corner: corners(Buffer.from('AAA/Q7x+AAAA', 'base64'), 300 + n) })).find((b) => b.toString('base64').includes(here));
+      if (!by) throw Error('the short word has to stand in the letters');
+      passes('one-file page: a clean model', 'index.html', page(glb({ corner: corners(Buffer.alloc(8)) }))); found('one-file page: a short word in the letters of a whole model', 'index.html', page(by));
+      found('one-file page: a short word inside a model', 'index.html', page(glb({ name: 'Q7x' }))); found('one-file page: a longer word inside a model', 'index.html', page(glb({ name: 'zorgblatt' })), 'line 2 of the list');
+      found('one-file page: a short word in the letters of a model cut short', 'index.html', page(by.subarray(0, -3))); found('one-file page: a short word in the letters of a model with something behind it', 'index.html', page(Buffer.concat([by, Buffer.alloc(3)]))); found('one-file page: a short word beside a model', 'index.html', page(by, ' Q7x'));
+    }
     passes('corners with room between them', 'a.glb', glb({ stride: 16, corner: Buffer.alloc(800), index: Buffer.alloc(600) }));
     found('a longer word, half in the triangles and half in the corners', 'a.glb', glb({ index: (() => { const b = Buffer.alloc(600); long.copy(b, 596, 0, 4); return b; })(), corner: corners(long.subarray(4), 0) }), 'line 2 of the list');
     // What calls itself numbers and is a text (the second review, 27 December 2026). `more` is a further list of numbers.
@@ -529,10 +606,75 @@ try {
       found('a joined phrase in a shape key', 'a.glb', glb(key({ put: Buffer.from('Wq4K\0\0@') })), 'line 8 of the list');
       // Nobody else may use its bytes, and a text with two bytes a letter isn't a movement.
       found('a short word in a shape key, two bytes a letter', 'a.glb', glb(key({ put: Buffer.from('\0Q7x\0', 'utf16le'), where: 300 })));
-      for (const [what, also] of [['that is a remark, too', (j) => { j.meshes[0].primitives[0].attributes._COMMENT = 2; }], ['that turns, too', (j) => { j.animations = [{ samplers: [{ input: 0, output: 2 }] }]; }], ['whose piece has another reader', (j) => { j.accessors.push({ bufferView: 3, componentType: 5121, type: 'SCALAR', count: 9 }); }], ['that is something else in another shape', (j) => { j.meshes[0].primitives[0].targets.push({ _SECRET: 2 }); }]]) { const k = key(); found(`a short word in a shape key ${what}`, 'a.glb', glb({ ...k, change: (j) => { k.change(j); also(j); } })); }
+      for (const [what, also] of [['that is a remark, too', (j) => { j.meshes[0].primitives[0].attributes._COMMENT = 2; }], ['that is a remark, named as a text', (j) => { j.meshes[0].primitives[0].attributes._COMMENT = '2'; }], ['that turns, named as a text', (j) => { j.animations = [{ samplers: [{ input: 0, output: '2' }] }]; }],
+        ['whose piece has another reader, named as a text', (j) => { j.accessors.push({ bufferView: '3', componentType: 5121, type: 'SCALAR', count: 9 }); }], ['that is something else in another shape, named as a text', (j) => { j.meshes[0].primitives[0].targets.push({ _SECRET: '2' }); }], ['that turns, too', (j) => { j.animations = [{ samplers: [{ input: 0, output: 2 }] }]; }], ['whose piece has another reader', (j) => { j.accessors.push({ bufferView: 3, componentType: 5121, type: 'SCALAR', count: 9 }); }], ['that is something else in another shape', (j) => { j.meshes[0].primitives[0].targets.push({ _SECRET: 2 }); }]]) { const k = key(); found(`a short word in a shape key ${what}`, 'a.glb', glb({ ...k, change: (j) => { k.change(j); also(j); } })); }
       const wider = Buffer.alloc(CORNERS * 20); wider.write('\0Q7x\0\0@', 313, 'latin1');
       found('a short word between the corners, and a shape key over it', 'a.glb', glb({ corner: wider, stride: 20, index: Buffer.alloc(600), change: (j) => { j.bufferViews.push({ buffer: 0, byteOffset: j.bufferViews[2].byteOffset, byteLength: CORNERS * 12 }); j.accessors.push({ bufferView: 3, componentType: 5126, type: 'VEC3', count: CORNERS }); j.meshes[0].primitives[0].targets = [{ POSITION: 2 }]; } }));
       found('a short word behind a shape key', 'a.glb', glb({ ...key(), extra: Buffer.concat([corners(), short]) }));
+    }
+    // How bones turn in a movement: the word lies in the number 0.2424.
+    {
+      const STEPS = 400, chance = Buffer.from('Q7x>', 'latin1'), at = 16 * 77;
+      const turn = ({ put = chance, where = at, rest = true, steps = STEPS, a = {}, view = {}, path = 'rotation', how, names = {}, raw = () => {}, also = () => {} } = {}) => {
+        const turned = Buffer.alloc(steps * 16); for (let i = 0; i < steps; i++) turned.writeFloatLE(1, i * 16 + 12);
+        put.copy(turned, where);
+        if (rest) { const x = turned.readFloatLE(at); turned.writeFloatLE(Math.sqrt(1 - x * x), at + 12); }
+        raw(turned);
+        const time = Buffer.alloc(STEPS * 4); for (let i = 0; i < STEPS; i++) time.writeFloatLE(i / 30, i * 4);
+        return { corner: corners(Buffer.alloc(8)), index: Buffer.alloc(600), extra: Buffer.concat([turned, time]), change: (j) => {
+          const from = j.bufferViews[3].byteOffset; j.bufferViews[3].byteLength = turned.length; j.bufferViews.push({ buffer: 0, byteOffset: from + turned.length, byteLength: time.length });
+          j.accessors.push({ bufferView: 3, componentType: 5126, type: 'VEC4', count: steps, ...a }, { bufferView: 4, componentType: 5126, type: 'SCALAR', count: STEPS }); Object.assign(j.bufferViews[3], view);
+          j.nodes = [{ name: names.bone ?? 'arm' }]; j.animations = [{ name: names.move ?? 'Wave', samplers: [{ input: 3, output: 2, ...(how && { interpolation: how }) }], channels: [{ sampler: 0, target: { node: 0, path } }] }]; also(j); } };
+      };
+      passes('chance in how a bone turns', 'a.glb', glb(turn())); passes('and step by step', 'a.glb', glb(turn({ how: 'STEP' })));
+      passes('and in two movements that share it', 'a.glb', glb(turn({ also: (j) => j.animations.push(structuredClone(j.animations[0])) })));
+      for (const [what, names] of [['the name of a movement', { move: 'Q7x' }], ['the name of a bone', { bone: 'Q7x' }], ['a name, as a part of it', { move: 'Wave Q7x 2' }]]) found(`a short word that turns by chance and is also ${what}`, 'a.glb', glb(turn({ names })));
+      found('a longer name of a bone', 'a.glb', glb(turn({ names: { bone: 'zorgblatt' } })), 'line 2 of the list'); found('a short word in a remark of the model', 'a.glb', glb(turn({ also: (j) => { j.extras = { by: 'Q7x' }; } })));
+      for (const [what, put, says] of [['a longer word', long, 'line 2 of the list'], ['a longer word, two bytes a letter', Buffer.from('zorgblatt', 'utf16le'), 'line 2 of the list'], ['an address in plain letters', real, 'a mail address'], ['a folder', Buffer.from(folder), 'a folder of somebody'], ['a text', text]]) found(`${what} in how a bone turns`, 'a.glb', glb(turn({ put, rest: false })), says);
+      for (const [what, o] of [['not as long as 1', { rest: false, put: Buffer.from('Q7x>\0\0\0\0\0\0\0\0\0\0\0\0', 'latin1') }], ['how it moves', { path: 'translation' }], ['how it grows', { path: 'scale' }], ['how a shape comes', { path: 'weights' }], ['with curves between', { how: 'CUBICSPLINE' }], ['of fewer steps than times', { steps: STEPS - 1 }], ['of whole numbers', { a: { componentType: 5125 } }], ['of four bytes', { a: { componentType: 5121 } }], ['that is patched', { a: { sparse: { count: 0 } } }],
+        ['that is packed', { view: { extensions: { EXT_meshopt_compression: {} } } }], ['that no bone uses', { also: (j) => { j.animations[0].channels = []; } }], ['that no movement uses', { also: (j) => { delete j.animations; } }], ['that also says how it moves', { also: (j) => j.animations[0].channels.push({ sampler: 0, target: { node: 0, path: 'translation' } }) }],
+        ['that is a remark, too', { also: (j) => { j.meshes[0].primitives[0].attributes._COMMENT = 2; } }], ['that is a shape, too', { also: (j) => { j.meshes[0].primitives[0].targets = [{ _SECRET: 2 }]; } }], ['whose piece has another reader', { also: (j) => j.accessors.push({ bufferView: 3, componentType: 5121, type: 'SCALAR', count: 9 }) }], ['whose piece lies under another', { also: (j) => j.bufferViews.push({ buffer: 0, byteOffset: j.bufferViews[3].byteOffset + 16, byteLength: 64 }) }]])
+        built(`a short word in how a bone turns, ${what}`, { 'a.glb': glb(turn(o)) }, 1, '');
+      // Half in the turns and half beside them: the piece before them ends with the word's first letter, the one behind begins with its last.
+      found('a short word that begins before the turns and ends in them', 'a.glb', glb({ ...turn({ put: Buffer.alloc(4), rest: false, raw: (b) => { b.write('7x\0>', 0, 'latin1'); b.writeFloatLE(Math.sqrt(1 - b.readFloatLE(0) ** 2), 12); } }), corner: corners(Buffer.from('Q'), CORNERS * 12 - 1) }));
+      { const t = turn({ put: Buffer.alloc(4), rest: false, raw: (b) => { b.writeFloatLE(1, STEPS * 16 - 16); b.write('\0\0Q7', STEPS * 16 - 4, 'latin1'); } }); t.extra.write('x', STEPS * 16, 'latin1'); found('and one that begins in them and ends behind', 'a.glb', glb(t)); }
+      found('a short word in how a bone turns, beside a way that names its numbers as a text', 'a.glb', glb(turn({ also: (j) => j.animations[0].channels.push({ sampler: '0', target: { node: 0, path: 'translation' } }) })));
+      for (const [what, x] of [['numbers', { numbers: 2 }], ['numbers, as a text', { numbers: '2' }], ['piece', { deep: [{ piece: 3 }] }]]) found(`a short word in how a bone turns, where an extension names its ${what}`, 'a.glb', glb(turn({ also: (j) => { j.extensions = { SOME_own: x }; } })));
+      found('a short word in how a bone turns, where a remark names its numbers', 'a.glb', glb(turn({ also: (j) => { j.extras = { numbers: 2 }; } })));
+      found('a short word in how a bone turns, where another movement names them as a text', 'a.glb', glb(turn({ also: (j) => { const m = structuredClone(j.animations[0]); m.samplers[0].output = '2'; m.channels[0].target.path = 'translation'; j.animations.push(m); } })));
+      found('a short word in how a bone turns, where another reader names the piece as a text', 'a.glb', glb(turn({ also: (j) => j.accessors.push({ bufferView: '3', componentType: 5121, type: 'SCALAR', count: 9 }) })));
+      // Addresses so short that they are turns, too: the fourth number makes each as long as 1.
+      found('the shortest address, in how a bone turns', 'a.glb', glb(turn({ put: Buffer.alloc(4), rest: false, raw: (b) => { b.write(`${['j', 'm.com'].join('@')}>`, 64, 'latin1'); b.writeFloatLE(0, 72); b.writeFloatLE(Math.sqrt(1 - b.readFloatLE(68) ** 2), 76); } })), 'a mail address');
+      { const all = ['j', '1-1-1-1-1-1.com'].join('@'), t = turn({ put: Buffer.alloc(4), rest: false, raw: (b) => { b.writeFloatLE(1, STEPS * 16 - 16); b.write(all.slice(0, 12), STEPS * 16 - 12, 'latin1'); } }); t.extra.write(all.slice(12), STEPS * 16, 'latin1'); found('and one that begins in them and ends behind', 'a.glb', glb(t), 'a mail address'); }
+      // The same where a page or a program would read one: the piece is given as bytes of three numbers, and the fourth makes them as long as 1.
+      for (const [what, text] of [['with its sign as a number', ['j', 'm.com>'].join('&#64;')], ['with its dot as a number', ['j', '0&#46;de>?'].join('@')], ['with a letter beyond English', ['00\u00f6', 'm0.com>'].join('@')], ['with such a letter behind its sign', ['0j', '0\u00f60.com>'].join('@')], ['that ends in such letters', ['0j', '00.\u03b4\u03b5>?'].join('@')], ['with its sign coded as in an address', ['0j0', 'm.com>'].join('%40')],]) {
+        const put = Buffer.from(text), three = [0, 4, 8].map((i) => put.readFloatLE(i));
+        want(`the shortest address ${what} fits into turns`, { status: put.length === 12 && three.every((x) => Math.abs(x) >= 1e-30 && Math.abs(x) < 1) ? 0 : 1, stdout: three.join(' '), stderr: '' }, 0);
+        found(`the shortest address ${what}, in how a bone turns`, 'a.glb', glb(turn({ put: Buffer.alloc(4), rest: false, raw: (b) => { put.copy(b, 64); b.writeFloatLE(Math.sqrt(1 - Math.hypot(...three) ** 2), 76); } })), 'a mail address');
+      }
+      passes('and with an extension that names others', 'a.glb', glb(turn({ also: (j) => { j.extensions = { SOME_own: { numbers: 77 } }; } })));
+      found('a joined phrase in how a bone turns', 'a.glb', glb(turn({ put: Buffer.from('Wq4K', 'latin1'), rest: false })), 'line 8 of the list');
+      found('a short word behind it', 'a.glb', glb((() => { const t = turn(); return { ...t, extra: Buffer.concat([t.extra, short]) }; })()));
+    }
+    // Letters written as their numbers, as many programs save them.
+    {
+      const four = (s, only = /./u) => [...s].map((c) => (only.test(c) ? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}` : c)).join(''), two = (s) => [...s].map((c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`).join('');
+      const per = (s) => [...Buffer.from(s)].map((b) => `%${b.toString(16).padStart(2, '0').toUpperCase()}`).join(''), beyond = /[^\0-\x7f]/, two2 = (s) => [...Buffer.from(s)].map((b) => (b > 127 ? `\\x${b.toString(16)}` : String.fromCharCode(b))).join(''), eight = (s, only) => [...s].map((c) => (only.test(c) ? [...Buffer.from(c)].map((b) => `\\${b.toString(8).padStart(3, '0')}`).join('') : c)).join(''), j = (s) => `{ "by": "${s}" }\n`;
+      for (const [what, text, says] of [['beyond English, as JSON is often saved', four('z\u00f6rgbl\u00e4tt', beyond), 'line 3 of the list'], ['all of them', four('zorgblatt'), 'line 2 of the list'], ['one of them', four('zorgblatt', /g/), 'line 2 of the list'], ['in capitals', four('zorgblatt', /o/).replace('6f', '6F'), 'line 2 of the list'],
+        ['a short word', four('Q7x', /7/), 'line 4 of the list'], ['a phrase', `red${four(' ')}fox`, 'line 5 of the list'], ['with brackets', 'zorgbl\\u{61}tt', 'line 2 of the list'], ['by two', two('zorgblatt'), 'line 2 of the list'], ['as in an address of a page', per('z\u00f6rgbl\u00e4tt'), 'line 3 of the list'], ['in an old address of a page', 'z%F6rgbl%E4tt', 'line 3 of the list'],
+        ['packed twice', four('zorgblatt', /g/).replaceAll('\\', '\\\\'), 'line 2 of the list'], ['in an address, packed twice', per('zorgblatt').replaceAll('%', '%25'), 'line 2 of the list'], ['in two ways at once', `zor${four('g')}bl%61t&#116;`, 'line 2 of the list'], ['a mail address', String(real).replace(/\0/g, '').replace('@', four('@')), 'a mail address'], ['a folder', folder.replaceAll('/', '\\/'), 'a folder of somebody'],
+        ['as two bytes a letter', two2('z\u00f6rgbl\u00e4tt'), 'line 3 of the list'], ['as Git writes a name', eight('z\u00f6rgbl\u00e4tt', /[^\0-\x7f]/), 'line 3 of the list'], ['all of them by eight', eight('zorgblatt', /./), 'line 2 of the list'],
+        ['in the long way', 'z\\U000000f6rgbl\\U000000e4tt', 'line 3 of the list'], ['by their names on a page', 'z&ouml;rgbl&auml;tt', 'line 3 of the list'], ['a coded name of one', 'z\\u0026ouml;rgbl&auml;tt', 'line 3 of the list'],
+        ['a short word behind a line end', 'fine\\nQ7x', 'line 4 of the list'], ['a short word behind a tab', 'fine\\tQ7x', 'line 4 of the list'], ['behind a backslash that begins like a line end', `C:\\\\n${four('z')}orgblatt`, 'line 2 of the list']]) {
+        for (const name of ['a.json', 'a.js', 'a.md', 'a.html', 'a.blood']) found(`letters as numbers, ${what}: ${name}`, name, Buffer.from(j(text)), says);
+        found(`letters as numbers, ${what}: a model's first part`, 'a.glb', (() => { const mark = 'K'.repeat(text.length), b = glb({ corner: corners(Buffer.alloc(8)), index: Buffer.alloc(600), name: mark }); b.write(text, b.indexOf(mark), 'latin1'); return b; })(), says);
+      }
+      for (const [what, text] of [['of a harmless word', four('caf\u00e9')], ['that are none', '\\u{ffffff} \\u12 \\xg1 %zz 100% \\q'], ['in a path', 'C:\\\\new\\\\table'], ['by names of other letters', 'caf&eacute; &AElig;r&oslash; &notone; &xuml;'], ['of other bytes', '\\303\\251t\\303\\251 \\9 \\400 \\U00110000'], ['of a package', 'https://example.com/%40scope%2Fname']]) for (const name of ['a.json', 'a.js']) passes(`letters as numbers, ${what}: ${name}`, name, Buffer.from(j(text)));
+    }
+    // A long row of one sign, each of which could begin a letter. Tried from each sign of the row it would take ages; this takes a moment.
+    for (const [what, row] of [['backslashes', '\\'], ['percent signs', '%'], ['coded backslashes', '\\x5c'], ['packed percent signs', '%25'], ['beginnings', '\\u{0'], ['ands', '&#0']]) {
+      const from = Date.now(); passes(`a long row of ${what}`, 'a.json', Buffer.from(`{ "by": "${row.repeat(400000)}" }\n`));
+      const took = Date.now() - from; want(`a long row of ${what} is read in a moment (${took} ms)`, { status: took < 20000 ? 0 : 1, stdout: '', stderr: '' }, 0);
     }
     found('a text in what a shape turns into', 'a.glb', glb({ ...more(null, { componentType: 5126, type: 'VEC3' }), change: (j) => { j.accessors.push({ bufferView: 3, componentType: 5121, type: 'SCALAR', count: CORNERS }); j.meshes[0].primitives[0].targets = [{ _SECRET: 2, POSITION: 2 }]; } }));
     found('a text in an own kind of numbers, and no corners', 'a.glb', glb({ change: (j) => { j.accessors = [{ bufferView: 1, componentType: 5121, type: 'SCALAR', count: 600 }]; j.meshes[0].primitives = [{ attributes: { _COMMENT: 0 } }]; } }));

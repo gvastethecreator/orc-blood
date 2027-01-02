@@ -71,3 +71,16 @@ test "homing starts upright and carries the last turn into the next step" {
         assert m.seen_turn(1.0).apply(UP).dot(last.apply(UP)) > 0.999
     }
 }
+
+test "homing: a missile that has hit stands still, also between two steps" {
+    let m = missile(Vec3 {}, AHEAD, 60.0, 3.0, 0)
+    let wall = [block(AHEAD.times(3.0), vec3(6.0, 6.0, 0.2))]
+    for _ in 0..30u32 { if m.active { let _ = m.step(.Some(vec3(2.0, 0.0, -3.0)), wall, 0.1) } }
+    assert !m.active && !m.expired
+    // the game goes on and leaves it in the wall
+    for _ in 0..3u32 { let _ = m.step(.None, wall, 0.1) }
+    for between in [0.0f32, 0.25, 0.5, 1.0] {
+        assert m.seen_at(between) == m.at
+        assert m.seen_turn(between).apply(AHEAD).far_from(m.seen_turn(1.0).apply(AHEAD)) < 0.0001
+    }
+}

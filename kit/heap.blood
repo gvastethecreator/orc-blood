@@ -589,9 +589,9 @@ pub fn Heap.lay_floor(mut h: Heap, y: Option<f32>) {
     h.floor = y
     for b in 1..h.bodies.len() { h.wake(b.to_u32()) }
 }
-/// How it moves from now on: metres a second and radians a second about the world's axes. It wakes.
+/// How it moves from now on: metres a second and radians a second about the world's axes. It wakes. What is no number does nothing.
 pub fn Heap.launch(mut h: Heap, body: u32, v: Vec3, spin: Vec3) {
-    if !h.lives(body) { return }
+    if !h.lives(body) || !v.is_finite() || !spin.is_finite() { return }
     h.wake(body)
     h.go[body].v = v.at_most(HEAP_MOST_GO)
     h.go[body].w = spin.at_most(HEAP_MOST_SPIN)
@@ -718,9 +718,9 @@ pub fn Heap.take(mut h: Heap, part: u32) {
     h.parts[part].body = HEAP_WORLD
     if body != HEAP_WORLD { h.sweep_up(body) }
 }
-/// An impulse at a place, in newton seconds. It wakes what sleeps.
+/// An impulse at a place, in newton seconds. It wakes what sleeps. What is no number does nothing.
 pub fn Heap.push(mut h: Heap, body: u32, at: Vec3, much: Vec3) {
-    if !h.lives(body) { return }
+    if !h.lives(body) || !at.is_finite() || !much.is_finite() { return }
     h.wake(body)
     h.go[body].v = h.go[body].v.plus(much.times(h.go[body].m)).at_most(HEAP_MOST_GO)
     h.go[body].w = h.go[body].w.plus(h.go[body].i.on(at.minus(h.bodies[body].at).cross(much))).at_most(HEAP_MOST_SPIN)

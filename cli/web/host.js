@@ -22,6 +22,8 @@ export const NAMES = [, 'buffer', 'free', 'write_buffer', 'texture', , 'write_te
 const LEAST = [, 3, 1, 3, 7, , 7, 5, 2, 1, 2, 13, 3, 1, 2, 3, 2, 4, 5, 0, 4, 8, 1];      // the fewest words after each code
 const IN_PASS = (op) => op >= 13 && op <= 19;
 const LIFECYCLE = new Set([1, 2, 4, 7, 8, 9, 10, 11, 20, 21, 22]);
+/** Stands in a pipeline's description until its shader is made. */
+const LATER = {};
 /** The first line of a shader whose pipelines nobody has to wait for: they are made beside the game, and until all of them are there each is drawn with the
  *  one whose number is so far from its own. That one is there already and has the same layouts, slots and targets. */
 const BESIDE = /^\/\/ beside: ([+-][1-9]\d*)\n/;
@@ -154,6 +156,7 @@ export class Host {
     this.looking = [];             // answers of the shader compiler that are still to come
     this.runId = 0;
     this.beside = false;           // whether pipelines are made beside the game if their shader allows it; without it at once, so that the tools get the same picture every time
+    this.queue = [];               // what hasn't been begun yet of them: one in each picture (`run`), for the picture would stand still if all were begun at once
     this.later = [];               // the pipelines that are being made beside the game, and how many of them are still to come
     this.missing = 0;
     this.textureBytes = 0;
@@ -233,7 +236,7 @@ export class Host {
     for (const id of [...this.objects.keys()]) this.free(id);
     this.results.clear();
     this.looking.length = 0;
-    this.later.length = 0;
+    this.queue.length = this.later.length = 0;
     this.missing = 0;
     this.textureBytes = 0;
     this.screenBytes = 0;
@@ -253,12 +256,20 @@ export class Host {
   }
   shader(id, code) {
     if (this.older) code = this.older.olderShader(code);
-    const module = this.device.createShaderModule({ code }), gen = this.runId;
-    this.put(id, { kind: 'shader', module, code, meanwhile: Number(BESIDE.exec(code)?.[1] ?? 0), stands: standsFor(code) });
-    this.looking.push(module.getCompilationInfo().then(({ messages }) => {
-      if (gen !== this.runId) return;
-      for (const m of messages) if (m.type === 'error') this.onProblem({ kind: 'shader', text: m.message, line: m.lineNum, near: code.split('\n')[m.lineNum - 1]?.trim() ?? '' });
-    }));
+    const gen = this.runId, meanwhile = Number(BESIDE.exec(code)?.[1] ?? 0), stands = standsFor(code);
+    let module = null;
+    const make = () => {
+      if (module) return module;
+      module = this.device.createShaderModule({ code });
+      this.looking.push(module.getCompilationInfo().then(({ messages }) => {
+        if (gen !== this.runId) return;
+        for (const m of messages) if (m.type === 'error') this.onProblem({ kind: 'shader', text: m.message, line: m.lineNum, near: code.split('\n')[m.lineNum - 1]?.trim() ?? '' });
+      }));
+      return module;
+    };
+    // one that is made beside the game is read by the card only when its first pipeline is begun
+    if (!this.beside || !(meanwhile || stands)) make();
+    this.put(id, { kind: 'shader', get module() { return make(); }, code, meanwhile, stands });
   }
   /** Plays one picture's commands and says what it drew. `stream` is four-byte aligned. */
   run(stream, opts = null) {
@@ -397,6 +408,7 @@ export class Host {
       encoder.copyBufferToBuffer(timer.resolveBuffer, 0, timer.readBuffer, 0, passIndex * 2 * 8);
     }
     device.queue.submit([encoder.finish()]);
+    this.queue.shift()?.();
     return drawn;
   }
   /** Runs one steady picture with GPU pass timestamp queries and returns validated total GPU milliseconds. */
@@ -473,20 +485,27 @@ export class Host {
   pipelineBeside(id, instead, w, stands = null) {
     // that one may still be on its way itself: then what stands for it stands for this one, too, with the groups that go with it
     const other = this.get(instead, 'pipeline');
+    // what can be refused comes first, so that nothing is counted that never comes
+    const spec = this.pipelineSpec(w, LATER), { 0: shader } = w, from = this.get(shader, 'shader');
     const o = { kind: 'pipeline', pipeline: null, instead: other.pipeline ?? other.instead, stands: stands ?? (other.pipeline ? null : other.stands) };
     this.put(id, o);
     const gen = this.runId;
     this.later.push(o);
     this.missing += 1;
-    this.device.createRenderPipelineAsync(this.pipelineSpec(w)).then((made) => { o.made = made; }, (e) => {
-      if (gen === this.runId) this.onProblem({ kind: 'card', text: e?.message || `pipeline ${id} could not be made` });
-    }).then(() => {
-      if (gen !== this.runId || --this.missing) return;
-      const all = this.later.splice(0);
-      // if one of them can't be made, the game goes on as it was: half of a picture in another light would be worse
-      if (all.every((one) => one.made)) for (const one of all) one.pipeline = one.made;
+    this.queue.push(() => {
+      for (const part of [spec.vertex, spec.fragment]) if (part) part.module = from.module;
+      this.device.createRenderPipelineAsync(spec).then((made) => { o.made = made; }, (e) => {
+        if (gen === this.runId) this.onProblem({ kind: 'card', text: e?.message || `pipeline ${id} could not be made` });
+      }).then(() => {
+        if (gen !== this.runId || --this.missing) return;
+        const all = this.later.splice(0);
+        // if one of them can't be made, the game goes on as it was: half of a picture in another light would be worse
+        if (all.every((one) => one.made)) for (const one of all) one.pipeline = one.made;
+      });
     });
   }
+  /** Begins all that wait to be made beside the game, for a moment in which nobody sees the picture stand still. */
+  beginAll() { for (const begin of this.queue.splice(0)) begin(); }
   pipelineSpec(w, overrideModule = null) {
     const [shader, depthOn, compare, depthWrite, bias, cull, clockwise, blend, fragment, layouts, targets, slots] = w;
     let p = 12;

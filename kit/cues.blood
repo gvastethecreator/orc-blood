@@ -113,12 +113,17 @@ priv fn Cues.collect_up_to(mut s: Cues, target: u32, inclusive: bool, mut out: V
     }
 }
 
+/// So many marks at most, and one round more, come out of a loop at once.
+priv const MOST_CUES: u64 = 1000000
+
 /// Advances by one step (`at -> at + 1`) and returns every mark that fires.
 pub fn Cues.step(mut s: Cues) -> Vec<Mark> { s.advance(1) }
 
 /// Advances by `steps` steps and returns every mark fired in order.
 /// A mark with `at == k` fires when stepping across `[k, k + 1)`; marks with `at == long` fire when reaching `long`.
-/// Advancing one step at a time or in larger chunks emits the exact same marks.
+/// Advancing one step at a time or in larger chunks emits the exact same marks, with one end to it: a loop that would go round so often in one
+/// call that more than a million marks came out (one past `long` counts too) fires those of its first rounds, leaves out whole rounds after them, and
+/// then stands where it should.
 pub fn Cues.advance(mut s: Cues, steps: u32) -> Vec<Mark> {
     if s.finished { return [] }
     let out: Vec<Mark> = []
@@ -139,6 +144,12 @@ pub fn Cues.advance(mut s: Cues, steps: u32) -> Vec<Mark> {
         if s.loops && dur > 0 && next >= dur {
             s.collect_up_to(s.long, true, mut out)
             remaining = next - dur
+            if !wrapped {
+                // whole rounds left out change nothing of where it stands at the end
+                let most = std.num.max(1u64, MOST_CUES / std.num.max(1u64, s.items.len()))
+                let rounds = remaining / dur
+                if rounds > most { remaining -= (rounds - most) * dur }
+            }
             s.at = 0
             wrapped = true
             for i in 0..s.emitted.len() { s.emitted[i] = false }

@@ -8,8 +8,12 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { throwAway } from '../lib/cache.mjs';
 import { build } from '../lib/project.mjs';
-import { CORNER_BYTES, CUTS, LAID, LIGHT, OPENS, OPS, OWN_LIGHT, Reader, THINGS, THING_BYTES, PIPELINES, AIR, boxed, measures, rests } from '../lib/seen.mjs';
-import { crossing, Session, act, apart, belongs, calledHere, darkness, gather, inWords, lies, middleOf, moment, plainName, sameAs, screenOf, seat } from '../lib/sensing.mjs';
+import { held, restsOf } from '../lib/held.mjs';
+import { covers } from '../lib/leaves.mjs';
+import { IN_LIGHT, IN_SUN, SUN, lightOf, standsOut, sunAt } from '../lib/light.mjs';
+import { markOf, swaying } from '../lib/wind.mjs';
+import { CORNER_BYTES, CUTS, LAID, LIGHT, OPENS, OPS, OWN_LIGHT, Reader, THINGS, THING_BYTES, PIPELINES, AIR, FRAME, IN_FRAME, CREW, CUT_FIGURES, LOOKS, SHADES, boxed, hidden, measures, people, picture, rests, view } from '../lib/seen.mjs';
+import { crossing, Session, act, apart, belongs, calledHere, darkness, gather, inWords, lies, middleOf, moment, moved, plainName, sameAs, screenOf, seat } from '../lib/sensing.mjs';
 import { Game } from '../web/game.js';
 import { kitGame } from './kit-game.mjs';
 
@@ -89,7 +93,7 @@ fn wall() -> kit.Solid { kit.block(kit.vec3(0.0, 2.0, -7.0), kit.vec3(12.0, 4.0,
 let room, module;
 const orc = (...args) => { const r = spawnSync(process.execPath, [path.join(REPO, 'cli/orc.mjs'), 'sense', ...args], { cwd: room, encoding: 'utf8' }); return { code: r.status, text: r.stdout + r.stderr }; };
 const asJson = (...args) => { const { code, text } = orc(...args, '--json'); return { code, ...JSON.parse(text) }; };
-before(async () => { room = kitGame(at, 'room', (_, game) => fs.writeFileSync(path.join(game, 'game/game.blood'), ROOM)); const b = await build(room); assert.deepEqual(b.problems, []); module = b.module; });
+before(async () => { room = kitGame(at, 'room', (_, game) => fs.writeFileSync(path.join(game, 'game/game.blood'), ROOM)); fs.mkdirSync(path.join(room, 'plays'), { recursive: true }); const b = await build(room); assert.deepEqual(b.problems, []); module = b.module; });
 
 test('the drawing commands still lie as orc sense reads them', () => {
   const read = (f) => fs.readFileSync(path.join(REPO, f), 'utf8'), plain = read('kit/plain/plain.blood'), commands = read('packages/render/commands.blood');
@@ -102,6 +106,271 @@ test('the drawing commands still lie as orc sense reads them', () => {
   for (const [name, n] of Object.entries(OPS)) assert.match(commands, new RegExp(`const OP_${name}: u32 = ${n}\\b`), `OP_${name} is another number in packages/render/commands.blood: change cli/lib/seen.mjs with it`);
 });
 
+test('leaves have holes: what is behind them is in sight, as far as the card shows it', () => {
+  // the rules that leaves.mjs repeats stand in the shader word for word
+  const wgsl = fs.readFileSync(path.join(REPO, 'kit/plain/leaf.wgsl'), 'utf8');
+  for (const rule of ['uv.y > 0.501', 'leaf.y >= 0.34 + 0.08 * leaf.x && leaf.y < 0.72 + 0.10 * leaf.x', 'mix(0.5, 0.06 + 0.88 * leaf_edge(uv, size, wide, leaf.x), smoothstep(0.7, 2.2, size))', 'year >= 0.46 && year < 0.62', 'saturate(says.b * 1.0625)', 'fract(leaf.x * 97.0) > 0.5', '0.62 * leaf.x + 0.38 * own',
+    'fract(leaf.x * 613.7) < clamp(1.4 / texels, 0.02, 1.0)', 'clamp(2.3 / texels, 0.04, 0.5)', 'let opens = 0.25 + 0.11 * turn', 'smoothstep(opens, opens + 0.055, year)', 'turn > 0.93', 'year > 0.40 + 0.06 * leaf.x', 'let turns = 0.64 + 0.19 * turn', 'let falls = turns + 0.07 + 0.07 * any', 'year < 0.20', '0.5 + 0.5 * sin(own * 5.0 + card * 61.0)', '374761393u', '668265263u', '1274126177u', 'vec2u(u32(card * 4093.0), u32(size))'])
+    assert.ok(wgsl.includes(rule), `kit/plain/leaf.wgsl says it in another way now: ${rule}. Change cli/lib/leaves.mjs with it`);
+  // a card of 2 x 2 m, 4 m ahead, whose picture is there on its left half only; a wall stands behind it
+  const card = (x) => { const c = new Float32Array(4 * 16); [[-1, -1, 0, 1], [1, -1, 1, 1], [1, 1, 1, 0], [-1, 1, 0, 0]].forEach(([a, b, u, v], k) => { c.set([a, b, 0, 0, 0, 1, u, v], k * 16); c[k * 16 + 13] = x; }); return { corners: c, indices: new Uint32Array([0, 1, 2, 0, 2, 3]) }; };
+  const one = (name, z, wide, loose, year = 0.5) => ({ name, from: [0, 0, z], rows: [wide, 0, 0, 0, 0, wide, 0, 0, 0, 0, 1, z], year, draw: { mesh: undefined, from: 0, count: 6, base: 0, cull: 0, loose, corners: 1, indices: 1 } });
+  const half = { wide: 8, high: 8, of: Float32Array.from({ length: 64 }, (_, p) => (p % 8 < 4 ? 1 : 0)) }, camera = { eye: [0, 0, 0], ahead: [0, 0, -1], up: [0, 1, 0], lens: 50, near: 0.1 };
+  const look = (holes, year) => { const r = new Reader(); r.mesh = () => card(0.5); r.placed = () => [one('wall', -8, 1, false), one('twig', -4, 1, true, year)]; const pic = picture(r, camera, (n) => n, { holesOf: () => holes }); return { twig: pic.things[1].points, wall: pic.things[0].points, unsure: pic.things[1].unsure }; };
+  const closed = look(null), open = look({ wide: 8, high: 8, alpha: [half], turn: null, least: 0.5 });
+  assert.ok(closed.unsure && closed.wall === 0, 'a card whose picture can\'t be read counts as closed, and that isn\'t sure');
+  assert.ok(!open.unsure && Math.abs(open.twig / closed.twig - 0.5) < 0.03, `half of the card has to be there: ${open.twig} of ${closed.twig}`);
+  assert.ok(open.wall > 0.1 * closed.twig, `the wall has to be in sight through the other half: ${open.wall}`);
+  // how much of a corner is there, and how much there has to be, stand beside it in the stream (cut.blood)
+  const cut = fs.readFileSync(path.join(REPO, 'kit/plain/cut.blood'), 'utf8');
+  for (const rule of ['b.push_u32_le((alpha * cut.0).to_bits())\n    b.push_u32_le(cut.1.to_bits())', 'if (paint.a * p.mask.z < p.mask.w)']) assert.ok(cut.includes(rule), `kit/plain/cut.blood says it in another way now: ${rule}. Change paint in cli/lib/seen.mjs with it`);
+  const thin = { wide: 8, high: 8, of: new Float32Array(64).fill(0.5) }, faint = (left, right, z = -4) => {
+    const r = new Reader(), twig = one('twig', z, 1, true); twig.draw.cuts = 9;
+    r.mesh = () => card(0.5); r.buffers.set(9, new Uint8Array(Float32Array.from([left, right, right, left].flatMap((x) => [x, 0.3])).buffer)); r.placed = () => [twig];
+    return picture(r, camera, (n) => n, { holesOf: () => ({ wide: 8, high: 8, alpha: [thin], turn: null, least: 0.9 }) }).things[0].points / closed.twig;
+  };
+  assert.deepEqual([faint(1, 1), faint(0.5, 0.5)], [1, 0], 'half a leaf of which all is there is above 0.3, and one of which half is there is not');
+  assert.ok(Math.abs(faint(1, 0.2) - 0.5) < 0.03, `from corner to corner it gets less: ${faint(1, 0.2)}`);
+  // the same twig in summer and in deep winter: blue says that each point of it is a leaf; below lies the bare one, which has nothing here
+  const leaf = { wide: 8, high: 8, of: new Float32Array(64).fill(0.5) }, above = { wide: 8, high: 8, of: Float32Array.from({ length: 64 }, (_, p) => (p < 32 ? 1 : 0)) }, year = { wide: 8, high: 8, alpha: [above], turn: [leaf], least: 0.5 };
+  assert.ok(covers(year, 0.3, 0.2, 0, 0.5, 0.5) && !covers(year, 0.3, 0.2, 0, 0.5, 0.05) && !covers(year, 0.3, 0.2, 0, 0.5, 0.95), 'leaves are there in summer and gone in winter');
+});
+
+test('branches stand where the wind has them, as on the card', () => {
+  const read = (f) => fs.readFileSync(path.join(REPO, 'kit/plain', f), 'utf8'), wgsl = read('wind.wgsl');
+  // where the three values stand in the frame, counted from its text
+  const numbers = { mat4x4f: 16, vec4f: 4 }, at = {}; let n = 0;
+  for (const [, name, many, kind, one] of read('frame.wgsl').split('struct Frame {')[1].split('\n}')[0].matchAll(/^  (\w+): (?:array<vec4f, (\d+)>|(vec4f|mat4x4f))(,)/gm)) { at[name] = n; n += many ? many * 4 : numbers[kind]; assert.ok(one); }
+  for (const [name, k] of Object.entries(IN_FRAME)) assert.equal(k, at[name], `frame.${name} stands elsewhere in kit/plain/frame.wgsl: change cli/lib/seen.mjs with it`);
+  assert.match(read('plain.blood'), new RegExp(`const FRAME: u32 = ${FRAME}\\b`));
+  // the text of the shader itself is worked out here, as far as JavaScript can read it, and both have to say the same
+  const body = (name) => wgsl.split(`fn ${name}(`)[1].split(' {\n').slice(1).join(' {\n').split('\n}')[0], vec = (...v) => v;
+  const plus = (a, b) => (Array.isArray(a) ? a.map((x, i) => x + b[i]) : a + b), times = (a, b) => (Array.isArray(a) ? a.map((x, i) => x * (Array.isArray(b) ? b[i] : b)) : Array.isArray(b) ? times(b, a) : a * b);
+  for (const rule of ['let long = sin(along * 0.105 - t * 0.62 + 0.9 * sin(across * 0.061 + t * 0.083));', 'let short = sin(along * 0.29 - t * 1.31 + across * 0.117 + 1.3);', 'let lull = sin(t * 0.171 + 0.6) * sin(t * 0.097 + 2.1);',
+    'let gust = smoothstep(-0.75, 1.25, long * 0.72 + short * 0.33 + lull * 0.45);', 'return frame.wind.z * mix(1.0, gust, frame.wind.w);']) assert.ok(body('wind_at').includes(rule), `wind.wgsl says it in another way now: ${rule}. Change cli/lib/wind.mjs with it`);
+  for (const rule of ['let bend = f32(n & 127u) / 127.0;', 'let loose = f32((n >> 7u) & 63u) / 63.0;', 'let cluster = f32((n >> 13u) & 63u);', 'let flutter = f32((n >> 19u) & 15u) / 15.0;', 'let at = foot.xz + frame.eye.xz;', 'let own = at.x * 0.731 + at.y * 1.193;', 'let branch = own + cluster * 2.39996;',
+    'let often = clamp(0.9 / max(sway, 0.001), 1.5, 8.6) * (1.0 + 0.15 * sin(own * 3.7));', 'let swing = (0.25 + 0.75 * blow) * min(blow * 4.0, 1.0);', 'var go = way * (blow * 0.62 + swing * 0.26 * sin(t * often + own)) + side * (swing * 0.15 * sin(t * often * 0.77 + own * 1.7));', 'go *= bend * sway;',
+    'go.y -= dot(go, go) * 0.5 / (abs(high) + 0.3);', 'go += (way * (0.30 * sin(beat * 1.63 + branch)) + side * (0.24 * sin(beat * 2.21 + branch * 1.31)) + vec3f(0.0, 0.42 * sin(beat * 1.87 + branch * 0.83 + 1.0), 0.0)) * (loose * sway * swing);',
+    'let quick = sin(t * (7.0 + 2.0 * sin(branch)) + branch * 3.1 + dot(corner, vec3f(5.3, 3.7, 6.1))) * flutter * (0.12 + 0.88 * blow) * min(blow * 4.0, 1.0);', 'go += (vec3f(0.0, 0.028, 0.0) + side * 0.016) * quick;']) assert.ok(body('swayed').includes(rule), `wind.wgsl says it in another way now: ${rule}. Change cli/lib/wind.mjs with it`);
+  // and the numbers: worked out a second time straight from those lines
+  const air = { way: [0.6, 0.8], strong: 0.7, gusts: 0.5, eye: [12, -7], seconds: 8.4 }, foot = [-3, -1.5, 2], mark = -4096 - (90 + 40 * 128 + 21 * 8192 + 9 * 524288), corner = [0.4, 3, -0.2], high = 2.9, sway = 0.45, last = 4 + 450 * 128, { sin } = Math;
+  const way = vec(0.6, 0, 0.8), side = vec(-0.8, 0, 0.6), ax = 9, az = -5, t = 8.4, along = ax * 0.6 + az * 0.8, across = -ax * 0.8 + az * 0.6, mixed = sin(along * 0.105 - t * 0.62 + 0.9 * sin(across * 0.061 + t * 0.083)) * 0.72 + sin(along * 0.29 - t * 1.31 + across * 0.117 + 1.3) * 0.33 + sin(t * 0.171 + 0.6) * sin(t * 0.097 + 2.1) * 0.45;
+  const s = Math.min(1, Math.max(0, (mixed + 0.75) / 2)), blow = 0.7 * (0.5 + 0.5 * s * s * (3 - 2 * s)), own = ax * 0.731 + az * 1.193, branch = own + 21 * 2.39996, often = 2 * (1 + 0.15 * sin(own * 3.7)), swing = (0.25 + 0.75 * blow) * Math.min(blow * 4, 1), beat = t * often;
+  let go = times(plus(times(way, blow * 0.62 + swing * 0.26 * sin(beat + own)), times(side, swing * 0.15 * sin(beat * 0.77 + own * 1.7))), 90 / 127 * sway);
+  go[1] -= go.reduce((a, x) => a + x * x, 0) * 0.5 / (high + 0.3);
+  go = plus(go, times(plus(plus(times(way, 0.3 * sin(beat * 1.63 + branch)), times(side, 0.24 * sin(beat * 2.21 + branch * 1.31))), vec(0, 0.42 * sin(beat * 1.87 + branch * 0.83 + 1), 0)), 40 / 63 * sway * swing));
+  go = plus(go, times(plus(vec(0, 0.028, 0), times(side, 0.016)), sin(t * (7 + 2 * sin(branch)) + branch * 3.1 + 0.4 * 5.3 + 3 * 3.7 - 0.2 * 6.1) * 9 / 15 * (0.12 + 0.88 * blow) * Math.min(blow * 4, 1)));
+  const out = [0, 0, 0]; swaying(air, foot, last)(...corner, high, mark, out);
+  go.forEach((x, i) => assert.ok(Math.abs(x - out[i]) < 1e-9, `${go} and ${out}`));
+  assert.ok(Math.hypot(...out) > 0.05, 'it goes somewhere');
+  assert.deepEqual([markOf(mark, 0.5), markOf(0.3, mark), markOf(0.3, 0.5), markOf(-1, 0)], [mark, mark, 0, 0]);
+  assert.deepEqual([swaying(air, foot, 4), swaying({ ...air, strong: 0 }, foot, last), swaying(null, foot, last)], [null, null, null], 'what is stiff, and still air');
+  // a board whose upper edge the wind takes, read from the stream
+  const bytes = (...all) => Buffer.concat(all.map((x) => Buffer.from(x.buffer, x.byteOffset, x.byteLength))), said = (op, ...more) => bytes(new Uint32Array([op, more.length, ...more])), sent = (id, b) => bytes(said(OPS.BUFFER, id, b.length), new Uint32Array([OPS.WRITE_BUFFER, 3 + b.length / 4, id, 0, b.length]), b);
+  const corners = new Float32Array(4 * CORNER_BYTES / 4), frame = new Float32Array(n), one = new Float32Array(THING_BYTES / 4), full = -4096 - 127; [[-0.2, 0], [0.2, 0], [0.2, 2], [-0.2, 2]].forEach(([x, y], k) => corners.set([x, y, 0, 0, 0, 1, -1, y ? full : -1], k * CORNER_BYTES / 4));
+  one.set([1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1, -4]); one[19] = 1000 * 128;
+  const shown = (strong) => {
+    frame.set([1, 0, strong, 0], IN_FRAME.wind); const r = new Reader(), camera = { eye: [0, 0, 0], ahead: [0, 0, -1], up: [0, 1, 0], lens: 50, near: 0.1 };
+    r.feed(new Uint8Array(bytes(sent(FRAME, bytes(frame)), sent(THINGS, bytes(one)), sent(900, bytes(corners)), sent(901, bytes(new Uint32Array([0, 1, 2, 0, 2, 3]))), said(OPS.PASS, 1, 0, LIGHT, 0, 0, 0, 0, 0, 0, 0, 0), said(OPS.USE_PIPELINE, PIPELINES), said(OPS.VERTICES, 0, 900, 0), said(OPS.VERTICES, 1, THINGS, 0), said(OPS.INDICES, 901, 0), said(OPS.DRAW_INDEXED, 6, 1, 0, 0, 0))));
+    const { v, who, wide, high } = picture(r, camera, () => 'reed'), row = (y) => { const from = Math.floor(high / 2 - y / 4 * v.fx) * wide, all = [...Array(wide).keys()].filter((x) => who[from + x] === 0); return ((all[0] + all.at(-1) + 1) / 2 - wide / 2) / v.fx * 4; }; return [row(-0.9), row(0.7)];
+  };
+  const [still, blown] = [shown(0), shown(1)];
+  assert.ok(Math.abs(still[1]) < 0.03 && Math.abs(blown[0]) < 0.08 && blown[1] > 0.3, `it leans the way the wind blows, and its foot stays: ${still} and ${blown}`);
+});
+test('a wall that opens for who stands behind it is open in the picture of names too', () => {
+  const frame = fs.readFileSync(path.join(REPO, 'kit/plain/frame.wgsl'), 'utf8'), plain = fs.readFileSync(path.join(REPO, 'kit/plain/plain.blood'), 'utf8');
+  for (const rule of ['let front = dot(place, frame.ahead.xyz);', 'let target_depth = dot(frame.see.xyz, frame.ahead.xyz);', 'if (front <= 0.0 || front >= target_depth) { return false; }', 'let away = length(place * (target_depth / front) - frame.see.xyz) / frame.see.w;', 'return grain >= smoothstep(0.84, 0.98, away);'])
+    assert.ok(frame.includes(rule), `kit/plain/frame.wgsl says it in another way now: ${rule}. Change opensHere in cli/lib/seen.mjs with it`);
+  assert.ok(plain.includes('s.wide * 0.5]'), 'the frame holds half of how wide it opens');
+  // a wall of 8 x 8 m 4 m ahead, behind it another 9 m ahead; who plays stands 6 m ahead and 0.5 m to the right
+  const camera = { eye: [0, 0, 0], ahead: [0, 0, -1], up: [0, 1, 0], lens: 50, near: 0.1 }, corners = new Float32Array(4 * CORNER_BYTES / 4); [[-4, -4], [4, -4], [4, 4], [-4, 4]].forEach(([x, y], k) => corners.set([x, y, 0], k * CORNER_BYTES / 4));
+  const wall = (name, z, opens) => ({ name, from: [0, 0, z], rows: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, z], opens, draw: { from: 0, count: 6, base: 0, cull: 1, loose: false } });
+  const shown = (see, far = -4) => {
+    const r = new Reader(), f = new Float32Array(568); if (see) { f.set(see, IN_FRAME.see); r.buffers.set(FRAME, new Uint8Array(f.buffer)); }
+    r.mesh = () => ({ corners, indices: new Uint32Array([0, 1, 2, 0, 2, 3]) }); r.placed = () => [wall('wall', far, true), wall('lamp', -9, false)]; const pic = picture(r, camera, (n) => n);
+    return { pic, r, at: (x, y) => pic.things[pic.who[Math.floor(pic.high / 2 - y / 6 * pic.v.fx) * pic.wide + Math.floor(pic.wide / 2 + x / 6 * pic.v.fx)]].name };
+  };
+  const open = shown([0.5, 0, -6, 1]);
+  assert.deepEqual([open.at(0.5, 0), open.at(1.3, 0), open.at(-0.3, 0), open.at(0.5, 0.8), open.at(1.6, 0), open.at(-0.6, 0), open.at(0.5, 1.1)], ['lamp', 'lamp', 'lamp', 'lamp', 'wall', 'wall', 'wall'], 'a round hole, 1 m far in the plane of who plays');
+  assert.deepEqual(open.pic.things.map((t) => t.unsure), [false, false]);
+  const own = hidden(open.r, open.pic, { parts: [open.r.placed()[0]], ks: new Set([0]) });
+  assert.equal(own.share, 0, 'what one sees through the hole hides nothing of the wall');
+  assert.equal(shown([0.5, 0, -6, 1], -7).at(0.5, 0), 'wall', 'a wall behind who plays stays closed');
+  const none = shown([0, 0, 0, 0]); assert.deepEqual([none.at(0.5, 0), none.pic.things[0].unsure], ['wall', false], 'it opens for nobody');
+  assert.equal(shown(null).pic.things[0].unsure, true, 'where nothing says it');
+});
+test('a figure is as its joints bend it, and a box only where no drawing shows it', () => {
+  // the sums that seen.mjs repeats stand in the shader word for word, and so do the numbers and the lines of the list
+  const read = (f) => fs.readFileSync(path.join(REPO, f), 'utf8'), crew = read('figure/crew.blood'), cast = read('kit/plain/figures.blood');
+  for (const rule of ['let at = (figure + joints[k]) * 3u;', 'r.a += figure_joints[at] * weights[k];', 'let at = u32(one.x) + (vertex - u32(head.y)) * 2u;', 'p.place += figure_joints[at].xyz * one.y;', 'if (vertex < u32(head.y)) { return p; }', 'min(u32(head.x), 8u)', 'return vec3f(dot(r.a, p), dot(r.b, p), dot(r.c, p));',
+    'for x in [joints + s.joints + p.block, s.number, shape]', 'attrs: [(location, 0, .U8x4), (location + 1, 4, .Unorm16x4)]', 'pub fn Crew.joints(w: Crew) -> u32 { w.first + 1 }', 'pub fn Crew.list(w: Crew) -> u32 { w.first + 3 }'])
+    assert.ok(crew.includes(rule), `figure/crew.blood says it in another way now: ${rule}. Change posed in cli/lib/seen.mjs with it`);
+  for (const [name, n] of Object.entries({ CREW, CUT_FIGURES })) assert.match(cast, new RegExp(`const ${name}: u32 = ${n}\\b`), `${name} is another number in kit/plain/figures.blood: change cli/lib/seen.mjs with it`);
+  // a board of 0.4 x 2 m, 4 m ahead: its lower corners hang on one joint, its upper ones on another, which has moved 1 m to the right
+  const bytes = (...all) => { const b = new Uint8Array(all.reduce((n, x) => n + x.byteLength, 0)); let at = 0; for (const x of all) { b.set(new Uint8Array(x.buffer, x.byteOffset, x.byteLength), at); at += x.byteLength; } return b; };
+  const corners = new Float32Array(4 * CORNER_BYTES / 4), skin = new DataView(new ArrayBuffer(48)); [[-0.2, 0], [0.2, 0], [0.2, 2], [-0.2, 2]].forEach(([x, y], k) => { corners.set([x, y, 0], k * CORNER_BYTES / 4); skin.setUint8(k * 12, k > 1 ? 1 : 0); skin.setUint16(k * 12 + 4, 65535, true); });
+  const joint = (x, z) => [1, 0, 0, x, 0, 1, 0, -1, 0, 0, 1, z], buffers = { 1: bytes(corners), 2: bytes(skin), 3: bytes(new Uint32Array([0, 1, 2, 0, 2, 3])), [CREW + 1]: bytes(new Float32Array([...joint(9, 9), ...joint(0, -4), ...joint(1, -4)])), [CREW + 3]: bytes(new Uint32Array([7, 7, 7, 1, 0, 0])) };
+  const said = (op, ...more) => bytes(new Uint32Array([op, more.length, ...more])), sent = (id, b) => bytes(said(OPS.BUFFER, id, b.length), new Uint32Array([OPS.WRITE_BUFFER, 3 + b.length / 4, id, 0, b.length]), b);
+  const shown = (...drawn) => { const r = new Reader(); r.feed(bytes(...Object.entries(buffers).map(([id, b]) => sent(Number(id), b)), said(OPS.PASS, 1, 0, LIGHT, 0, 0, 0, 0, 0, 0, 0, 0), ...drawn)); return r; };
+  const reader = shown(said(OPS.USE_PIPELINE, 640), said(OPS.VERTICES, 0, 1, 0), said(OPS.VERTICES, 1, 2, 0), said(OPS.VERTICES, 2, CREW + 3, 12), said(OPS.INDICES, 3, 0), said(OPS.DRAW_INDEXED, 6, 1, 0, 0, 0));
+  const actors = [{ file: 'orc.glb', at: [0, -1, -4], bounds: [[-0.2, -1, -4.1], [1.2, 1, -3.9]] }], camera = { eye: [0, 0, 0], ahead: [0, 0, -1], up: [0, 1, 0], lens: 50, near: 0.1 }, see = (r) => { const all = people(r, () => 'orc.glb', actors, camera.eye); return { all, pic: picture(r, camera, () => 'orc.glb', { boxes: all }) }; };
+  const bent = see(reader), at = (x, y) => { const { v, who, wide, high } = bent.pic; return who[Math.floor(high / 2 - y / 4 * v.fx) * wide + Math.floor(wide / 2 + x / 4 * v.fx)]; };
+  assert.deepEqual([at(0, -0.9), at(1, -0.9), at(0, 0.9), at(1, 0.9), at(0.5, 0)], [0, -1, -1, 0, 0], 'it leans with its joints');
+  assert.deepEqual([bent.pic.things[0].unsure, bent.pic.things[0].at], [false, [0, -1, -4]], 'its place is where the game put it, and not the middle of its box');
+  const box = see(shown());
+  assert.ok(box.all.length === 1 && box.pic.things[0].unsure && box.pic.things[0].points > 0, 'who is drawn in a way that isn\'t read is a box, and that isn\'t sure');
+  // the eye in its box: who plays, seen through their own eyes
+  actors[0].bounds = [[-1, -1, -1], [1, 1, 1]];
+  assert.equal(see(reader).all.length, 0);
+});
+/** A figure of hip, hand and foot with one thing beside it, as `held` reads them. The joints are in `size` of a metre, as many files have them. */
+const grip = (size = 1) => {
+  const times = (a, b) => [0, 4, 8].flatMap((r) => [0, 1, 2, 3].map((k) => a[r] * b[k] + a[r + 1] * b[4 + k] + a[r + 2] * b[8 + k] + (k === 3 ? a[r + 3] : 0)));
+  // turned about x, then about z, then about y
+  const at = ([x, y, z], [a = 0, b = 0, c = 0] = [], s = 1) => { const [p, q, r, t, u, v] = [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b), Math.cos(c), Math.sin(c)]; return times(times([u, 0, v, x, 0, 1, 0, y, -v, 0, u, z], [r, -t, 0, 0, t, r, 0, 0, 0, 0, 1, 0]), [s, 0, 0, 0, 0, p * s, -q * s, 0, 0, q * s, p * s, 0]); };
+  const skin = new DataView(new ArrayBuffer(36)), corners = new Float32Array(3 * CORNER_BYTES / 4), kept = new Map();
+  for (const k of [0, 1, 2]) { skin.setUint8(k * 12, k); skin.setUint16(k * 12 + 4, 65535, true); }
+  for (const [k, p] of [[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5], [0.5, -0.5, 0.5]].entries()) corners.set(p, k * CORNER_BYTES / 4);
+  // where the joints are at rest: what the drawing says moves the skin from there
+  const REST = [[0, 1, 0], [0.4, 1, 0], [0.1, 0.1, 0]];
+  const look = ({ stands = [0, 0, 0], joints, things, rests = true, two = false }) => {
+    const moves = joints.map((m, j) => times(m, [size, 0, 0, -REST[j][0], 0, size, 0, -REST[j][1], 0, 0, size, -REST[j][2]]));
+    const list = new Float32Array([...Array(12).fill(0), ...moves.flat(), ...(two ? moves.flat() : [])]), reader = { mesh: () => ({ corners, indices: new Uint32Array([0, 1, 2]) }), buffers: new Map([[CREW + 1, new Uint8Array(list.buffer)], [5, new Uint8Array(skin.buffer)]]) };
+    const body = (k, first) => ({ k, name: 'ann.glb', at: stands, parts: [{ rows: at([0, 0, 0]), draw: { body: true, crew: { skin: 5, first, lo: [stands[0] - 0.5, stands[1], stands[2] - 0.5], hi: [stands[0] + 0.5, stands[1] + 1.8, stands[2] + 0.5] } } }] });
+    const all = [body(3, 1), ...(two ? [body(4, 4)] : []), ...things.map((rows, n) => ({ k: 8 + n, name: 'thing', parts: [{ rows, draw: { corners: 10 + n, from: 0, count: 3, base: 0 } }] }))];
+    return [...held(reader, all, kept, { restsOf: () => (rests ? REST.map((p) => p.map((x) => x / size)) : null) })];
+  };
+  return { look, at, times };
+};
+test('what keeps its place by a joint that tilts is held, and nothing else is', () => {
+  for (const size of [1, 0.01]) for (const long of [1, 0.01]) {
+    const { look, at, times } = grip(size), hip = at([0, 1, 0]), foot = at([0.1, 0.1, 0]), still = at([0.4, 1, 0]), swung = at([0.45, 1.1, 0.2], [0.5, 0.2, 0.1]), by = (hand) => times(hand, at([0, 0, -0.3], [0.3, 0, 0], long));
+    const see = (hand, rows) => look({ joints: [hip, hand, foot], things: [rows] });
+    assert.deepEqual(see(still, by(still)), [], 'one look alone says nothing');
+    assert.deepEqual(see(still, by(still)), [], 'nor does the same pose twice');
+    assert.deepEqual(see(swung, by(swung)), [[8, 3]]);
+    assert.deepEqual(see(still, by(still)), [[8, 3]], 'proved once it stays so');
+    assert.deepEqual(see(swung, by(still)), [], 'let go it stays where it was');
+    // what lies still right beside a hand that tilts a little, also when its file is in centimetres
+    for (const a of [0.056, 0.07, 0.09]) { const one = grip(size), lies = at([0.4, 0.97, 0], [], long); one.look({ joints: [hip, still, foot], things: [lies] }); assert.deepEqual(one.look({ joints: [hip, at([0.4, 1, 0], [a]), foot], things: [lies] }), [], `${size} ${long} ${a}`); }
+    // what is farther away than an arm
+    const far = grip(size), off = (hand) => times(hand, at([4, 0, 0], [], long));
+    far.look({ joints: [hip, still, foot], things: [off(still)] });
+    assert.deepEqual(far.look({ joints: [hip, swung, foot], things: [off(swung)] }), []);
+  }
+});
+test('what rides along with somebody isn\'t held by them', () => {
+  const ride = (all, hip, hand, things, big) => { const { times, at } = grip(), on = (m) => times(all, m); return { stands: [all[3], all[7], all[11]], joints: [on(hip), on(hand), on(at([0.1, 0.1, 0]))], things: [...things.map(on), ...(big ? [on(at([0, -0.1, 0], [], 3))] : [])] }; };
+  const { at } = grip(), hip = at([0, 1, 0]), hand = at([0.4, 1, 0]), crate = at([0.3, 0.05, 0], [], 0.3), under = at([0.42, 0.6, 0], [], 0.2);
+  // a lift, a cart that turns, a boat that climbs or leans; the last time with arms that move
+  for (const way of [at([0, 2, 0]), at([1, 0, 0], [0, 0, 1.2]), at([1, 0.3, 0], [0.1]), at([1, 0.3, 0], [0, 0.2])]) for (const moves of [hand, at([0.3, 1.2, 0.2], [0.6])]) {
+    const one = grip();
+    one.look(ride(at([0, 0, 0]), hip, hand, [crate, under], false));
+    assert.deepEqual(one.look(ride(way, hip, moves, [crate, under], false)), []);
+  }
+  // a foot stands while the hips sway: on firm ground, and on a deck that leans
+  const sways = at([0.03, 1, 0], [0, 0.12]);
+  for (const [way, big] of [[at([0, 0, 0]), false], [at([0, 0, 0]), true], [at([1, 0.3, 0], [0.1]), true]]) {
+    const one = grip();
+    one.look(ride(at([0, 0, 0]), hip, hand, [crate], big));
+    assert.deepEqual(one.look(ride(way, sways, hand, [crate], big)), []);
+  }
+  // somebody on something small that leans: a board, a sledge, a canoe that lies askew, a step that tips; what they stand on comes first
+  const sized = (m, by) => m.map((n, i) => (i % 4 === 3 ? n : n * by[i % 4]));
+  for (const [size, off = 0] of [[[0.2, 0.05, 0.8]], [[0.5, 0.1, 1.2]], [[1.2, 0.2, 1.2]], [[0.55, 0.08, 2.2]], [[0.75, 0.4, 4.5]], [[0.75, 0.4, 4.5], 0.7], [[1, 0.15, 0.3]]]) {
+    const one = grip(), { times } = one, said = [0, 4, 8, 2].map((deg, n) => {
+      const all = times(at([n * 0.5, 0.1 * n, 0], [0, 0, off]), at([0, 0, 0], [deg * Math.PI / 180])), on = (m) => times(all, m);
+      return one.look({ stands: [all[3], all[7], all[11]], joints: [on(at([0.03 * n, 1, 0], [-deg * Math.PI / 180, 0.05 * n])), on(at([0.4, 1, 0.1 * n], [0.3 * n])), on(at([0.1, 0.1, 0]))], things: [sized(on(at([0, -size[1] / 2, 0])), size), on(at([0.2, 0.05, 0.1], [], 0.1))] });
+    });
+    assert.deepEqual(said, [[], [], [], []], `${size} ${off}`);
+  }
+  // the same canoe with a hand that rests on its side
+  const boat = grip(), lean = (deg, n) => { const all = at([n, 0, 0], [deg * Math.PI / 180]), on = (m) => boat.times(all, m); return boat.look({ stands: [n, 0, 0], joints: [on(at([0.03 * n, 1, 0], [0, 0.1 * n])), on(at([0.4, 0.6, 0])), on(at([0.1, 0.1, 0]))], things: [sized(on(at([0, 0.2, 0])), [0.75, 0.4, 4.5]), on(at([0.4, 0.5, 0.1], [], 0.1))] }); };
+  assert.deepEqual([lean(0, 0), lean(5, 1)], [[], []]);
+  // a shoe is worn, though
+  const shod = grip(), steps = (a, n) => { const foot = at([0.1, 0.1, 0.2 * n], [a]); return shod.look({ joints: [hip, hand, foot], things: [sized(shod.times(foot, at([0, -0.05, 0.05])), [0.1, 0.1, 0.32])] }); };
+  assert.deepEqual([steps(0, 0), steps(0.5, 1)], [[], [[8, 3]]]);
+  // but what somebody on that deck has in a hand that moves is held
+  const one = grip(), sword = (h) => one.times(h, at([0, 0, -0.3])), moved = at([0.3, 1.2, 0.2], [0.6]);
+  one.look(ride(at([0, 0, 0]), hip, hand, [sword(hand)], true));
+  assert.deepEqual(one.look(ride(at([1, 0.3, 0], [0.1]), hip, moved, [sword(moved)], true)), [[8, 3]]);
+});
+test('what hangs upright below a hand that moves is held, and what only goes along isn\'t', () => {
+  const walk = [[0, 0, 0], [0.5, 0, 0]], { at } = grip(0.01), turn = (yaw, [x, y, z]) => [Math.cos(yaw) * x + Math.sin(yaw) * z, y, Math.cos(yaw) * z - Math.sin(yaw) * x];
+  // two looks, in the second they have walked on and turned round: where the hand is by their own axes, and where the thing is from the hand or from their place
+  const two = (hands, thing, { from = 'hand', rests = true, double = false, foot = [0.1, 0.1, 0] } = {}) => {
+    const one = grip(0.01);
+    return hands.map((hand, n) => {
+      const yaw = n * 0.7, all = (p) => turn(yaw, p).map((x, i) => x + walk[n][i]), base = from === 'hand' ? hand : from === 'foot' ? foot : [0, 0, 0];
+      return one.look({ stands: walk[n], joints: [at(all([0, 1, 0]), [0, 0, yaw]), at(all(hand), [n * 0.5, 0, yaw]), at(all(foot), [0, 0, yaw])], things: [at(all(base.map((x, i) => x + thing[i])), [0, 0, from === 'world' ? 0 : yaw], 0.2)], rests, two: double });
+    }).at(-1);
+  }, swings = [[0.4, 1, 0], [0.38, 1.02, 0.25]];
+  assert.deepEqual(two(swings, [0, -0.4, 0]), [[8, 3]]);
+  assert.deepEqual(two(swings, [0, -0.4, 0], { rests: false }), [], 'without the file nobody knows where the hand is');
+  assert.deepEqual(two([swings[0], swings[0]], [0, -0.4, 0]), [], 'a hand that is still says nothing');
+  for (const [thing, why] of [[[0, 0.4, 0], 'over the hand'], [[0.4, -0.4, 0], 'beside it'], [[0, -1.7, 0], 'far below it']]) assert.deepEqual(two(swings, thing), [], why);
+  // a ring at their feet, a mark over their head, a lantern on the cart they stand on
+  for (const thing of [[0, 0.01, 0], [0, 2.1, 0], [0.4, 0.6, 0]]) assert.deepEqual(two(swings, thing, { from: 'place' }), [], `${thing}`);
+  assert.deepEqual(two(swings, [0, -0.09, 0], { from: 'foot' }), [], 'what goes with a foot');
+  assert.deepEqual(two(swings, [0, -0.4, 0], { double: true }), [], 'two in the same place can\'t both hold it');
+});
+test('a thing below a joint isn\'t held when only the rest of the figure moves', () => {
+  // [place of the figure, hip, hand, foot, thing] in the world, each at two looks; nobody turns
+  const two = (...looks) => { const one = grip(0.01), { at } = one; return looks.map(([stands, hip, hand, foot, thing]) => one.look({ stands, joints: [hip, hand, foot].map((p) => at(p)), things: [at(thing, [], 0.2)] })).at(-1); };
+  const first = [[0, 0, 0], [0, 1, 0], [0.4, 1, 0], [0.1, 0.1, 0], [0.4, 0.7, 0]];
+  assert.deepEqual(two(first, [[1, 0, 0], [1, 1, 0], [1.5, 1.1, 0], [1.1, 0.1, 0], [1.5, 0.8, 0]]), [[8, 3]], 'a bucket that they carry on');
+  assert.deepEqual(two(first, [[1, 0, 0], [1.1, 1, 0], [1.4, 1, 0], [1.1, 0.1, 0], [1.4, 0.7, 0]]), [], 'a hand on the rail of a cart, and hips that sway');
+  assert.deepEqual(two(first, [[0, 0, 0], [1, 1, 0], [1.4, 1, 0], [1.1, 0.1, 0], [1.4, 0.7, 0]]), [], 'a rider whose place the game leaves where it was');
+  assert.deepEqual(two(first, [[0.3, 0, 0], [0.3, 1, 0], [0.4, 1, 0], [0.4, 0.1, 0], [0.4, 0.7, 0]]), [], 'a hand that leans on a wall over something while they pass');
+  const low = [...first.slice(0, 4), [0.1, 0.05, 0]];
+  assert.deepEqual(two(low, [[1.3, 0, 0], [1.3, 1, 0], [1.7, 1, 0], [1.1, 0.1, 0], [1.1, 0.05, 0]]), [], 'a foot that stands on a cart while they walk on it');
+});
+test('where the joints of a figure are at rest is read from its file', () => {
+  const bytes = fs.readFileSync(path.join(REPO, 'figure/files/strider.glb')), rests = restsOf(bytes);
+  assert.equal(rests.length, 16);
+  // hips and head one above the other, the hands at either side, in the file's centimetres
+  assert.ok(rests[0][1] > 60 && rests[3][1] > rests[0][1] + 30 && Math.abs(rests[6][0] + rests[9][0]) < 1 && Math.abs(rests[6][0]) > 10, JSON.stringify(rests));
+  for (const no of [bytes.subarray(0, 100), Buffer.from('no file')]) assert.equal(restsOf(no), null);
+  assert.equal(restsOf(fs.readFileSync(path.join(REPO, 'starters/arena/assets/boot.glb'))), null);
+});
+test('an old place of what is in a hand now is no longer told, and any other stays', () => {
+  const eye = [0, 1, 0], v = view({ ahead: [0, 0, -1], up: [0, 1, 0], lens: 50 }, 32, 18), pic = (near) => ({ v, camera: { eye }, near: new Float32Array(32 * 18).fill(1 / near) }), ann = { file: 'ann.glb' }, sword = (at, by) => ({ name: 'sword', at, by });
+  const old = { name: 'sword', at: [0, 1, -4], step: 0 }, here = [sword([1, 1, -3], ann)];
+  assert.equal(moved(old, here, 60, pic(9), here, () => true), true, 'one sees through the place');
+  assert.equal(moved(old, here, 60, pic(2), here, () => true), false, 'something stands before it');
+  assert.equal(moved({ ...old, at: [0, 1, 4] }, here, 60, pic(9), here, () => true), false, 'it is out of view');
+  assert.equal(moved(old, here, 60, pic(9), [...here, sword([0.1, 1, -4])], () => true), false, 'another one lies there');
+  // in the same hand then: wherever that was, unless nobody gets so far
+  assert.equal(moved({ ...old, at: [0, 1, 4], by: 'ann.glb' }, here, 60, pic(9), here, () => true), true);
+  assert.equal(moved({ ...old, at: [0, 1, 40], by: 'ann.glb' }, here, 60, pic(9), here, () => true), false);
+  assert.equal(moved({ ...old, at: [0, 1, 4], by: 'bob.glb' }, here, 60, pic(9), here, () => true), false);
+  // in the dark it stays, whether it is there or not
+  for (const all of [here, [...here, sword([0.1, 1, -4])]]) assert.equal(moved(old, here, 60, pic(9), all, () => false), false);
+});
+test('who holds something is named only when one sees them, and what is held needs nothing under it', async () => {
+  const s = new Session(room, module, { seed: 1 });
+  await moment(s);
+  const key = s.view.now.find((g) => g.name === 'key'), lever = s.view.now.find((g) => g.name === 'rusty lever'), row = () => gather(s).inSight.find((t) => t.name === 'key');
+  assert.equal(row().on, undefined);
+  key.by = lever;
+  assert.deepEqual(row().on, [{ name: 'rusty lever', many: 1 }]);
+  assert.match(inWords(gather(s)).join('\n'), /\n {2}key .*held or worn by rusty lever/);
+  // a second key that nobody holds
+  s.view.now.push({ ...key, by: undefined, far: key.far + 1 });
+  assert.match(inWords(gather(s)).join('\n'), /\n {2}key x2 .*1 held or worn by rusty lever/);
+  s.view.now.pop();
+  // it hangs in the air
+  key.low = [{ gap: 0.7, k: [...lever.ks][0] }];
+  const air = () => gather(s, 1000).odd.some((o) => o.what === 'nothing under it' && o.name === 'key');
+  assert.equal(air(), false);
+  key.by = undefined;
+  assert.equal(air(), true);
+  key.by = lever;
+  s.view.now = s.view.now.filter((g) => g !== lever);
+  assert.equal(row().on, undefined);
+  assert.equal(air(), false);
+  assert.doesNotMatch(inWords(gather(s)).join('\n'), /held or worn/);
+});
 test('marks, signs and what a monitor shows are named, for they can\'t be read', () => {
   const words = (...all) => new Uint8Array(Uint32Array.from(all.flatMap(([op, ...more]) => [op, more.length, ...more])).buffer);
   const pass = (texture) => [OPS.PASS, 1, 0, texture, 0, 0, 0, 0, 0, 0, 0, 0], marks = [[OPS.USE_PIPELINE, LAID.DECAL_PIPELINE], [OPS.DRAW, 36, 1, 0, 0]], r = new Reader();
@@ -160,6 +429,9 @@ test('what stands in, round, on legs or on a slope of something has it under it,
   const floor = thing('floor', part([-9, -1, -9], [9, 0, 9])), box = thing('box', part([0, 2, 0], [1, 3, 1]));
   assert.deepEqual(gap(box, floor), [2, 'floor']);
   assert.equal(gap(box), null);
+  // a floor as wide as a cave, which a single stone carries between the places where one asks: not sure. What is narrow or lies on something is
+  const wide = (y) => thing('cave', part([-8, y, -8], [8, y + 1, 8])), sure = (one, ...others) => !rests(reader, null, one, others).unsure;
+  assert.deepEqual([sure(wide(2), floor), sure(wide(0), floor), sure(box, floor)], [false, true, true]);
   // set a quarter into its plinth, and nearly half
   assert.deepEqual(gap(box, floor, thing('plinth', part([-1, 0, -1], [2, 2.25, 2]))), [-0.25, 'plinth']);
   assert.deepEqual(gap(box, floor, thing('plinth', part([-1, 0, -1], [2, 2.45, 2]))), [-0.45, 'plinth']);
@@ -680,6 +952,20 @@ test('of two verbs on one key only the first is done, so the second is not said 
   first = 'a can';
   assert.equal((await act(s, 'pull rusty lever')).missed, null);
 });
+test('where nobody turns with the mouse, what is in reach can be done by name, and what is further off says why not', async () => {
+  let state = 'silent';
+  const played = [], baker = (far) => ({ name: 'baker', at: [0, 0, -far], high: 1.7, state, can: [{ verb: 'talk', action: 0, reach: 3 }] });
+  const stands = (far) => ({ seen: new Map([['baker', { name: 'baker', at: [0, 0, -far], step: 0 }]]), view: { step: 0 }, me: () => ({ at: [0, 0, 0], eye: [0, 1.6, 0], body: [0, 1.8], way: 0, on: 0, tilt: 0 }), told: () => [baker(far)], look: async () => ({ fresh: [] }), g: { steps: 0, about: { mouse: null, actions: [{ name: 'speak', keys: ['KeyE'] }] }, begun: {}, words: () => '' }, line: async (t) => { played.push(t); if (t === 'tap speak') state = 'open'; return []; } });
+  const near = await act(stands(2), 'talk baker');
+  assert.equal(near.missed, null);
+  assert.match(near.note, /was silent, and is open now/);
+  assert.ok(!played.some((t) => /look/.test(t)), 'nobody turned');
+  assert.ok(played.includes('tap speak'));
+  played.length = 0;
+  await assert.rejects(act(stands(9), 'talk baker'), /only in a game that looks with the mouse/);
+  for (const order of ['face baker', 'go baker', 'look round']) await assert.rejects(act(stands(2), order), /only in a game that looks with the mouse/, order);
+  assert.deepEqual(played, []);
+});
 test('a place that is no number is no place', async () => {
   const s = { seen: new Map(), view: { step: 0 }, me: () => ({ at: [0, 0, 0] }), told: () => [], g: { about: { mouse: 'look', actions: [] } } };
   for (const order of ['go .,0', 'go 1.2.3,0', 'go -,-']) await assert.rejects(act(s, order), /have not seen/, order);
@@ -714,7 +1000,7 @@ test('it tells what is in sight, its state and what one can do, and no secret', 
   assert.match(text, /iron rod .* has nothing under it for 1\.3 m, then shapes without a name/);
   // the lamp stands behind the wall, the mimic is a secret, and numbers are no part of the picture
   for (const no of ['lamp', 'mimic', 'asleep', 'uses', 'EVERYTHING']) assert.ok(!text.includes(no), `the player can't know "${no}":\n${text}`);
-  assert.match(text, /\nNot known from here: colour, light, surfaces, movement, whether it is too dark to see, what a narrower screen than 16:9 leaves out at the sides, whether it looks right\. For these: orc see\.\nPASS\n$/);
+  assert.match(text, /\nNot known from here: colour, surfaces, movement, how bright it is, what a narrower screen than 16:9 leaves out at the sides, whether it looks right\. For these: orc see\.\nPASS\n$/);
 });
 test('--all tells the rest, under a head that says so', () => {
   const { text } = orc('--all'), [player, all] = text.split('EVERYTHING');
@@ -778,8 +1064,8 @@ test('what one call has seen, the next one on the same play knows', () => {
 });
 test('every statement is there as data, for one moment and without a word printed', async () => {
   const s = new Session(room, module, { seed: 1 }), d = await moment(s), lever = d.inSight.find((t) => t.name === 'rusty lever');
-  assert.deepEqual(Object.keys(d).toSorted(), ['before', 'game', 'heard', 'inSight', 'keys', 'known', 'mouse', 'notSure', 'odd', 'screen', 'seconds', 'shapes', 'small', 'state', 'step', 'unknown', 'you']);
-  assert.deepEqual(Object.keys(lever).toSorted(), ['at', 'behind', 'can', 'far', 'hidden', 'hiddenSure', 'many', 'name', 'runsOut', 'share', 'shareSure', 'state', 'turn', 'underPanel', 'up']);
+  assert.deepEqual(Object.keys(d).toSorted(), ['before', 'dim', 'game', 'heard', 'inSight', 'keys', 'known', 'mouse', 'notSure', 'odd', 'screen', 'seconds', 'shapes', 'small', 'state', 'step', 'unknown', 'you']);
+  assert.deepEqual(Object.keys(lever).toSorted(), ['at', 'behind', 'can', 'far', 'hidden', 'hiddenSure', 'many', 'manySure', 'name', 'runsOut', 'share', 'shareSure', 'state', 'turn', 'underPanel', 'up']);
   assert.deepEqual([lever.at, lever.far, lever.turn, lever.state, lever.can], [[3, 0, -4], 5, 37, 'up', [{ verb: 'pull', action: 'use', reach: 1.5, inReach: false }]]);
   assert.deepEqual(d.odd.map(({ what, name, gap, over, sure }) => ({ what, name, gap, over, sure })), [{ what: 'nothing under it', name: 'iron rod', gap: 1.3, over: 'shapes without a name', sure: true }, { what: 'nothing under it', name: 'bell', gap: 4.6, over: 'shapes without a name', sure: true }]);
   // CONTRACT.md lists them
@@ -867,6 +1153,171 @@ test('when hardly any light comes from sun and sky, it names what no lamp reache
   // the room lies in the sun
   const d = await moment(new Session(room, module, { seed: 1 }));
   assert.ok(!d.notSure.some((x) => x.includes('hardly any light')), d.notSure.join());
+});
+test('the light stands where orc sense reads it, and is counted as the card does', () => {
+  const read = (f) => fs.readFileSync(path.join(REPO, f), 'utf8'), numbers = { mat4x4f: 16, vec4f: 4 };
+  const places = (text, name) => { const at = {}; let n = 0; for (const [, field, kind, each, many] of text.split(`struct ${name} {`)[1].split('\n}')[0].matchAll(/^  (\w+): (?:(vec4f|mat4x4f)|array<(vec4f|Cascade), (\d+)>),/gm)) { at[field] = n; n += kind ? numbers[kind] : many * (each === 'Cascade' ? 16 : 4); } return at; };
+  const frame = places(read('kit/plain/frame.wgsl'), 'Frame'), sun = places(read('packages/sun/head.wgsl'), 'Sun');
+  for (const [name, k] of Object.entries(IN_LIGHT)) assert.equal(k, frame[{ sunColor: 'sun_color', filter: 'filter_a', cones: 'lamp_cones', soft: 'lamp_soft', room: 'room_at' }[name] ?? name], `${name} stands elsewhere in kit/plain/frame.wgsl: change cli/lib/light.mjs with it`);
+  const called = { to: 'to_sun', light: 'sun_light', up: 'ambient_up', down: 'ambient_down', toward: 'ambient_sun', far: 'ambient_far', side: 'ambient_side', cool: 'fog_cool', warm: 'fog_warm' };
+  for (const [name, k] of Object.entries(IN_SUN)) assert.equal(k, sun[called[name] ?? name], `${name} stands elsewhere in packages/sun/head.wgsl: change cli/lib/light.mjs with it`);
+  assert.match(read('kit/plain/figures.blood'), new RegExp(`const LOOKS: u32 = ${LOOKS}\\b`));
+  assert.equal(SHADES, SUN + 1);
+  // the sums that light.mjs repeats stand in the shaders word for word
+  for (const [file, rules] of Object.entries({
+    'kit/plain/finish.wgsl': ['frame.tone.x * (1.0 - 0.45 * dot(off, off))'],
+    'kit/plain/tone.wgsl': ['let knee = 0.76;', '1.0 - exp(-0.16 * over * over / (over + 4.0))', 'select(0.04, least - 6.25 * least * least, least < 0.08)'],
+    'kit/plain/thing.wgsl': ['(far * far + light.w * light.w + 0.15)', 'given = mix(given, vec3f(dot(given, vec3f(0.33))), 0.42);', 'given /= 1.0 + max(given.r, max(given.g, given.b)) / 0.34;'],
+    'packages/sun/light.wgsl': ['let side = max(1.0 - n.y * n.y - s * s, 0.0);', 'select(sun.ambient_down.rgb, sun.ambient_up.rgb, n.y > 0.0) * q.y'],
+    'packages/sun/shadow.wgsl': ['let p = rel + normal * k.size.x * (0.8 + 2.0 * slope);', 'let z = q.z - k.size.x * 0.6 / k.size.y;'],
+    'kit/plain/filter.blood': ['gain *= 1.0 + 9.0 * frame.filter_a.w;'],
+    'kit/plain/filter.wgsl': ['let edge = smoothstep(0.055, 0.38, dot(off, off));', 'all(tint == vec3f(1.0))', 'c = mix(c, vec3f(dot(c, luma)), strength.y);', 'return mix(c, frame.filter_b.rgb, edge * strength.x);'],
+    'kit/plain/plain.blood': ['put(mut frame, [distance, thermal, 0.0, 0.0])', 't.rough.clamp(0.0, 1.0) + (row * 2).to_f32()'],
+  })) for (const rule of rules) assert.ok(read(file).includes(rule), `${file} no longer says "${rule}": change cli/lib/light.mjs with it`);
+});
+// the same game in another light: `change` gets the numbers of sun and frame after each picture
+const inLight = (change) => {
+  const s = new Session(room, module, { seed: 1 }), feed = s.reader.feed.bind(s.reader), of = (id) => { const b = s.reader.buffers.get(id); return new Float32Array(b.buffer, b.byteOffset, b.byteLength >> 2); };
+  s.reader.feed = (b) => { feed(b); if (s.reader.buffers.has(SUN)) change(of(SUN), of(FRAME)); };
+  return s;
+};
+test('what is too dark to make out is never told as seen, nor its name', async () => {
+  const day = await moment(inLight(() => {})), names = day.inSight.map((t) => t.name);
+  assert.deepEqual(day.dim, []);
+  for (const name of ['key', 'rusty lever', 'cellar door']) assert.ok(names.includes(name), names.join());
+  // neither sun nor sky, and no lamp
+  let night = true;
+  const s = inLight((sun) => { if (night) sun.fill(0, IN_SUN.light, IN_SUN.maps); }), dark = await moment(s), text = inWords(dark).join('\n');
+  assert.deepEqual(dark.inSight, [], JSON.stringify(dark.inSight));
+  assert.ok(dark.dim.length >= 3 && dark.dim.every((t) => Object.keys(t).join() === 'at,far,turn,up'), JSON.stringify(dark.dim));
+  assert.match(text, /\n {2}Too dark to make out, or too like what is behind it: \d+ things, the nearest \d/);
+  for (const name of ['key', 'rusty lever', 'cellar door', 'bell']) assert.doesNotMatch(text, new RegExp(`\\b${name}\\b`));
+  await assert.rejects(act(s, 'face key'), /you have not seen "key" yet/);
+  // by day it is known; whether it still stands there in the next night nobody can see
+  night = false;
+  await s.line('wait 1');
+  assert.ok((await moment(s)).inSight.some((t) => t.name === 'key'));
+  night = true;
+  await s.line('wait 1');
+  const again = await moment(s);
+  const there = again.before.find((t) => t.name === 'key');
+  assert.deepEqual(Object.keys(there).toSorted(), ['at', 'far', 'name', 'perhaps', 'turn', 'up']);
+  // every word is the same when somebody took it
+  s.view.dim = s.view.dim.filter((g) => g.name !== 'key');
+  s.view.groups = s.view.groups.filter((g) => g.name !== 'key');
+  assert.deepEqual(gather(s), again);
+});
+test('no row, nothing in front and nothing below gives away the name of what is too dark', async () => {
+  const s = inLight(() => {});
+  await moment(s);
+  const lever = s.view.now.find((g) => g.name === 'rusty lever'), other = s.view.now.find((g) => g.name === 'key');
+  assert.ok(!gather(s).inSight.some((t) => t.manySure === false));
+  for (const g of [lever, other]) {
+    // one more of that name, in the dark
+    s.view.dim = [{ ...g, ks: new Set() }];
+    const d = gather(s), text = inWords(d).join('\n');
+    assert.ok(d.inSight.length > 1 && d.inSight.every((t) => t.manySure === false && !t.shareSure), JSON.stringify(d.inSight));
+    assert.doesNotMatch(text, /or more/);
+    assert.match(text, /Too dark to make out, or too like what is behind it: something .*So there may be more of each name above/);
+  }
+  const [k] = lever.ks;
+  s.view.dim = [];
+  assert.equal(calledHere(s, k), 'rusty lever');
+  s.view.dim = [lever];
+  assert.equal(calledHere(s, k), 'something too dark to make out');
+});
+test('of what one may make out every name is told that is not in sight anyway', async () => {
+  const s = inLight(() => {});
+  await moment(s);
+  const one = s.view.now.find((g) => g.name === 'key'), names = ['anvil', 'bucket', 'candle', 'drum', 'egg', 'fork', 'goblet', 'horn'];
+  // eight that stand nowhere else, farther away than two that are in sight as well
+  s.view.faint = [...['key', 'rusty lever'].map((name) => ({ ...one, name, far: 1 })), ...names.map((name, i) => ({ ...one, name, told: null, far: 20 + i }))];
+  const said = gather(s).notSure.find((x) => x.startsWith('whether one can make out'));
+  for (const name of names) assert.match(said, new RegExp(`\\b${name} \\(`));
+  assert.match(said, / and more key, rusty lever: little of it/);
+  s.view.faint = s.view.faint.slice(0, 4);
+  assert.match(gather(s).notSure.find((x) => x.startsWith('whether one can make out')), /^whether one can make out anvil \([^)]*\), bucket \([^)]*\), key \([^)]*\), rusty lever \([^)]*\): little of it/);
+});
+test('night vision lights the dark, and the heat view judges nobody by light', async () => {
+  let low = 1, without;
+  const dim = (sun) => { for (let i = IN_SUN.light; i < IN_SUN.maps; i++) sun[i] *= low; }, sees = (d) => d.inSight.some((t) => t.name === 'key');
+  // the first light in which one no longer sees the key
+  do { low /= 1.5; without = await moment(inLight(dim)); } while (low > 1e-4 && sees(without));
+  const goggles = await moment(inLight((sun, frame) => { dim(sun); frame[IN_LIGHT.filter + 3] = 1; frame.fill(1, IN_LIGHT.filter + 8, IN_LIGHT.filter + 11); }));
+  assert.ok(low > 1e-4 && !sees(without));
+  assert.ok(sees(goggles), `${low}: ${inWords(goggles).join('\n')}`);
+  // a tint over everything leaves nothing to see
+  const fog = await moment(inLight((sun, frame) => { frame[IN_LIGHT.filter + 2] = 1; }));
+  assert.deepEqual(fog.inSight, []);
+  const s = new Session(room, module, { seed: 1 });
+  await s.look();
+  assert.ok(lightOf(s.reader));
+  const was = s.reader.buffers.get(FRAME), long = new Uint8Array((IN_LIGHT.room + 8) * 4);
+  long.set(was.subarray(0, (IN_LIGHT.room + 4) * 4));
+  s.reader.buffers.set(FRAME, long);
+  assert.ok(lightOf(s.reader));
+  new Float32Array(long.buffer)[IN_LIGHT.room + 5] = 0.5;
+  assert.equal(lightOf(s.reader), null);
+});
+test('what is burnt may glow, and is never said to be surely dark', async () => {
+  const s = inLight((sun) => sun.fill(0, IN_SUN.light, IN_SUN.maps));
+  await s.look();
+  const thing = s.view.dim.find((g) => g.parts.every((one) => !one.draw.body)), ask = () => standsOut(s.reader, s.view.pic, lightOf(s.reader), [thing], s.view.nameOf, (n) => s.holesOf(n))[0];
+  assert.equal(ask(), 'dark');
+  for (const one of s.view.pic.parts) if (one && !one.draw.body) { one.look = one.look.slice(); one.look[4] += 2; }
+  assert.equal(ask(), 'unsure');
+});
+test('what one call saw the next one knows, though it only glances along the way', async () => {
+  const sky = (sun) => { for (let i = IN_SUN.up; i < IN_SUN.maps; i++) sun[i] *= 0.01; }, first = inLight(sky), glance = inLight(sky), next = inLight(sky);
+  const names = (s) => [...new Set([...s.seen.values()].map((o) => o.name))].toSorted();
+  // a glance isn't written down for the next call, or that would take the time for a whole look at each of them
+  await first.line('wait 130');
+  assert.deepEqual(first.looked, []);
+  await first.look();
+  const step = first.g.steps;
+  assert.deepEqual(first.looked, [step]);
+  next.looks.add(step);
+  await next.line('wait 160');
+  assert.deepEqual(next.looked, [step]);
+  await glance.line('wait 130');
+  await glance.look(true);
+  assert.ok(names(glance).length < names(first).length, 'in this light a glance sees less, or this test says nothing');
+  assert.deepEqual(names(next).filter((n) => names(first).includes(n)), names(first));
+});
+test('a shape whose corners are written anew has another ball', async () => {
+  const s = new Session(room, module, { seed: 1 });
+  await s.look();
+  const shade = () => sunAt(s.reader, lightOf(s.reader), [{ place: [0, -1, -3], n: [0, 1, 0] }], s.view.nameOf, (n) => s.holesOf(n));
+  shade();
+  const [indices, kept] = [...s.reader.balls][0], [key, was] = [...kept][0], corners = Number(key.split(' ')[0]), again = () => { shade(); return s.reader.balls.get(indices).get(key); };
+  assert.equal(again(), was);
+  s.reader.written.set(corners, (s.reader.written.get(corners) ?? 0) + 1);
+  for (const c of s.reader.casts.values()) c.all = null;
+  const now = again();
+  assert.ok(now !== was && now[2] !== was[2]);
+});
+test('as the light goes, each thing is told in one place only', async () => {
+  let much = 1, unsure = 0;
+  const s = inLight((sun) => { for (let i = IN_SUN.light; i < IN_SUN.maps; i++) sun[i] *= much; });
+  await moment(s);
+  for (much of [0.3, 0.1, 0.05, 0.03, 0.02, 0.014, 0.01, 0.007, 0.005, 0.003, 0.002, 0.001, 0]) {
+    await s.line('wait 1');
+    const d = await moment(s), asked = d.notSure.find((x) => x.startsWith('whether one can make out')) ?? '';
+    for (const name of ['key', 'rusty lever', 'cellar door', 'bell']) {
+      const places = [d.inSight.some((t) => t.name === name), d.before.some((t) => t.name === name), asked.includes(`${name} (`)].filter(Boolean).length;
+      assert.ok(places <= 1, `${name} at ${much}: ${inWords(d).join('\n')}`);
+      if (asked.includes(`${name} (`)) unsure += 1;
+    }
+  }
+  assert.ok(unsure > 0, 'between seen and dark there is a light in which it is not sure');
+});
+test('the shade of a wall lies where the sun puts it', async () => {
+  const s = new Session(room, module, { seed: 1 });
+  await s.look();
+  const light = lightOf(s.reader), { eye } = s.view.camera, [x, , z] = light.to, way = z < 0 ? 1 : -1, ground = (past) => ({ place: [0 - eye[0], 0.01 - eye[1], -7 + past * way - eye[2]], n: [0, 1, 0] });
+  assert.ok(light.to[1] > 0.1 && Math.abs(z) > 0.05, `the sun of this game stands at ${light.to}`);
+  // close behind the wall, seen from the sun, and as close before it
+  assert.deepEqual(sunAt(s.reader, light, [ground(0.35), ground(-0.6)], s.view.nameOf, (n) => s.holesOf(n)), [0, 1], `sun ${x} ${z}`);
 });
 test('a play that somebody wrote is never changed', () => {
   const file = path.join(room, 'plays/mine.play');

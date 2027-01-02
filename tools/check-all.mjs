@@ -27,6 +27,7 @@ const plan = [
   ['Snippets', snippets],
   ['Guard tests', ['tools/guard-test.mjs']],
   ['Release tests', ['tools/release-test.mjs']],
+  ['Who gave something', ['tools/name-gift-test.mjs']],
   ['CLI tests', cli],
   ['Guard', ['tools/guard.mjs']],
 ];

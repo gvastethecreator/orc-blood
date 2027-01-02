@@ -327,8 +327,10 @@ fn light_at(p: Point) -> vec4f {
   let kind = select(p.kind.y, 0u, max(max(textureDimensions(color_picture).x, textureDimensions(surface_picture).x), textureDimensions(glow_picture).x) > 1u);
   let side = vec3f(dot(n, p.side_x), dot(n, p.side_y), dot(n, p.side_z));
   let h = p.half_size;
-  // wood grows along the longest side
-  let long = select(select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), h.x > h.z), vec3f(0.0, 1.0, 0.0), h.y >= max(h.x, h.z));
+  // wood grows along the longest side. A model has three that are the same but for the last digit, and that changes as it turns: then it is
+  // the upright one. A model is known by the mark where its place in a picture would be (corner in models.blood); every other shape is asked to the last digit, as ever
+  let same = select(1.0, 1.001, p.uv.y < -0.5);
+  let long = select(select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), h.x > h.z * same), vec3f(0.0, 1.0, 0.0), h.y * same >= max(h.x, h.z));
   let pixel = length(size_of_pixel);
   let near = 1.0 - clamp(pixel * 40.0, 0.0, 1.0);
   let fine = 1.0 - clamp(pixel * 90.0, 0.0, 1.0);
@@ -336,7 +338,7 @@ fn light_at(p: Point) -> vec4f {
   // painted light: matt things without relief, and without the grain that nothing but plain paint and single leaves have
   let matt = BRUSH && p.surface.x > 0.5 && p.surface.y >= 0.0 && p.surface.y < 0.5;
   // a picture of its stuff, if there is one, or else a pattern
-  let picture_of = frame.laid[min(kind, 15u)];
+  let picture_of = select(frame.laid[min(kind, 15u)], vec4f(0.0), kind == BROKEN_STONE);
   let is_laid = !painted_on && picture_of.x > 0.0;
   var lean = vec3f(0.0);
   // part: surface patterns =>

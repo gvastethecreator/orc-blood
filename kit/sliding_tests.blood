@@ -1,0 +1,150 @@
+namespace kit
+
+/// 1.6 m wide across the way ahead, at the middle of the world.
+priv fn a_gate() -> SlideDoor { slide_door(block(vec3(0.0, 1.1, 0.0), vec3(1.6, 2.2, 0.1))) }
+priv fn gate_later(mut d: SlideDoor, steps: u32, people: [Walker]) { for _ in 0..steps { let _ = d.step_by(people) } }
+priv fn wide_of(s: Solid) -> f32 { if s.form is .Block { half } { half.x * 2.0 } else { 0.0 } }
+
+test "sliding door: shut its leaves fill the doorway, open they leave it free, and there are always as many" {
+    for (leaves, clear) in [(1u32, 1.5f32), (2, 1.5)] {
+        let d = slide_door(block(vec3(3.0, 1.1, -2.0), vec3(1.6, 2.2, 0.1)).facing(0.6), leaves)
+        let (here, last) = (d.solids(), d.shut.middle)
+        assert here.len() == leaves.to_u64() && d.is_shut()
+        for x in [-0.79f32, -0.3, 0.0, 0.3, 0.79] { assert here.any { s => s.holds(last.plus(vec3(x, 0.0, 0.0).turned(0.6))) } }
+        assert d.use_by(false) == .Opens
+        gate_later(mut d, 120, [])
+        assert d.open == 1.0 && d.solids().len() == here.len()
+        // free by this much, measured along the doorway
+        let free: f32 = 0.0
+        for k in 0..160u32 {
+            let at = last.plus(vec3(k.to_f32() * 0.01 - 0.795, 0.0, 0.0).turned(0.6))
+            if !(d.solids().any { s => s.holds(at) }) { free += 0.01 }
+        }
+        assert (free - clear).abs() < 0.04
+    }
+}
+test "sliding door: it opens for who comes near, lets them through and shuts behind them" {
+    let d = a_gate().shuts_after(1.0)
+    let floor = block(vec3(0.0, -0.5, 0.0), vec3(20.0, 1.0, 20.0))
+    let hero = walker(vec3(0.0, 0.0, 5.0))
+    let (opened, shut_again) = (0u32, 0u32)
+    for t in 0..420u32 {
+        let level: Vec<Solid> = [floor]
+        for s in d.solids() { level.push(s) }
+        hero.step(AHEAD, false, false, level)
+        if d.let_in([hero], 2.0) { opened += 1 }
+        let _ = d.step_by([hero])
+        if d.arrived && d.is_shut() { shut_again = t }
+    }
+    assert opened == 1 && hero.at.z < -6.0
+    assert shut_again > 0 && d.is_shut()
+}
+test "sliding door: it catches nobody, however fast it is, and opens again" {
+    for fast in [0.5f32, 1.2, 15.0, 1.0e9] {
+        for x in [-0.6f32, 0.0, 0.3] {
+            let d = a_gate()
+            d.fast = fast
+            assert d.opens()
+            gate_later(mut d, 300, [])
+            let who = walker(vec3(x, 0.0, 0.0))
+            let before = d.solids()
+            assert d.shuts()
+            let held = false
+            for _ in 0..200u32 {
+                if d.step_by([who]) { held = true }
+                // one who stood half in the wall's place from the beginning is no nearer to it than then
+                for k in 0..2u64 {
+                    let gap = d.solids()[k].nearest(who.body().middle).far
+                    assert gap >= who.radius.min(before[k].nearest(who.body().middle).far) - 0.001
+                }
+            }
+            assert held && d.open == 1.0
+            // gone, and it shuts
+            assert d.shuts()
+            gate_later(mut d, 300, [])
+            assert d.is_shut()
+        }
+    }
+}
+test "sliding door: a lock holds it, a key opens it, and only who tried it knows" {
+    let d = a_gate().bolted()
+    let near = walker(vec3(0.0, 0.0, 1.0))
+    assert d.sensed("gate", 3, false).state == "closed"
+    assert !d.let_in([near], 3.0) && !d.opens()
+    assert d.use_by(false) == .Locked && d.sensed("gate", 3, false).state == "locked"
+    assert d.sensed("gate", 3, false).cans[0].lacks == "a key"
+    assert d.use_by(true) == .Opens && !d.locked
+    gate_later(mut d, 5, [])
+    assert d.sensed("gate", 3, false).state == "opening"
+    assert d.use_by(false) == .Shuts && d.sensed("gate", 3, false).state == "closing"
+    gate_later(mut d, 200, [])
+    assert d.is_shut() && d.sensed("gate", 3, false).state == "closed"
+}
+test "sliding door: it moves softly, and the picture lies between two steps" {
+    let d = a_gate()
+    let _ = d.opens()
+    let (was, fastest) = (0.0f32, 0.0f32)
+    for t in 0..120u32 {
+        let _ = d.step_by([])
+        let go = (d.open - was) * 0.76 * 60.0
+        if t == 0 { assert go < 0.1 }
+        fastest = fastest.max(go)
+        let (a, b) = (d.seen(0.0)[1].middle.x, d.seen(1.0)[1].middle.x)
+        assert (d.seen(0.5)[1].middle.x - (a + b) * 0.5).abs() < 0.0001 && b == d.solids()[1].middle.x
+        assert d.arrived == (d.open == 1.0 && was < 1.0)
+        was = d.open
+    }
+    assert d.open == 1.0 && fastest > 1.0 && fastest < 1.25
+}
+test "sliding door: bad numbers do no harm, and another form than a block stays as it is" {
+    let (none, much) = (std.f32.NAN, std.f32.INFINITY)
+    for bad in [none, much, -much, -1.0, 0.0] {
+        let d = a_gate()
+        d.fast = bad ; d.away = bad ; d.stays = bad ; d.open = bad
+        let _ = d.opens()
+        for _ in 0..200u32 { let _ = d.step_by([walker(vec3(0.0, 0.0, 0.3))]) ; for s in d.solids() { assert s.middle.is_finite() } }
+        assert d.open >= 0.0 && d.open <= 1.0
+    }
+    for shut in [ball(UP, 1.0), block(UP, vec3(0.0, 1.0, 0.1)), block(UP, vec3(none, 1.0, 0.1))] {
+        let d = slide_door(shut, 0)
+        let _ = d.opens()
+        gate_later(mut d, 10, [walker(UP)])
+        assert d.solids().len() == 1 && d.open == 0.0
+    }
+    assert slide_door(block(UP, vec3(1.0, 2.0, 0.1)), 9).solids().len() == 2
+}
+priv fn gate_text(d: SlideDoor) -> str { let s = Save.new(1) ; d.save("gate", mut s) ; s.whole() }
+priv fn gate_from(text: str) -> SlideDoor { let d = a_gate().shuts_after(1.0) ; if read_save(std.bytes.of_str(text), 1) is .Some(s) { d.load("gate", s) } ; d }
+test "sliding door: it comes back from a save as it was and goes on the same, and a broken save changes nothing" {
+    for steps in [0u32, 9, 60, 100, 125] {
+        let d = a_gate().shuts_after(1.0)
+        let _ = d.opens()
+        gate_later(mut d, steps, [])
+        let again = gate_from(gate_text(d))
+        assert again.solids() == d.solids()
+        for _ in 0..200u32 { let _ = d.step_by([]) ; let _ = again.step_by([]) ; assert again == d }
+    }
+    let d = a_gate().shuts_after(1.0)
+    let _ = d.opens()
+    gate_later(mut d, 9, [])
+    for (from, to) in [("gate.open 0", "gate.open 7"), ("gate.wants true", "gate.wants maybe"), ("gate.speed", "gate.sped"), ("gate.waits 0", "gate.waits -4")] {
+        let text = gate_text(d)
+        assert text.contains(from)
+        assert gate_from(std.text.replace(text, from, to)) == a_gate().shuts_after(1.0)
+    }
+}
+
+test "sliding door: the guide gives the leaves time to part for a runner" {
+    let d = a_gate()
+    let floor = block(vec3(0.0, -0.5, 0.0), vec3(20.0, 1.0, 20.0))
+    let hero = walker(vec3(0.0, 0.0, 5.0))
+    for _ in 0..60u32 {
+        let _ = d.let_in([hero], 4.0)
+        let _ = d.step_by([hero])
+        let level: Vec<Solid> = [floor]
+        for s in d.solids() { level.push(s) }
+        hero.step(AHEAD, false, false, level)
+        assert !hero.bumped
+    }
+    assert hero.at.z < -0.5
+}

@@ -1,0 +1,167 @@
+namespace kit
+
+/// Three floors 4 m apart, a slab 2 m by 2 m, and doors on the side ahead.
+priv fn a_lift() -> Lift {
+    lift(block(vec3(0.0, 0.0, 0.0), vec3(2.0, 0.2, 2.0)), [0.0, 4.0, 8.0]).doored(slide_door(block(vec3(0.0, 1.1, -1.1), vec3(1.4, 2.2, 0.08))))
+}
+priv fn lift_later(mut l: Lift, steps: u32, people: [Walker]) { for _ in 0..steps { let _ = l.step_by(people) } }
+/// The floors it came to in so many steps.
+priv fn stops_of(mut l: Lift, steps: u32) -> Vec<u32> {
+    let all: Vec<u32> = []
+    for _ in 0..steps { let _ = l.step_by([]) ; if l.came is .Some(k) { all.push(k) } }
+    all
+}
+
+test "lift: called to a floor it comes there exactly, softly, and only that door opens" {
+    let l = a_lift()
+    assert l.solid().bounds().1.y == 0.0 && l.solids().len() == 7
+    assert l.call(2) && !l.call(2) && !l.call(3) && l.is_called(2)
+    let (was, before, came) = (0.0f32, 0.0f32, 0u32)
+    for t in 1..=900u32 {
+        let _ = l.step_by([])
+        let y = l.solid().bounds().1.y
+        let go = (y - was) * 60.0
+        assert go < 1.81 && (go - before).abs() < 0.1
+        // it never moves with a door open
+        if y != was { assert l.goes() == 1 || l.came.is_some() ; for d in l.doors { assert d.is_shut() } }
+        if l.came is .Some(k) { assert k == 2 && y == 8.0 && came == 0 ; came = t }
+        for k in 0..2u64 { assert l.doors[k].is_shut() }
+        if came > 0 && t == came + 100 { assert l.doors[2].open == 1.0 }
+        was = y
+        before = go
+    }
+    // 8 m at 1.8 m/s, and a second and a half to get there and to stop
+    assert came > 300 && came < 420
+    assert !l.is_called(2) && l.goes() == 0 && l.floor_now() == 2 && l.doors[2].is_shut()
+}
+test "lift: it stops for who called on its way, and turns when nobody is left that way" {
+    let l = a_lift()
+    assert l.call(2)
+    lift_later(mut l, 60, [])
+    assert l.call(1) && l.call(0)
+    assert stops_of(mut l, 2400) == [1u32, 2, 0]
+    // too late to stop there: it comes back for it
+    let m = a_lift()
+    assert m.call(2)
+    for _ in 0..600u32 { let _ = m.step_by([]) ; if m.solid().bounds().1.y > 3.8 { break } }
+    assert m.call(1)
+    assert stops_of(mut m, 1800) == [2u32, 1]
+}
+test "lift: who stands on it goes along, up and down, and steps off on the floor" {
+    let l = a_lift()
+    let man = walker(vec3(0.3, 0.0, 0.2))
+    let upstairs = block(vec3(0.0, 7.9, -4.0), vec3(6.0, 0.2, 5.8))
+    man.step(Vec3 {}, false, false, l.solids())
+    assert l.call(2)
+    for _ in 0..500u32 {
+        let _ = l.step_by([man])
+        man.step(Vec3 {}, false, false, l.solids())
+        assert man.stands_on == .Some(0) && (man.at.y - l.solid().bounds().1.y).abs() < 0.02
+    }
+    assert (man.at.y - 8.0).abs() < 0.02 && l.doors[2].open == 1.0
+    assert l.call(0)
+    for _ in 0..1200u32 {
+        let _ = l.step_by([man])
+        man.step(Vec3 {}, false, false, l.solids())
+        assert man.on_ground()
+    }
+    assert man.at.y.abs() < 0.02
+    // up again, and out through the door while it is open
+    assert l.call(2)
+    for _ in 0..1000u32 {
+        let _ = l.step_by([man])
+        let all = l.solids()
+        all.push(upstairs)
+        man.step(if l.doors[2].open == 1.0 && man.at.z > -3.0 { AHEAD } else { Vec3 {} }, false, false, all)
+    }
+    assert man.at.z < -1.5 && (man.at.y - 8.0).abs() < 0.05
+}
+test "lift: it waits above the head of who stands under it, and goes on when they are gone" {
+    for (clear, room) in [(1.9f32, 1.9f32), (2.6, 2.6), (std.f32.NAN, 1.9), (-1.0, 1.9), (0.0, 0.8)] {
+        for x in [0.0f32, 1.3] {
+            let l = a_lift()
+            l.clear = clear
+            assert l.call(1)
+            lift_later(mut l, 600, [])
+            let man = walker(vec3(x, 0.0, 0.0))
+            assert l.call(0)
+            let held = false
+            for _ in 0..600u32 {
+                if l.step_by([man]) { held = true }
+                assert l.solid().bounds().0.y >= man.at.y + room - 0.001
+            }
+            assert held && l.held && l.goes() == -1 && l.solid().bounds().0.y < room + 0.1
+            assert stops_of(mut l, 300) == [0u32]
+        }
+    }
+}
+test "lift: who stands on it or beside its shaft doesn't hold it" {
+    let l = a_lift()
+    assert l.call(1)
+    lift_later(mut l, 600, [])
+    assert l.call(0)
+    let (rides, beside) = (walker(vec3(0.0, 4.0, 0.0)), walker(vec3(1.41, 0.0, 0.0)))
+    for _ in 0..600u32 { assert !l.step_by([rides, beside]) ; rides.at.y = l.solid().bounds().1.y }
+    assert l.floor_now() == 0 && l.goes() == 0
+}
+test "lift: somebody in the door keeps it, and a button says how it is" {
+    let l = a_lift()
+    let man = walker(vec3(0.0, 0.0, -1.1))
+    assert l.call(0) && l.button(0, "button", UP, 3).state == "here"
+    lift_later(mut l, 100, [man])
+    assert l.call(2) && l.button(2, "button", UP, 3).state == "called"
+    lift_later(mut l, 1200, [man])
+    assert l.solid().bounds().1.y == 0.0 && !l.doors[0].is_shut()
+    assert stops_of(mut l, 900) == [2u32]
+    l.doors[1].locked = true
+    assert !l.call(1) && l.button(1, "button", UP, 3).cans[0].lacks == "a key"
+}
+test "lift: without doors it waits as long and goes, and with none or one floor it stays" {
+    let l = lift(block(Vec3 {}, vec3(2.0, 0.2, 2.0)), [0.0, 3.0])
+    l.stays = 1.0
+    assert l.call(1) && l.solids().len() == 1
+    lift_later(mut l, 55, [])
+    assert l.solid().bounds().1.y == 0.0
+    assert stops_of(mut l, 300) == [1u32]
+    let none = lift(block(vec3(0.0, 2.0, 0.0), vec3(2.0, 0.2, 2.0)), [])
+    assert !none.call(0) && !none.step_by([]) && none.solid().middle.y == 2.0
+    let one = lift(block(Vec3 {}, vec3(2.0, 0.2, 2.0)), [5.0])
+    assert !one.call(0)
+    lift_later(mut one, 100, [])
+    assert one.solid().bounds().1.y == 5.0
+}
+test "lift: bad numbers do no harm" {
+    let (none, much) = (std.f32.NAN, std.f32.INFINITY)
+    for bad in [none, much, -much, -1.0, 0.0] {
+        let l = a_lift()
+        l.fast = bad ; l.soft = bad ; l.stays = bad ; l.clear = bad
+        assert l.call(2)
+        for _ in 0..600u32 { let _ = l.step_by([walker(UP)]) ; for s in l.solids() { assert s.middle.is_finite() && s.middle.y > -0.2 && s.middle.y < 9.2 } }
+        let odd = lift(block(Vec3 {}, vec3(2.0, 0.2, 2.0)), [0.0, bad, 3.0, 3.0])
+        for k in 0..4u32 { let _ = odd.call(k) }
+        for _ in 0..600u32 { let _ = odd.step_by([]) ; assert odd.solid().middle.is_finite() }
+    }
+}
+fn lift_text(l: Lift) -> str { let s = Save.new(1) ; l.save("tower", mut s) ; s.whole() }
+fn lift_from(text: str) -> Lift { let l = a_lift() ; if read_save(std.bytes.of_str(text), 1) is .Some(s) { l.load("tower", s) } ; l }
+test "lift: it comes back from a save as it was and goes on the same, and a broken save changes nothing" {
+    for steps in [0u32, 40, 200, 420, 700] {
+        let l = a_lift()
+        let _ = l.call(2)
+        lift_later(mut l, 30, [])
+        let _ = l.call(1)
+        lift_later(mut l, steps, [])
+        let again = lift_from(lift_text(l))
+        assert again.solids() == l.solids()
+        for _ in 0..900u32 { let _ = l.step_by([]) ; let _ = again.step_by([]) ; assert again.solids() == l.solids() && again.came == l.came }
+        assert again == l
+    }
+    let l = a_lift()
+    let _ = l.call(2)
+    lift_later(mut l, 100, [])
+    for (from, to) in [("tower.high", "tower.hihg"), ("tower.to 2", "tower.to 7"), ("tower.to 2", "tower.to -1"), ("tower.call2 true", "tower.call2 false"), ("tower.door1.open 0", "tower.door1.opne 0"), ("tower.door1.wants false", "tower.door1.wants maybe"), ("tower.door2.tried", "tower.door2.tired")] {
+        let text = lift_text(l)
+        assert text.contains(from)
+        assert lift_from(std.text.replace(text, from, to)) == a_lift()
+    }
+}

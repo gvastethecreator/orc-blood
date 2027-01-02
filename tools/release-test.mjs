@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // What tools/release.mjs writes and what it refuses, in a small repo of its own. The tests that it runs before a tag are
-// not run here. Usage: node tools/release-test.mjs
+// not run here: empty files stand for them, and one small file for those of `orc`. Usage: node tools/release-test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ const root = path.join(import.meta.dirname, '..'), at = fs.mkdtempSync(path.join
 after(() => fs.rmSync(at, { recursive: true }));
 const git = (...a) => { const r = spawnSync('git', ['-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
 const commit = () => { git('add', '-A'); git('commit', '-q', '--no-verify', '-m', 'next'); };
-const release = (...a) => { const { ORC_REPO, ...env } = process.env, r = spawnSync(process.execPath, [file('tools/release.mjs'), ...a], { encoding: 'utf8', env }); return { code: r.status, said: r.stdout + r.stderr }; };
+const release = (...a) => { const { ORC_REPO, NODE_TEST_CONTEXT, ...env } = process.env, r = spawnSync(process.execPath, [file('tools/release.mjs'), ...a], { encoding: 'utf8', env }); return { code: r.status, said: r.stdout + r.stderr }; };
 const refuses = (a, why) => { const before = git('status', '--porcelain'), r = release(...a); assert.equal(r.code, 1, r.said); assert.match(r.said, why); assert.equal(git('status', '--porcelain'), before, 'a refusal changes nothing'); };
 const log = (text) => fs.writeFileSync(file('CHANGELOG.md'), fs.readFileSync(file('CHANGELOG.md'), 'utf8').replace('## Unreleased\n', `## Unreleased\n\n${text}\n`));
 const swap = (f, from, to) => { const t = fs.readFileSync(file(f), 'utf8'); assert.match(t, from); fs.writeFileSync(file(f), t.replace(from, to)); };
@@ -67,4 +67,21 @@ test('a tag only for what is main, whole, and has its number', () => {
   refuses(['tag'], /something stands under "Unreleased"/);
   refuses(['dance'], /it knows/);
   assert.equal(git('tag', '--list'), 'v0.1.0');
+});
+
+test('a test of orc that never ran makes the check fail, though node says that all passed', () => {
+  const tests = file('cli/tests/some.test.mjs'), begin = "import { test } from 'node:test';\ntest('first', () => {});\n";
+  for (const f of ['tools/test-cli.mjs', 'tools/none-missing.mjs', 'tools/slow-tests.mjs']) fs.cpSync(path.join(root, f), file(f));
+  // the other checks, each as a file that does nothing
+  for (const f of new Set(fs.readFileSync(file('tools/release.mjs'), 'utf8').match(/(?<=')[\w/.-]+\.(?:mjs|sh)(?=')/g))) if (!fs.existsSync(file(f))) { fs.mkdirSync(path.dirname(file(f)), { recursive: true }); fs.writeFileSync(file(f), ''); }
+  fs.mkdirSync(path.dirname(tests), { recursive: true });
+  fs.writeFileSync(tests, `${begin}test('second', () => {});\n`);
+  const whole = release('check');
+  assert.equal(whole.code, 0, whole.said);
+  assert.match(whole.said, /^ok {3}orc's tests/m);
+  fs.writeFileSync(tests, `${begin}test('ends all', () => process.exit(0));\ntest('never', () => {});\n`);
+  const early = release('check');
+  assert.equal(early.code, 1, early.said);
+  assert.match(early.said, /^FAIL orc's tests[^]*fail 0[^]*MISSING[^]*some\.test\.mjs:4 {2}test\('never'/m);
+  assert.match(early.said, /release: 1 of \d+ failed/);
 });

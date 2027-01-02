@@ -4,7 +4,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cornersOf, cracked, rulesOf, strays } from '../lib/crack.mjs';
+import { KINDS, cornersOf, cracked, cutsIn, rulesOf, strays } from '../lib/crack.mjs';
 
 // ============================================================================
 // Minimal binary glTF 2.0 (.glb) builder (self-contained, zero deps)
@@ -787,4 +787,59 @@ test('17. No thin triangle stands across a broken face, or single pixels along e
     assert.ok(across < 0.5, `${as}, ${sub}: ${across.toFixed(2)} metres of thin triangles stand across their face`);
     assert.ok(outside < 1e-4, `${as}, ${sub}: a corner lies ${(outside * 1000).toFixed(2)} mm outside of the thing`);
   }
+});
+
+test('18. Broken stone and split wood are rough inside, and the two sides of a crack still fit', () => {
+  for (const [as, size, least] of [['stone', [0.6, 0.5, 0.7], 9], ['wood', [0.9, 2, 0.05], 3]]) {
+    const { json, bin } = parseGlb(cracked(buildGlb({ meshes: [makeBox('thing', 0, 0, 0, ...size, { sub: 6 })], nodes: [{ name: 'thing', mesh: 0 }] }), { as, pieces: 22 }).glb), inside = json.materials.findIndex((m) => m.name === KINDS[as].inside.name);
+    assert.ok(inside >= 0);
+    const corners = new Map();
+    let bend = 0, all = 0;
+    for (const node of json.nodes) if (/^bit\./.test(node.name)) for (const part of json.meshes[node.mesh].primitives) {
+      if (part.material !== inside) continue;
+      const at = readAccessor(json, bin, part.attributes.POSITION), order = readAccessor(json, bin, part.indices), place = (i) => [0, 1, 2].map((k) => at[3 * i + k] + (node.translation?.[k] ?? 0)), over = new Map(), flats = [];
+      for (let i = 0; i < order.length; i += 3) {
+        const p = [0, 1, 2].map((k) => place(order[i + k])), [u, v] = [1, 2].map((k) => p[k].map((x, e) => x - p[0][e])), n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], long = Math.hypot(...n), names = p.map((q) => q.map((x) => Math.round(x * 1e5)).join());
+        flats.push([n.map((x) => x / (long || 1)), long]);
+        for (const q of names) { if (!corners.has(q)) corners.set(q, new Set()); corners.get(q).add(node.name); }
+        for (let k = 0; k < 3; k++) { const e = [names[k], names[(k + 1) % 3]].sort().join(' '); const was = over.get(e); if (was === undefined) over.set(e, flats.length - 1); else { const [a, b] = [flats[was], flats.at(-1)], w = Math.min(a[1], b[1]), c = a[0].reduce((s, x, q) => s + x * b[0][q], 0); bend += w * Math.acos(Math.min(1, Math.max(-1, c))) * 180 / Math.PI; all += w; } }
+      }
+    }
+    assert.ok(bend / all > least, `${as}: from one bit of a broken face to the next it bends by ${(bend / all).toFixed(1)} degrees only`);
+    const alone = [...corners.values()].filter((s) => s.size < 2).length;
+    assert.ok(alone <= corners.size * 0.01, `${as}: ${alone} of ${corners.size} corners of broken faces have none on the other side`);
+  }
+});
+
+test('19. A shard is glass all round, and so is the line along its edge: what is solid there is darkened in part by its own shadow or by the glass, and flickers in flight', () => {
+  const thick = 0.006, { json, bin } = parseGlb(cracked(buildGlb({ meshes: [makeBox('pane', 0, 0, 0, 0.9, 1.1, thick)], nodes: [{ name: 'pane', mesh: 0 }] }), { as: 'glass' }).glb);
+  const named = (i) => json.materials[i].name, shards = json.meshes.filter((m) => m.primitives.every((p) => named(p.material) !== 'crack'));
+  assert.ok(shards.length > 40, `${shards.length} shards`);
+  assert.equal(json.materials.find((m) => m.name === 'crack').alphaMode, 'BLEND');
+  let sides = 0;
+  for (const { primitives } of shards) {
+    assert.deepEqual(primitives.map((p) => named(p.material)).filter((n) => n === 'glass edge'), []);
+    for (const part of primitives) { const ways = readAccessor(json, bin, part.attributes.NORMAL); for (let i = 0; i < ways.length; i += 3) if (Math.abs(ways[i + 2]) < 0.1) sides++; }
+  }
+  // they are still there: two triangles for each side of each shard, and no shard has less than three
+  assert.ok(sides >= shards.length * 3 * 4, `${sides} corners of broken sides at ${shards.length} shards`);
+});
+
+test('20. Cut anew, a thing keeps the numbers of its earlier cuts to the last digit, each once, and the same cut again adds none', () => {
+  const box = buildGlb({ meshes: [makeBox('box', 0, 0, 0, 0.4, 0.4, 0.4)], nodes: [{ name: 'box', mesh: 0 }] }), [one, two, three] = [1, 2, 3].map((seed) => cracked(box, { as: 'stone', pieces: 8, seed }));
+  const a = rulesOf('box', one.bits, one.glb), again = rulesOf('box', one.bits, one.glb, null, cutsIn(a, 'box'));
+  assert.equal(again, a);
+  assert.doesNotMatch(a, /before/);
+  const b = rulesOf('box', two.bits, two.glb, null, cutsIn(a, 'box')), c = rulesOf('box', three.bits, three.glb, null, cutsIn(b, 'box'));
+  assert.equal(cutsIn(c, 'box').length, 3);
+  assert.deepEqual(cutsIn(c, 'box').slice(0, 2), [cutsIn(a, 'box')[0], cutsIn(b, 'box')[1]]);
+  assert.match(c, /\.before\(BOX_WAS1_PIECES, BOX_WAS1_JOINTS, BOX_WAS1_SETS\)\.before\(BOX_WAS2_PIECES/);
+  // a file with the line ends of Windows has them too
+  assert.deepEqual(cutsIn(c.replaceAll('\n', '\r\n'), 'box'), cutsIn(c, 'box'));
+  // back to the first cut: that is the present one now, and the others stay
+  const d = rulesOf('box', one.bits, one.glb, null, cutsIn(c, 'box'));
+  assert.equal(cutsIn(d, 'box').length, 3);
+  assert.deepEqual(cutsIn(d, 'box').at(-1), cutsIn(a, 'box')[0]);
+  // what the kit is given has as many numbers as it says
+  for (const cut of cutsIn(c, 'box')) for (const x of cut) assert.equal(x.text.split(',').filter((e) => e.trim()).length, x.many);
 });

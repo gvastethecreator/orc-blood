@@ -1,0 +1,65 @@
+/// What stands on the screen. Her words at the top, the questions at the bottom, each with its key and as a button for a mouse and a finger. Lengths are
+/// hundredths of the picture's shorter side, and nothing is broader than that side: so it fits a phone held upright. In a talk everything hangs at the
+/// left edge: there it fills a phone, and on a wide screen it leaves the right half to her.
+namespace game
+
+const INK: kit.Color = kit.Color { r: 250, g: 243, b: 226 }
+const FAINT: kit.Color = kit.Color { r: 214, g: 201, b: 172 }
+const HONEY: kit.Color = kit.Color { r: 255, g: 200, b: 92 }
+const SHADE: kit.Color = kit.Color { r: 38, g: 28, b: 18 }
+
+fn words(mut w: kit.Words, g: Play) {
+    if g.her.is_open() { talk(mut w, g) ; return }
+    if g.done {
+        w.box(.Top, 0.0, 6.5, 94.0, 9.6, 2.0, SHADE.faded(0.6))
+        w.text(.Top, 0.0, 9.0, 4.2, INK, ENDING)
+        w.box(.Bottom, 0.0, 17.0, 52.0, 8.6, 2.0, SHADE.faded(0.6))
+        w.text(.Bottom, 0.0, 19.3, 4.2, FAINT, "Begin again")
+        w.key(.Bottom, 20.5, 19.0, 3.2, "R")
+        w.tap(.Bottom, 0.0, 17.5, 90.0, 8.0, AGAIN, "Begin again")
+    } else {
+        // the first thing that one has to read, so it is large, in as many rows as it needs
+        let rows = w.wrap(5.2, 82.0, HINT)
+        w.box(.Top, 0.0, 4.5, 94.0, 17.0 + rows.len().to_f32() * 6.8, 2.0, SHADE.faded(0.66))
+        w.text(.Top, 0.0, 7.0, 9.0, INK, "Maren's Orchard")
+        let y = 18.5f32
+        for row in rows { w.text(.Top, 0.0, y, 5.2, INK, row) ; y += 6.8 }
+    }
+    w.box(.Bottom, 0.0, 6.0, 52.0, 9.0, 2.0, SHADE.faded(0.72))
+    w.text(.Bottom, 0.0, 8.4, 4.6, HONEY, "Talk to $NAME")
+    // the key is for whoever has one: the whole button can be tapped
+    w.key(.Bottom, 20.5, 8.1, 3.4, "E")
+    w.tap(.Bottom, 0.0, 6.0, 52.0, 9.0, TALK, "Talk to $NAME")
+}
+
+fn talk(mut w: kit.Words, g: Play) {
+    // she may say more than the written line, where an AI speaks for her: the box grows with it
+    let hers = if g.her.waiting() { ". . ." } else { g.line.clone() }
+    let asked = if g.you.is_empty() { 0.0f32 } else { w.wrap(3.6, 86.0, g.you).len().to_f32() * 4.86 + 1.4 }
+    let rows = w.wrap(4.4, 86.0, hers).len().to_f32() * 5.94
+    w.box(.TopLeft, 3.0, 3.0, 94.0, 7.6 + asked + rows + 2.6, 2.0, SHADE.faded(0.78))
+    w.text(.TopLeft, 7.0, 5.0, 3.6, HONEY, "$NAME, ${g.mood()}")
+    if !g.you.is_empty() { let _ = w.paragraph(.TopLeft, 7.0, 10.6, 86.0, 3.6, FAINT, g.you) }
+    // no answer isn't one, and looks different
+    let _ = w.paragraph(.TopLeft, 7.0, 10.6 + asked, 86.0, 4.4, if g.her.lost() { FAINT } else { INK }, hers)
+    // on the way to her the picture still moves: there is nothing to choose before one stands beside her
+    if g.leaving > 0 || g.near < WAY { return }
+
+    // the line stays while she thinks, so that whoever types keeps it. It shows itself only where an AI can answer
+    w.field(.BottomLeft, 3.0, 4.0, 94.0, 4.0, g.her, ANYTHING)
+    // on a phone the keyboard takes half of the picture
+    if g.her.waiting() || g.her.typing() { return }
+    let all = questions()
+    // room between them for a finger; more than four move closer together
+    let step: f32 = if all.len() > 4 { 8.6 } else { 9.9 }
+    let y = (if g.her.hears() { 15.5 } else { 4.0 }) + all.len().to_f32() * step
+    // from the top down, so that the Tab key goes through them as they are read
+    for q in all {
+        y -= step
+        let high = step - 1.2
+        w.box(.BottomLeft, 3.0, y, 94.0, high, 1.6, SHADE.faded(0.72))
+        w.text(.BottomLeft, 7.0, y + high * 0.5 - 1.9, 4.2, HONEY, q.key)
+        w.text(.BottomLeft, 12.0, y + high * 0.5 - 1.9, 4.2, INK, q.said)
+        w.tap(.BottomLeft, 3.0, y, 94.0, high, q.action, q.said)
+    }
+}

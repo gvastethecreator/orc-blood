@@ -587,3 +587,26 @@ test "shots: a glide right after a chase begins at the game's camera of now" {
     let _ = d.step(now, Vec3 {})
     assert near3(d.seen(now, 0.0, false).at, now.at)
 }
+
+test "shots: one that stays until it is skipped leaves the count of steps whole, with others behind it" {
+    let d = shots()
+    let game_cam = camera(vec3(0.0, 2.0, 8.0), Vec3 {}, 50.0)
+    d.play([shot_cut("menu", UP, AHEAD, 50.0, std.u32.MAX), shot_cut("in", RIGHT, AHEAD, 50.0, 60)])
+    assert d.left() == std.u32.MAX
+    for _ in 0..3u32 { assert d.step(game_cam, Vec3 {}) && d.name() == "menu" }
+    assert d.left() > 1000000
+    d.skip(0)
+    assert !d.active() && d.left() == 0
+}
+
+test "shots: a key made from a camera shows what that camera saw" {
+    let c = Camera { near: 0.2, ..camera_beside(vec3(3.0, 2.0, 8.0), vec3(0.0, 1.0, 0.0), 35.0, 0.3) }
+    for far in [6.0f32, 0.0, -4.0] {
+        let d = shots()
+        d.play([Shot { keys: [shot_key_of(0, c, far)], ..shot_cut("as it was", UP, AHEAD, 50.0, 10) }])
+        assert d.step(camera(UP, AHEAD, 70.0), Vec3 {})
+        let now = d.seen(camera(UP, AHEAD, 70.0), 1.0, false)
+        assert near3(now.at, c.at) && near3(now.ahead, c.ahead) && near3(now.up, c.up)
+        assert near(now.lens, c.lens) && near(now.near, c.near) && near(now.aside, c.aside)
+    }
+}

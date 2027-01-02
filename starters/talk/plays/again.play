@@ -1,0 +1,18 @@
+# Two keys at once are one question, and beginning again forgets all of it.
+seed 1
+voice none
+tap talk
+wait 1s
+hold one+two 1
+wait 1s
+expect one = true
+expect two = false
+tap two
+until state = won within 2s
+tap again
+expect state = playing
+expect one = false
+expect two = false
+expect talks = false
+expect near = 0
+wait 1s

@@ -2,7 +2,7 @@
 
 This is an **ORC BLOOD** game written in pure **Blood 0.0.29** (`caps: []`, single-player 3D). Game code emits a portable drawing command stream and WGSL shaders and is not tied to the browser; today `orc` ships with a built-in WebGPU browser runner (`orc open`, `orc publish`) and headless software rendering (`orc see`), while a native desktop or other host is meant to read the same `engine/cli/CONTRACT.md` stream without changing game code (no native runner ships in `orc` yet).
 
-Start in `game/game.blood` with `impl kit.Game for Play`, read `engine/kit/README.md`, and leave `game/web.blood` untouched.
+Start in `game/game.blood` with `impl kit.Game for Play`, read `engine/kit/README.md`, and leave `game/web.blood` untouched. If there is a `PERSON.md`, read it first when you change who the player talks to.
 
 Read one file at a time. Many agents' tools show only the beginning of a long output, and several files in one `cat` are soon too long. `engine/kit/README.md` is long: `grep -n '^## ' engine/kit/README.md` shows its parts, read the one you need. Read every other file above 30 KB, such as `engine/docs/models.md`, in parts too (`wc -c` shows the size).
 
@@ -79,7 +79,7 @@ Plain shapes are for finding out whether the game plays well. Before anybody els
 - `engine/` — vendored engine packages (`engine/kit/README.md`) and `engine/docs/` copied by `orc new`, and `engine/art/`, which makes models. **Do not edit `engine/`.**
 - `models/` — with clang: one `NAME.blood` for each model of `orc make`, a figure's movements in it. No part of the game. `orc make` runs them as a program: not in a game that you don't trust.
 - `art/` — without clang: one `NAME.mjs` for each model, which writes `assets/NAME.glb` with `engine/art/sculpt.mjs`; also a safe place to keep downloaded source files for `orc move` separate from generated game assets (for example `art/source/Fox.glb` -> `assets/fox.glb`).
-- `assets/` — files loaded by the game.
+- `assets/` — files loaded by the game. Free models, pictures, sounds and music that people gave for such games, and how to take one safely: https://github.com/TheOrcDev/orc-blood/blob/main/docs/resources.md
 - `talk/` — for people who talk with a real voice: `settings.json` and a card for each person. With your written lines alone, or the pretended voice, a game needs neither. Never a key.
 - `plays/` — deterministic `.play` scripts, and `kept.json`, orc's list of those that passed.
 - `CREDITS.md` — who made the game, and whose each file in `assets/` is; `orc publish` asks for it.

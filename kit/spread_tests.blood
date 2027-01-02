@@ -80,3 +80,33 @@ test "spread rejects bad bounds, missing ids and a full field" {
     let _ = s.step()
     assert s.shocked_at(patch_at(255).middle)
 }
+
+test "spread: what is put out stays out and keeps its fuel, and what is taken away burns nobody and gives no number to another" {
+    let s = spread()
+    for i in 0..3u32 { let _ = s.add(.Flammable, patch_at(i), 2.0) }
+    let _ = s.add(.Water, patch_at(9), 0.0)
+    assert s.ignite(0)
+    for _ in 0..30u32 { assert s.step().is_empty() }
+    assert s.extinguish(0) && !s.extinguish(3) && !s.extinguish(99)
+    for _ in 0..120u32 { assert s.step().is_empty() }
+    let .Some(n) = s.get(0) else { assert false ; return }
+    assert !n.burning && !n.burnt_out && n.heat == 0.0 && near(n.fuel, 1.5) && !s.burning_at(patch_at(0).middle)
+    // the middle one is gone: fire doesn't cross the gap, and the others keep their numbers
+    assert s.remove(1) && !s.remove(1) && s.get(1).is_none() && !s.ignite(1)
+    assert s.ignite(0)
+    let burnt: Vec<u32> = []
+    for _ in 0..240u32 { for id in s.step() { burnt.push(id) } }
+    assert burnt == [0u32]
+    let .Some(far) = s.get(2) else { assert false ; return }
+    assert far.heat == 0.0 && near(far.fuel, 2.0)
+    assert s.add(.Flammable, patch_at(1), 1.0) == .Some(4)
+}
+test "spread: two things in the very same place burn one after the other, each once" {
+    let s = spread()
+    s.ignite_time = 0.1
+    for _ in 0..2u32 { let _ = s.add(.Flammable, patch_at(0), 0.5) }
+    assert s.ignite(1)
+    let burnt: Vec<u32> = []
+    for _ in 0..120u32 { for id in s.step() { burnt.push(id) } }
+    assert burnt == [1u32, 0]
+}

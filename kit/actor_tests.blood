@@ -722,3 +722,26 @@ test "a full row of jolts or materials leaves the actor usable" {
     a.step(HOME, AHEAD)
     assert a.odd().is_empty() && a.seen(1.0).bends.len() == 1
 }
+
+test "a hand that pointed lets go when it is told to, and only that one" {
+    let a = actor("fox.glb", 0.7, HOME)
+    for _ in 0..40 { a.play("Walk") ; a.point("arm.L", "hand.L", HOME.plus(vec3(-2.0, 1.0, -3.0))) ; a.point("arm.R", "hand.R", HOME.plus(vec3(2.0, 1.0, -3.0))) ; a.step(HOME, AHEAD) }
+    assert a.looks.len() == 2
+    a.stop_point("arm.L")
+    a.stop_point("nobody")
+    for _ in 0..120 { a.play("Walk") ; a.step(HOME, AHEAD) }
+    assert a.looks.len() == 1 && a.looks[0].joint == "arm.R"
+}
+
+test "a moment ago it stood in the same place, earlier in its clip and never before the beginning" {
+    let a = actor("fox.glb", 0.7, HOME)
+    for _ in 0..30 { a.play("Swing") ; a.step(HOME, AHEAD) }
+    let now = a.seen(1.0)
+    let was = a.before(0.1).seen(1.0)
+    assert was.clips.len() == now.clips.len() && was.at == now.at
+    assert (now.clips[0].at - was.clips[0].at - 0.1).abs() < 0.001
+    for none in [0.0f32, -1.0, std.f32.NAN, std.f32.INFINITY] { assert a.before(none).seen(1.0).clips[0].at == now.clips[0].at }
+    assert a.before(99.0).seen(1.0).clips[0].at == 0.0
+    // who has never played anything has no moment before
+    assert actor("fox.glb", 0.7, HOME).before(0.5).seen(1.0).clips.len() == actor("fox.glb", 0.7, HOME).seen(1.0).clips.len()
+}

@@ -48,12 +48,12 @@ Full language traps: [references/blood-traps.md](references/blood-traps.md).
 ```sh
 git clone https://github.com/TheOrcDev/orc-blood
 node orc-blood/cli/orc.mjs doctor --install            # once: fetches 480 MB into one folder (1 GB on disk; Windows: 950 MB, 1.2 GB), tries everything
-node orc-blood/cli/orc.mjs new my-game --from space    # or: --from arena
+node orc-blood/cli/orc.mjs new my-game --from space    # or: --from arena, --from talk
 cd my-game
 ```
 - The repo is public and needs no login. If the clone fails, it is the network or Git on this computer: say what Git said. ORC BLOOD comes from this repo only, not from npm.
 - `npm install -g ./orc-blood/cli` makes the command `orc`, as it is called from here on. Without it write `node PATH/orc-blood/cli/orc.mjs`.
-- `space` is Slipstream (ship flying through gates). `arena` is Sun Court (fox running over a court and jumping beams). Pick the nearer one and make it your own; there is no empty starter. Both bring the same engine, including skeleton figures.
+- `space` is Slipstream (ship flying through gates). `arena` is Sun Court (fox running over a court and jumping beams). `talk` is Maren's Orchard (one place and one person to talk to, with ready questions and a line to type into; its `PERSON.md` says how to put somebody else there). Pick the nearest one and make it your own; there is no empty starter. All bring the same engine, including skeleton figures.
 - Make the game in a folder of its own, never inside the engine's repo.
 - Write in `game/`, `assets/`, `plays/`, `models/`, `art/` and, for people who talk, `talk/`. Leave `engine/` and `game/web.blood` alone.
 - A starter is a whole game with its models and plays. Before changing rules, let go of what isn't yours: `AGENTS.md` says how under "Make the starter your own" (`orc play --forget plays/*.play` first, never edit `plays/kept.json`).
@@ -62,7 +62,7 @@ cd my-game
 | `orc` | What it is for |
 |---|---|
 | `doctor` | What is missing on this computer; `--install` brings it |
-| `new` | Begins a game from a starter (`--from space` or `--from arena`) |
+| `new` | Begins a game from a starter (`--from space`, `--from arena` or `--from talk`) |
 | `check` | Types, files, shaders, sounds, unit tests, every named scene (1 s + draw) and all kept plays. `--quick` checks types and rules in seconds; `--tests` adds unit tests |
 | `see` | Pictures, a strip of pictures or a film, without a window or GPU (`--at`, `--from`, `--to`, `--strip`, `--film`, `--scene`) |
 | `sense` | Says in words, without a browser, what the player has before them, and goes on with the player's own keys (`--at`, `--do "look round"`, `--find`, `--map`, `--try`) |
@@ -85,7 +85,7 @@ Each takes `--json`, and `orc help COMMAND` says more. Exit code `0` is pass, `1
 1. **State the core loop** in one sentence: what the player does, how one wins, how one loses. Build that first with plain shapes to prove the gameplay.
 2. **Iterate fast:** change a little, then `orc check --quick`.
 3. **Look:** `orc see` draws the game into `.orc/see/`; open the picture and judge it as a player would. What is unclear, empty, too dark or ugly? Batch moments in one run (`orc see win --at 3s --at 16s --size 1440x810`; free cameras in [references/workflow-and-cli.md](references/workflow-and-cli.md)). A green check says nothing about looks. Has the person a photo or film picture of the mood they want? `orc see --match ../target.jpg` says in numbers what differs and which setting moves it.
-   Between pictures ask `orc sense win --at 9s`: where things are, what hides them, in which state, what changed. It is quicker than a picture and blind to colour, light, movement and beauty, and its last line says so each time.
+   Between pictures ask `orc sense win --at 9s`: where things are, what hides them, in which state, what changed. What is too dark to make out it doesn't name. It is quicker than a picture and blind to colour, movement and beauty, and its last line says so each time.
 4. **Play:** write `plays/win.play` and `plays/lose.play` with `expect` lines (or record with `orc play --auto --write plays/win.play`), and run `orc play`. `orc check` re-runs every kept play.
 5. **Finish the mechanics and audio:** goal, danger, win, loss, restart action, and sounds verified with `orc sound`.
 6. **Raise the looks and movement** by [references/looks.md](references/looks.md) (`engine/docs/looks.md`), giving looks as much time as rules: sculpt and bake the 3 to 5 focal objects. If `orc doctor` finds clang 16, use `orc make` for all of them (`engine/docs/models.md`), including animated figures (armoured guards, machines, animals without fur such as a viper) via `fn figure`, or `orc move NAME --onto FILE.glb` to animate an existing `.glb`, rigged or still; if clang is absent, use `engine/art/sculpt.mjs` (Node only, in seconds). [Bloodshot](https://github.com/anomalyco/bloodshot) is a larger, separate Blood tool, for when your person asks for it (`starters/art/README.md` in the engine repo). Match foot speed in code with `actor.stride(...)` using the line `orc make`/`orc move` prints, and use `actor.point(...)` to aim limbs at targets. Check each `.glb` alone with `orc model` and fix movement `LOOK` hints before placing it; for people or animals with bare faces, skin, or fur use an external `.glb`, best a rigged one (animated with `orc move` if needed; it takes a still one, too) or keep them covered (helmet, hood, cape, armour) and say so. Fix every beginner tell.

@@ -1,0 +1,30 @@
+# Goes to Maren and asks for the two things she knows. She may go on talking when the game is won.
+# Each text stays for a second, so that `orc see win` can show all of them: the times are in PERSON.md.
+seed 1
+voice none
+expect talks = false
+tap one
+expect one = false
+wait 1s
+tap talk
+expect she = listening
+wait 1s
+see
+tap how
+expect she = thinking
+wait 1s
+expect state = playing
+tap one
+wait 1s
+expect one = true
+expect state = playing
+tap two
+until state = won within 2s
+wait 1s
+see won
+expect lost = false
+tap bye
+expect she = thinking
+until talks = false within 5s
+until near = 0 within 3s
+wait 1s

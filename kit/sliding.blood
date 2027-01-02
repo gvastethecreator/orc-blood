@@ -1,0 +1,180 @@
+/// A door whose leaves slide into the wall: one leaf, or two that part. By hand, with a key, or by itself for whoever comes near.
+///
+///     // in `start`: a doorway 1.6 m wide that shuts two seconds after the last one went
+///     hall: kit.slide_door(kit.block(at, kit.vec3(1.6, 2.2, 0.08))).shuts_after(2.0)
+///     // in every `step`
+///     if g.hall.let_in([g.hero], 4.0) { hiss() }                  // opens for who is that near. By hand: `g.hall.use_by(g.has_key)`
+///     let _ = g.hall.step_by([g.hero])                            // it catches nobody: it opens again
+///     for s in g.hall.solids() { g.level.push(s) }                // always as many, and in the same order
+///     // in `draw`
+///     for s in g.hall.seen(p.between) { p.solid(s, steel) }
+namespace kit
+
+priv const SLIDE_SOFT: f32 = 4.0
+
+@derive(Copy, Eq, Show)
+pub struct SlideDoor {
+    /// A block that fills the doorway: the leaves, shut. They slide along its own x.
+    pub shut: Solid
+    /// 2 part in the middle. 1 slides to +x.
+    pub leaves: u32 = 2
+    /// Metres a second.
+    pub fast: f32 = 1.2
+    /// This share of each leaf goes into the wall.
+    pub away: f32 = 0.95
+    /// Seconds it stays open when nobody is near. 0: until somebody shuts it.
+    pub stays: f32 = 0.0
+    pub locked: bool = false
+    /// Somebody has found out that it is locked, by `use_by`. Until then nothing tells it.
+    pub tried: bool = false
+    /// 0 shut, 1 open.
+    pub open: f32 = 0.0
+    /// Somebody stood in its way in the last step.
+    pub held: bool = false
+    /// Only in the step in which it came to be open, or shut.
+    pub arrived: bool = false
+    wants: bool = false
+    speed: f32 = 0.0
+    was: f32 = 0.0
+    waits: u32 = 0
+}
+
+/// `shut` fills the doorway and turns as its wall does: `kit.block(at, kit.vec3(1.6, 2.2, 0.08)).facing(yaw)`. Only a block slides.
+pub fn slide_door(shut: Solid, leaves: u32 = 2) -> SlideDoor { SlideDoor { shut, leaves } }
+pub fn SlideDoor.shuts_after(d: SlideDoor, seconds: f32) -> SlideDoor { SlideDoor { stays: seconds, ..d } }
+/// The same, locked.
+pub fn SlideDoor.bolted(d: SlideDoor) -> SlideDoor { SlideDoor { locked: true, tried: false, ..d } }
+pub fn SlideDoor.unlock(mut d: SlideDoor) { d.locked = false ; d.tried = false }
+pub fn SlideDoor.is_shut(d: SlideDoor) -> bool { d.open == 0.0 }
+
+/// How wide a leaf is, and how far it goes.
+priv fn SlideDoor.leaf(d: SlideDoor) -> (f32, f32) {
+    let .Block { half } = d.shut.form else { return (0.0, 0.0) }
+    let wide = half.x * 2.0 / std.num.min(std.num.max(d.leaves, 1), 2).to_f32()
+    if !(wide > 0.0 && wide < 1.0e6) { return (0.0, 0.0) }
+    (wide, wide * (if d.away.is_finite() { d.away.clamp(0.05, 1.0) } else { 0.95 }))
+}
+/// A lock holds a door that is shut. One that is locked while it stands open can still be shut, and is locked then.
+priv fn SlideDoor.is_bolted(d: SlideDoor) -> bool { d.locked && d.open == 0.0 }
+/// A number that is none counts as shut.
+priv fn SlideDoor.share(d: SlideDoor) -> f32 { if d.open > 0.0 { d.open.min(1.0) } else { 0.0 } }
+
+/// It opens, or stays open for longer. False if it is locked, or is open or on its way already.
+pub fn SlideDoor.opens(mut d: SlideDoor) -> bool {
+    if d.is_bolted() { return false }
+    d.waits = 0
+    if d.wants { return false }
+    d.wants = true
+    true
+}
+pub fn SlideDoor.shuts(mut d: SlideDoor) -> bool {
+    let did = d.wants
+    d.wants = false
+    did
+}
+/// For a door that sees people: it opens for whoever is nearer than this, metres. True when it begins to.
+pub fn SlideDoor.let_in(mut d: SlideDoor, people: [Walker], near: f32) -> bool {
+    let shut = d.shut
+    (people.any { w => shut.nearest(w.body().middle).far < near }) && d.opens()
+}
+/// Somebody uses it, by hand: it does what `sensed` says. One that moves turns round. With the key a lock opens and stays open.
+pub fn SlideDoor.use_by(mut d: SlideDoor, has_key: bool) -> DoorDid {
+    if d.is_bolted() {
+        if !has_key { d.tried = true ; return .Locked }
+        d.unlock()
+    }
+    if d.wants { let _ = d.shuts() ; .Shuts } else { let _ = d.opens() ; .Opens }
+}
+
+/// Once in every step. It never goes through anybody: when somebody stands between its leaves it opens again. True when that is so.
+pub fn SlideDoor.step_by(mut d: SlideDoor, people: [Walker]) -> bool {
+    d.arrived = false
+    d.held = false
+    d.open = d.share()
+    d.was = d.open
+    if d.wants && d.open == 1.0 && d.stays > 0.0 {
+        d.waits += 1
+        if d.waits.to_f32() * STEP >= d.stays { d.wants = false }
+    }
+    let (goal, far) = (if d.wants { 1.0f32 } else { 0.0 }, d.leaf().1)
+    if d.open == goal || far == 0.0 { d.speed = 0.0 ; return false }
+    // no faster than somebody is thick in one step
+    let (at, speed) = glide_to(d.open * far, d.speed, goal * far, if d.fast.is_finite() { d.fast.clamp(0.05, 15.0) } else { 1.2 }, SLIDE_SOFT)
+    let next = SlideDoor { open: if at == goal * far { goal } else { (at / far).clamp(0.0, 1.0) }, speed, ..d }
+    let (here, there) = (d.solids(), next.solids())
+    for person in people {
+        let body = person.body().middle
+        for k in 0..here.len() {
+            let gap = there[k].nearest(body).far
+            if gap < person.radius && gap < here[k].nearest(body).far {
+                d.held = true
+                d.speed = 0.0
+                let _ = d.opens()
+                return true
+            }
+        }
+    }
+    d = next
+    d.arrived = d.open == goal
+    false
+}
+/// One step towards a goal: it starts and stops softly, and arrives exactly. Gives the place and the speed.
+fn glide_to(at: f32, speed: f32, goal: f32, fast: f32, soft: f32) -> (f32, f32) {
+    let left = goal - at
+    let way = if left < 0.0 { -1.0f32 } else { 1.0 }
+    let most = fast.min((2.0 * soft * left.abs()).sqrt())
+    let go = (if speed.is_finite() { speed * way } else { 0.0 }).clamp(-fast, fast)
+    let go = (go + soft * STEP).min(most)
+    if go * STEP >= left.abs() { return (goal, 0.0) }
+    (at + go * way * STEP, go * way)
+}
+
+priv fn SlideDoor.at_share(d: SlideDoor, open: f32) -> Vec<Solid> {
+    let .Block { half } = d.shut.form else { return [d.shut] }
+    let (wide, far) = d.leaf()
+    if far == 0.0 { return [d.shut] }
+    let form = Form.Block { half: vec3(wide * 0.5, half.y, half.z) }
+    if d.leaves < 2 { return [Solid { form, middle: d.shut.middle.plus(shows(d.shut, vec3(open * far, 0.0, 0.0))), ..d.shut }] }
+    let aside = shows(d.shut, vec3(wide * 0.5 + open * far, 0.0, 0.0))
+    [Solid { form, middle: d.shut.middle.minus(aside), ..d.shut }, Solid { form, middle: d.shut.middle.plus(aside), ..d.shut }]
+}
+/// Its leaves as they stand. Always as many.
+pub fn SlideDoor.solids(d: SlideDoor) -> Vec<Solid> { d.at_share(d.share()) }
+/// The same between two steps, for `draw`.
+pub fn SlideDoor.seen(d: SlideDoor, between: f32) -> Vec<Solid> { d.at_share(d.was + (d.share() - d.was) * between) }
+
+/// What it says of itself, for `Focus` and `orc sense`, as a hinged door does.
+pub fn SlideDoor.sensed(d: SlideDoor, name: str, action: u32, has_key: bool) -> Sensed {
+    let (low, top) = d.shut.bounds()
+    let (high, wide) = (top.y - low.y, (d.leaf().0 * std.num.min(std.num.max(d.leaves, 1), 2).to_f32()).max(0.05))
+    let (known, reach) = (d.is_bolted() && d.tried, 1.0 + wide * 0.5)
+    let state = if d.held { "blocked" } else if known { "locked" } else if d.wants { if d.open < 1.0 { "opening" } else { "open" } } else if d.open > 0.0 { "closing" } else { "closed" }
+    let t = sensed(name, d.shut.middle.minus(UP.times(high * 0.5)), high).broad(wide).is_now(state)
+    if known && !has_key { return t.cannot("open", action, reach, "a key") }
+    t.can(if d.wants { "close" } else { "open" }, action, reach)
+}
+
+/// How it stands and moves, its lock, and what the player knows of it. Not its place, for the game builds that in `start`. `prefix` has the signs
+/// of a save's field, 52 at most.
+pub fn SlideDoor.save(d: SlideDoor, prefix: str, mut out: Save) {
+    // Save refuses a field without a name and tells it
+    if prefix.is_empty() || prefix.len() > 52 { out.flag("", false) ; return }
+    out.number("$prefix.open", d.share())
+    out.number("$prefix.speed", d.speed)
+    out.flag("$prefix.wants", d.wants)
+    out.count("$prefix.waits", d.waits.to_i64())
+    out.flag("$prefix.locked", d.locked)
+    out.flag("$prefix.tried", d.tried)
+}
+/// The same back. What isn't whole changes nothing: the door stays as in `start`.
+pub fn SlideDoor.load(mut d: SlideDoor, prefix: str, saved: Saved) { if d.read_back(prefix, saved) is .Some(door) { d = door } }
+/// As it was, or none if a part of it is missing or can't be.
+fn SlideDoor.read_back(d: SlideDoor, prefix: str, saved: Saved) -> Option<SlideDoor> {
+    let .Some(open) = saved.number("$prefix.open", 0.0, 1.0) else { return .None }
+    let .Some(speed) = saved.number("$prefix.speed", -15.0, 15.0) else { return .None }
+    let .Some(wants) = saved.flag("$prefix.wants") else { return .None }
+    let .Some(waits) = saved.count("$prefix.waits", 0, 1000000000) else { return .None }
+    let .Some(locked) = saved.flag("$prefix.locked") else { return .None }
+    let .Some(tried) = saved.flag("$prefix.tried") else { return .None }
+    .Some(SlideDoor { open, was: open, speed, wants, waits: waits.to_u32(), locked, tried, held: false, arrived: false, ..d })
+}

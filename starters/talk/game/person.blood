@@ -1,0 +1,61 @@
+/// Who lives here: her name, her mood, how she talks and the two things she knows. All that she says without an AI stands in this file and nowhere
+/// else. To make somebody else of her, change this file and `talk/person.json`: `PERSON.md` goes through it line by line.
+namespace game
+
+const NAME: str = "Maren"
+/// Stands beside her name: at first, and once she has told both things.
+const MOOD: str = "worried"
+const MOOD_AFTER: str = "relieved"
+/// Before anybody has asked her anything.
+const GREETING: str = "Mind the grass. I'm listening for a swarm."
+/// Under the title, before one goes to her.
+const HINT: str = "The beekeeper has lost a swarm. Ask her about it."
+/// When both things are told.
+const ENDING: str = "Now you know where to look, and when to hurry."
+/// In the empty line for the player's own words. The line is there only where an AI can answer.
+const ANYTHING: str = "Ask Maren anything"
+/// When no answer came to the player's own words. Never something that could pass for an answer.
+const AGAIN_PLEASE: str = "Sorry, the bees. Say that again?"
+
+/// One ready question. `said` is what the player says, `line` what she answers. Without an AI it is the whole answer, so it has to make sense alone.
+struct Question {
+    /// Which key and which moment on her card: one of the four in `game.blood`.
+    action: u32
+    key: str
+    moment: str
+    /// One word for it, for `orc sense`: `orc sense --do "talk Maren" --do "swarm Maren"`.
+    verb: str
+    said: str
+    line: str
+    /// Which of her movements goes with the answer: "Talk", "Grieve" with the head down, "Point" up into the tree, "Ease", when she looks after the bees and a worry goes, or "Nod". They are made in `models/person.blood`.
+    clip: str = "Talk"
+}
+/// How she is, the two things she knows, and goodbye. They stand on the screen in this order.
+fn questions() -> Vec<Question> {
+    [
+        Question {
+            action: HOW, key: "1", moment: "how", verb: "greet",
+            said: "How are you today?",
+            line: "Worried. Half of my oldest hive flew off at noon, and an empty box is a sad sight.",
+            clip: "Grieve",
+        },
+        Question {
+            action: ONE, key: "2", moment: "one", verb: "swarm",
+            said: "Where does a swarm go?",
+            line: "Never far at first. It hangs in a tree close by, like a bunch of grapes, and waits a day for its scouts. So I look up, not out.",
+            clip: "Point",
+        },
+        Question {
+            action: TWO, key: "3", moment: "two", verb: "rain",
+            said: "Will it rain?",
+            line: "Before evening. Look, the bees all fly home, and none goes out. They do that an hour before rain, and an hour is enough for me.",
+            clip: "Ease",
+        },
+        Question {
+            action: BYE, key: "4", moment: "bye", verb: "leave",
+            said: "Goodbye, Maren.",
+            line: "Go well. And if you hear a tree hum, call me.",
+            clip: "Nod",
+        },
+    ]
+}

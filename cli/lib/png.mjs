@@ -15,8 +15,8 @@ export function png(width, height, grey) {
 }
 
 /** The dots of a PNG as red, green and blue, a byte each: what orc make cuts a drawn figure out of. Its own words say what it can't read.
- *  Of a picture that lets something through, only the colour counts. `most`: more dots than that are refused before anything is unpacked. */
-export function dotsOf(file, most = 8192 * 8192) {
+ *  Of a picture that lets something through, only the colour counts, unless `keep` is 4: then how much is there comes behind it. `most`: more dots than that are refused before anything is unpacked. */
+export function dotsOf(file, most = 8192 * 8192, keep = 3) {
   const bad = (what) => { throw Error(what); };
   if (file.length < 57 || file.readUInt32BE(0) !== 0x89504e47 || file.readUInt32BE(4) !== 0x0d0a1a0a) bad('it is no PNG');
   let at = 8, wide = 0, high = 0, kind = 0, ended = false;
@@ -38,7 +38,7 @@ export function dotsOf(file, most = 8192 * 8192) {
   let raw;
   try { raw = zlib.inflateSync(Buffer.concat(parts), { maxOutputLength: (row + 1) * high }); } catch { bad('it is damaged'); }
   if (raw.length !== (row + 1) * high) bad('it is damaged');
-  const out = Buffer.alloc(wide * high * 3);
+  const out = Buffer.alloc(wide * high * keep, 255);
   let last = new Uint8Array(row), now = new Uint8Array(row);
   for (let y = 0; y < high; y++) {
     const how = raw[y * (row + 1)], o = y * (row + 1) + 1;
@@ -52,7 +52,7 @@ export function dotsOf(file, most = 8192 * 8192) {
       }
       now[x] = raw[o + x] + guess;
     }
-    for (let x = 0; x < wide; x++) for (let c = 0; c < 3; c++) out[(y * wide + x) * 3 + c] = now[x * n + c];
+    for (let x = 0; x < wide; x++) for (let c = 0; c < Math.min(n, keep); c++) out[(y * wide + x) * keep + c] = now[x * n + c];
     [last, now] = [now, last];
   }
   return { wide, high, dots: out };

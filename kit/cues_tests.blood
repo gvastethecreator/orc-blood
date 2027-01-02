@@ -129,3 +129,20 @@ test "cues: looping sequences wrap identically across chunk sizes and zero-lengt
     past.restore(CuesState { at: 999, emitted: [0, 999], finished: false })
     assert past.now() == 30
 }
+
+test "cues: a loop that is advanced by a huge number comes to an end, with a million marks at most, and stands where it should" {
+    let beat = cues_loop(1, [Mark { name: "beat", at: 0 }])
+    let fired = beat.advance(1500000).len()
+    assert fired >= 1000000 && fired <= 1000002
+    // one short of 2^32 steps are 613566756 rounds of seven, and three steps. Marks past the end never fire and count too: that keeps this quick
+    let marks: Vec<Mark> = [Mark { name: "two", at: 2 }, Mark { name: "five", at: 5 }]
+    for k in 0..98u32 { marks.push(Mark { name: "never", at: 8 + k }) }
+    let round = cues_loop(7, marks.view_of())
+    let all = round.advance(std.u32.MAX)
+    assert all.len() > 1000 && all.len() <= 1000000 && round.now() == 3 && !round.is_done()
+    assert all[0].name == "two" && all[1].name == "five" && all[all.len() - 1].name == "two"
+    assert [m.name.clone() for m in round.advance(7)] == ["five", "two"]
+    // and with nothing to fire
+    let still = cues_loop(1, [])
+    assert still.advance(std.u32.MAX).is_empty() && still.now() == 0
+}

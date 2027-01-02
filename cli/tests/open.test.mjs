@@ -589,6 +589,28 @@ pub fn c_job_done(h: u64, _result: [u8]) {
     std.hot.box_put(h, move g)
 }
 @export("orc_words")`;
+test('what is made beside the game is all begun behind the loading page, and in play one in each picture', async () => {
+  const ask = (from) => `g.put_bytes(8, [${from}], "// meanwhile: ${[1, 2, 3, 4, 5].map((n) => `${from + n}>5`).join(' ')}\\n$SHADER")\n        for n in 1..6u32 { g.put(11, [${from} + n, ${from}, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 3, 0]) }`;
+  const g = game(({ swap }) => {
+    swap('game/game.blood', '    made: bool = false\n', '    made: bool = false\n    more: bool = false\n');
+    swap('game/game.blood', '    if g.smudge {\n', `    if g.made && g.steps == 0 && !g.more {\n        g.more = true\n        ${ask(20)}\n    }\n    if g.more && g.steps > 20 {\n        g.more = false\n        ${ask(30)}\n    }\n    if g.smudge {\n`);
+  }), browser = await launch(), o = await start(g);
+  try {
+    const page = await browser.newPage({ viewport: { width: 320, height: 180 } });
+    await page.addInitScript(() => {
+      const own = GPUDevice.prototype.createRenderPipelineAsync;
+      window.begun = [];
+      GPUDevice.prototype.createRenderPipelineAsync = function make(...a) { window.begun.push([!!document.querySelector('#loading'), document.timeline.currentTime]); return own.apply(this, a); };
+    });
+    await page.goto(o.url);
+    await comesUp(page, () => wordsOf(page));
+    assert.ok(await until(() => page.evaluate(() => window.begun.length >= 10)), JSON.stringify(await page.evaluate(() => window.begun)));
+    const begun = await page.evaluate(() => window.begun);
+    assert.deepEqual(begun.map(([hidden]) => hidden), [...Array(5).fill(true), ...Array(5).fill(false)]);
+    assert.equal(new Set(begun.slice(5).map(([, picture]) => picture)).size, 5, 'each in a picture of its own');
+  } finally { await browser.close(); await o.end('SIGINT'); g.end(); }
+});
+
 test('the game begins when its files are there and what is made of them, and what was pressed before is dropped', async () => {
   const g = game(({ swap }) => { swap('game/web.blood', '@export("orc_words")', JOBS); swap('game/web.blood', 'place ${g.x}', 'place ${g.x} files ${g.got} jobs ${g.jobs} steps ${g.steps}'); swap('game/game.blood', '    pub got: u32 = 0\n', '    pub got: u32 = 0\n    pub jobs: u32 = 0\n'); }), browser = await launch(), o = await start(g);
   // The very first words that are shown, which come with the very first picture.
@@ -602,6 +624,8 @@ test('the game begins when its files are there and what is made of them, and wha
     await page.goto(o.url);
     await comesUp(page, () => page.locator('#loading').isVisible());
     assert.equal((await page.locator('#loading').innerText()).trim(), 'Test square');
+    // the loading page is there before the game asks for its file, and on a busy computer that takes a while
+    assert.ok(await until(() => go), 'the page asks for the file');
     await page.keyboard.down('ArrowRight');
     await new Promise((done) => { setTimeout(done, 700); });
     assert.equal(await page.evaluate(() => window.first ?? window.orcTook ?? null), null, 'no picture yet');

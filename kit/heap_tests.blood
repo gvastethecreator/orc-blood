@@ -342,3 +342,135 @@ test "nobody lies beside itself, and grip and bounce stay sensible" {
     for _ in 0..200u32 { h.step() }
     assert h.parts[b].mid.is_finite() && h.awake() == 0
 }
+
+/// A box of so many metres on every side, loose, with its middle here.
+priv fn loose_box(mut h: Heap, at: Vec3, wide: f32) -> u32 { let p = h.add(at, Turn {}, vec3(wide, wide, wide), BRICKS) ; let _ = h.free([p]) ; p }
+test "a push by no number spoils neither the box nor its neighbours" {
+    let h = heap(3)
+    let (a, b, c) = (loose_box(mut h, vec3(-0.5, 0.5, 0.0), 0.4), loose_box(mut h, vec3(0.0, 0.5, 0.0), 0.4), loose_box(mut h, vec3(0.5, 0.5, 0.0), 0.4))
+    let bad = vec3(std.f32.NAN, 0.0, 0.0)
+    h.push(h.parts[b].body, h.parts[b].mid, bad)
+    for _ in 0..20u32 { h.step() }
+    h.launch(h.parts[b].body, bad, bad)
+    for _ in 0..180u32 { h.step() }
+    for p in [a, c] { assert (h.parts[p].mid.y - 0.2).abs() < 0.01 }
+    assert h.parts[b].mid.is_finite() && (h.parts[b].mid.y - 0.2).abs() < 0.01
+}
+
+test "a place on a body moves with it and with its turning, and the world stands" {
+    let h = heap(1)
+    let p = h.add(vec3(0.0, 5.0, 0.0), Turn {}, vec3(1.0, 1.0, 1.0), BRICKS)
+    let .Some(b) = h.free([p]) else { assert false ; return }
+    h.launch(b, vec3(1.0, 0.0, 0.0), vec3(0.0, 2.0, 0.0))
+    assert near3(h.speed_at(b, vec3(0.0, 5.0, 0.0)), vec3(1.0, 0.0, 0.0))
+    // against the clock seen from above: what is on the right goes ahead
+    assert near3(h.speed_at(b, vec3(1.0, 5.0, 0.0)), vec3(1.0, 0.0, -2.0))
+    assert h.speed_at(HEAP_WORLD, RIGHT) == Vec3 {} && h.speed_at(99, RIGHT) == Vec3 {} && h.speed_at(HEAP_FLOOR, RIGHT) == Vec3 {}
+}
+
+test "a body lives until its last part is taken, and nobody can push the world" {
+    let h = heap(2)
+    let post = h.add(vec3(0.0, 0.5, 0.0), Turn {}, vec3(0.3, 1.0, 0.3), BRICKS)
+    let (a, b) = (h.add(vec3(2.0, 0.2, 0.0), Turn {}, vec3(0.4, 0.4, 0.4), BRICKS), h.add(vec3(2.0, 0.6, 0.0), Turn {}, vec3(0.4, 0.4, 0.4), BRICKS))
+    let .Some(body) = h.free([a, b]) else { assert false ; return }
+    assert h.lives(body) && !h.lives(HEAP_WORLD) && !h.lives(body + 1) && !h.lives(HEAP_FLOOR)
+    for none in [HEAP_WORLD, 99, HEAP_FLOOR] { h.push(none, Vec3 {}, UP.times(1000.0)) ; h.launch(none, UP.times(9.0), UP) ; h.settle(none) ; h.wake(none) }
+    for _ in 0..30u32 { h.step() }
+    assert h.parts[post].mid == vec3(0.0, 0.5, 0.0) && h.loose == 1
+    h.take(a)
+    assert h.moves(b) && h.lives(h.parts[b].body) && h.loose == 1
+    h.take(b)
+    assert !h.lives(body) && h.loose == 0 && h.room() == 2
+}
+
+test "what is settled stands fast where it lay, makes room, and can be loosened again" {
+    let h = heap(1)
+    let a = h.add(vec3(0.0, 0.3, 0.0), Turn {}, vec3(0.6, 0.2, 0.6), BRICKS)
+    let .Some(body) = h.free([a]) else { assert false ; return }
+    // it still falls: not yet
+    h.step()
+    h.settle(body)
+    assert h.lives(body) && h.room() == 0
+    for _ in 0..120u32 { h.step() }
+    let (at, _) = h.pose(a, 1.0)
+    h.settle(body)
+    assert !h.lives(body) && !h.moves(a) && h.knows(a) && h.room() == 1
+    let c = loose_box(mut h, vec3(0.0, 0.8, 0.0), 0.3)
+    assert h.moves(c)
+    for _ in 0..180u32 { h.step() ; assert h.pose(a, 0.5).0 == at }
+    assert h.awake() == 0 && (h.parts[c].mid.y - 0.35).abs() < 0.01
+    h.settle(h.parts[c].body)
+    assert h.free([a]).is_some()
+    for _ in 0..90u32 { h.step() }
+    assert h.parts[a].mid.far_from(at) < 0.01 && h.awake() == 0
+}
+
+test "a stack whose lowest box is settled sleeps on, and comes down when that one is taken" {
+    let h = heap(2)
+    let (low, top) = (loose_box(mut h, vec3(0.0, 0.2, 0.0), 0.4), loose_box(mut h, vec3(0.0, 0.6, 0.0), 0.4))
+    for _ in 0..120u32 { h.step() }
+    assert h.awake() == 0
+    let at = h.parts[top].mid
+    h.settle(h.parts[low].body)
+    for _ in 0..60u32 { h.step() }
+    assert h.awake() == 0 && h.parts[top].mid == at
+    h.take(low)
+    for _ in 0..120u32 { h.step() }
+    assert (h.parts[top].mid.y - 0.2).abs() < 0.01 && h.awake() == 0
+}
+
+test "touching counts what touches, in the air nothing and asleep nothing" {
+    let h = heap(1)
+    assert h.touching() == 0
+    h.step()
+    let _ = loose_box(mut h, vec3(0.0, 0.5, 0.0), 0.4)
+    h.step()
+    assert h.touching() == 0 && h.presses().is_empty()
+    let met = false
+    for _ in 0..30u32 { h.step() ; if h.touching() > 0 { met = true } }
+    assert met
+    for _ in 0..120u32 { h.step() }
+    assert h.awake() == 0 && h.touching() == 0 && h.presses().is_empty()
+}
+
+test "a box that is nowhere leaves the others as they are" {
+    let h = heap(3)
+    let a = loose_box(mut h, vec3(-0.5, 0.5, 0.0), 0.4)
+    let _ = h.add(vec3(0.0, std.f32.NAN, 0.0), Turn {}, vec3(0.4, 0.4, 0.4), BRICKS)
+    let _ = loose_box(mut h, vec3(std.f32.INFINITY, 0.5, 0.0), 0.4)
+    let c = loose_box(mut h, vec3(0.5, 0.5, 0.0), 0.4)
+    for _ in 0..200u32 { h.step() }
+    for p in [a, c] { assert (h.parts[p].mid.y - 0.2).abs() < 0.01 }
+}
+
+test "two boxes in the very same place don't burst apart, and come to rest" {
+    let h = heap(2)
+    let (a, b) = (h.add(vec3(0.0, 1.0, 0.0), Turn {}, vec3(0.4, 0.4, 0.4), BRICKS), h.add(vec3(0.0, 1.0, 0.0), Turn {}, vec3(0.4, 0.4, 0.4), BRICKS))
+    let _ = h.free([a])
+    let _ = h.free([b])
+    for _ in 0..600u32 {
+        h.step()
+        for p in [a, b] { assert h.parts[p].mid.y > 0.15 && h.parts[p].mid.y < 1.05 && h.parts[p].mid.level().length() < 1.5 }
+    }
+    assert h.awake() == 0
+}
+
+test "a stack two kilometres from the middle of the world stays a stack and sleeps" {
+    let h = heap(4)
+    let from = vec3(2000.0, 0.0, -2000.0)
+    let all: Vec<u32> = []
+    for k in 0..4u32 { all.push(loose_box(mut h, from.plus(UP.times(0.2 + 0.4 * k.to_f32())), 0.4)) }
+    for _ in 0..400u32 { h.step() }
+    assert h.awake() == 0
+    for k in 0..4u32 { assert h.parts[all[k]].mid.far_from(from.plus(UP.times(0.2 + 0.4 * k.to_f32()))) < 0.05 }
+}
+
+test "a heap with room for nobody and one without boxes do nothing, and stop no game" {
+    let none = heap(0)
+    let p = none.add(UP, Turn {}, vec3(0.3, 0.3, 0.3), BRICKS)
+    assert none.room() == 0 && none.free([p]).is_none() && !none.moves(p)
+    let empty = heap(3)
+    for _ in 0..3u32 { none.step() ; empty.step() }
+    assert none.parts[p].mid == UP && empty.awake() == 0 && empty.hits.is_empty() && empty.ray(UP, DOWN, 9.0).is_none()
+    assert empty.pose(4, 0.5).0 == Vec3 {} && empty.side(0, 1, 0.1).is_none()
+}

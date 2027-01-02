@@ -29,6 +29,8 @@ pub struct BitSet { pub at: Vec3, pub bits: (u32, u32), pub joints: (u32, u32) }
 pub struct Bits { pub stuff: Brittle, pub grain: Vec3, pub lo: Vec3, pub hi: Vec3, pub bits: Vec<Bit>, pub joints: Vec<BitJoint>, pub sets: Vec<BitSet>,
     /// 32 of the real corners of each piece, one piece after the other, from the thing's own origin. None: its boxes do.
     pub corners: Vec<Vec3> = [],
+    /// How it was cut before, for saves from then. `orc crack` keeps that by itself when it cuts a thing anew.
+    pub was: Vec<Bits> = [],
 }
 /// So many real corners has a piece.
 const WRECK_CORNERS: u32 = 32
@@ -50,6 +52,12 @@ pub fn bits_of(_format: u32, stuff: Brittle, grain: Vec3, lo: Vec3, hi: Vec3, bi
         b.sets.push(BitSet { at: vec3(r[0], r[1], r[2]), bits: (r[3].to_u32(), r[4].to_u32()), joints: (r[5].to_u32(), r[6].to_u32()) })
     }
     for k in 0..corners.len() / 3 { b.corners.push(vec3(corners[k * 3], corners[k * 3 + 1], corners[k * 3 + 2])) }
+    b
+}
+
+/// How it was cut before: the rows of then, without its corners. A save in which it broke that way finds it by them, and opens it where it was open.
+pub fn Bits.before(move b: Bits, bits: [f32], joints: [f32], sets: [f32]) -> Bits {
+    b.was.push(bits_of(1, b.stuff, b.grain, b.lo, b.hi, bits, joints, sets, []))
     b
 }
 
@@ -100,6 +108,8 @@ pub struct WreckThing {
     joins: Vec<Vec<u32>>
     /// Pieces that hang in a frame by little and let go after so many steps.
     drops: Vec<(u32, u32)>
+    /// Pieces that hold only since a save from an earlier cut was loaded, for what joined them to the hinges or the frame isn't there in the new one.
+    lent: Vec<u32> = []
     /// Where it was put up, for `at` changes when it falls as a whole.
     home: (Vec3, Turn)
     /// It stands on what is under it, and falls when that goes.
@@ -155,6 +165,8 @@ priv const WRECK_HANDS_ON: f32 = 0.8
 priv const WRECK_FAST: f32 = 6.0
 /// Thinner than this nothing collides, or it sinks into what it lies on.
 priv const WRECK_THIN: f32 = 0.012
+/// So many steps before it falls, a shard that the frame can't hold slips in it: that is seen and heard.
+priv const WRECK_SLIPS: u32 = 14
 
 /// A box of the game's own that stands fast: a table, a wall, a sill. Pieces land on it.
 pub fn Wreck.block(mut w: Wreck, mid: Vec3, size: Vec3) -> u32 {
@@ -301,7 +313,15 @@ pub fn Wreck.strike(mut w: Wreck, at: Vec3, way: Vec3, joules: f32) -> Option<Ve
             let body = w.heap.parts[part].body
             w.heap.push(body, place, go.times(((2.0 * joules).sqrt() * WRECK_HANDS_ON).min(w.heap.bodies[body].mass * WRECK_FAST * 0.5)))
         }
-        if next is .Some(q) && w.blow(thing, w.place_of(thing, q), go, joules * 0.8) { return .Some(place) }
+        if next is .Some(q) {
+            let (middle, before) = (w.place_of(thing, q), w.news.len())
+            // what gives way is worked out from the middle of the piece, but dust and sound come from where it was struck: that middle can lie half a board away
+            let there = w.heap.parts[w.things[thing].shards[q].part].nearest_to(place)
+            if w.blow(thing, middle, go, joules * 0.8) {
+                for k in before..w.news.len() { if w.news[k].at == middle { w.news[k].at = there } }
+                return .Some(place)
+            }
+        }
         let stuff = w.cut(thing).stuff
         w.tell(.Mark, stuff, place, (joules / 20.0).clamp(0.1, 1.0), 0.0)
     }
@@ -325,6 +345,12 @@ priv fn Wreck.behind(w: Wreck, thing: u32, at: Vec3, way: Vec3) -> Option<u32> {
 priv fn HeapPart.away(p: HeapPart, at: Vec3) -> f32 {
     let l = p.way.back().apply(at.minus(p.mid))
     vec3((l.x.abs() - p.half.x).max(0.0), (l.y.abs() - p.half.y).max(0.0), (l.z.abs() - p.half.z).max(0.0)).length()
+}
+
+/// The place in a box that lies nearest to another one.
+priv fn HeapPart.nearest_to(p: HeapPart, at: Vec3) -> Vec3 {
+    let l = p.way.back().apply(at.minus(p.mid))
+    p.mid.plus(p.way.apply(vec3(l.x.clamp(-p.half.x, p.half.x), l.y.clamp(-p.half.y, p.half.y), l.z.clamp(-p.half.z, p.half.z))))
 }
 
 /// From now on it is pieces: they stand where they were, each a part of the heap, or go on falling as one. Gives where the blow lands.
@@ -399,11 +425,27 @@ priv fn Wreck.blow(mut w: Wreck, thing: u32, at: Vec3, way: Vec3, joules: f32) -
         .Glass => w.stars(thing, at, joules)
         _ => w.splits(thing, at, way, left)
     }
+    opened += w.takes_back(thing, at)
     if opened == 0 && hurt == 0.0 { return false }
     if opened == 0 { w.tell(.Crack, stuff, at, hurt.max(0.2), 0.0) ; return true }
     let kg = w.let_go(thing, at, way, joules * stuff.throws())
     w.tell(if kg > 0.0 { .Break } else { .Crack }, stuff, at, (joules / 40.0).clamp(0.25, 1.0), kg)
     true
+}
+/// A lent hold ends when a blow has struck its piece out of all its joints. How many did.
+priv fn Wreck.takes_back(mut w: Wreck, thing: u32, at: Vec3) -> u32 {
+    if w.things[thing].lent.is_empty() { return 0 }
+    let first = w.cut(thing).sets[w.things[thing].set ?? 0].bits.0
+    let (left, ended): (Vec<u32>, u32) = ([], 0)
+    for q in w.things[thing].lent.clone() {
+        let joined = false
+        for j in w.things[thing].joins[q] { if !w.things[thing].joints[j].open { joined = true } }
+        if joined || w.heap.parts[w.things[thing].shards[q].part].away(at) > 0.2 { left.push(q) ; continue }
+        w.things[thing].holds[first + q] = false
+        ended += 1
+    }
+    w.things[thing].lent = move left
+    ended
 }
 /// What lands on a thing, or the thing on something: a blow for whole ones too, if it is hard enough.
 priv fn Wreck.struck(mut w: Wreck, thing: u32, at: Vec3, way: Vec3, joules: f32) {
@@ -461,6 +503,31 @@ priv fn Wreck.cracks(mut w: Wreck, thing: u32, at: Vec3, joules: f32) -> (u32, f
     }
     (opened, hurt)
 }
+/// Across a flat shard, level: that way it tips. To `way`'s side; without one to a side of its own.
+priv fn Wreck.tips_to(w: Wreck, part: u32, way: Vec3) -> Vec3 {
+    let (half, turn) = (w.heap.parts[part].half, w.heap.parts[part].way)
+    let thin = if half.x <= half.y && half.x <= half.z { RIGHT } else if half.z <= half.y { vec3(0.0, 0.0, 1.0) } else { UP }
+    let to = turn.apply(thin).level().unit_or(Vec3 {})
+    let side = to.dot(way.level())
+    if side < -0.01 || side <= 0.01 && part % 2 == 0 { to.times(-1.0) } else { to }
+}
+/// A shard in the frame gives way a little, and leans out of it.
+priv fn Wreck.slips(mut w: Wreck, thing: u32, q: u32) {
+    let part = w.things[thing].shards[q].part
+    let to = w.tips_to(part, Vec3 {})
+    let (mid, way) = (w.heap.parts[part].mid, w.heap.parts[part].way)
+    w.heap.lay(part, mid.plus(to.times(0.008)).minus(UP.times(0.010)), way.then(turn_about(UP.cross(to).unit_or(RIGHT), 0.07)).tidy())
+}
+/// It hangs in the frame, and its time to fall is set.
+priv fn Wreck.waits(w: Wreck, thing: u32, q: u32) -> bool {
+    for (k, _) in w.things[thing].drops { if k == q { return true } }
+    false
+}
+/// It has slipped and is about to fall.
+fn Wreck.slipping(w: Wreck, thing: u32, q: u32) -> bool {
+    for (k, after) in w.things[thing].drops { if k == q { return after <= WRECK_SLIPS } }
+    false
+}
 /// Glass: a tap shows the rays. Harder, and every joint goes at once; what reaches the frame hangs there, and some of it drops soon after.
 priv fn Wreck.stars(mut w: Wreck, thing: u32, at: Vec3, joules: f32) -> (u32, f32) {
     w.throws += 1
@@ -482,14 +549,33 @@ priv fn Wreck.stars(mut w: Wreck, thing: u32, at: Vec3, joules: f32) -> (u32, f3
     let first = w.cut(thing).sets[w.things[thing].set ?? 0].bits.0
     // only what still hangs together with the struck piece: a shard that lies on the floor breaks by itself
     for q in w.group_of(thing, w.nearest(thing, at).to_u32()) { for j in w.things[thing].joins[q].clone() { if !w.things[thing].joints[j].open { w.things[thing].joints[j].open = true ; opened += 1 } } }
+    // one after the other, never two at once: after another blow they fall behind those that wait already
+    let next: u32 = WRECK_SLIPS + 6
+    for (_, after) in w.things[thing].drops { next = std.num.max(next, after + 9) }
     for q in 0..w.things[thing].shards.len() {
         if w.things[thing].shards[q].gone || !w.things[thing].holds[first.to_u64() + q] || w.heap.moves(w.things[thing].shards[q].part) { continue }
         let d = w.heap.parts[w.things[thing].shards[q].part].away(at)
         // near the blow nothing hangs on, however it is held
         if d < 0.05 + 0.004 * joules { w.things[thing].holds[first.to_u64() + q] = false ; opened += 1 ; continue }
-        if opened > 0 && rand.unit_f32() < 0.35 { let after = rand.range_f32(18.0, 120.0).to_u32() ; w.things[thing].drops.push((q.to_u32(), after)) }
+        if opened > 0 && !w.waits(thing, q.to_u32()) && rand.unit_f32() < 0.35 { w.things[thing].drops.push((q.to_u32(), next)) ; next += rand.range_f32(9.0, 34.0).to_u32() }
     }
     (opened, hurt)
+}
+/// What it takes to knock this piece out of the wood round it: `.None` when a blow of `joules` can't, or when it has wood on one side only and splits off.
+priv fn Wreck.through(w: Wreck, thing: u32, q: u32, grain: Vec3, side: Vec3, joules: f32) -> Option<f32> {
+    let along = UP.dot(grain).abs() > 0.5
+    let across = if along { side } else { UP }
+    let (price, left, right) = (0.0f32, false, false)
+    for j in w.things[thing].joins[q] {
+        if w.things[thing].joints[j].open { continue }
+        let e = w.joint(thing, j)
+        let ends = e.normal.dot(w.cut(thing).grain).abs() > 0.6
+        price += Brittle.Wood.price() * e.area * (if ends { WRECK_ACROSS } else { 1.0 }) * (1.0 - w.things[thing].joints[j].hurt)
+        if ends { continue }
+        let d = w.joint_at(thing, j).minus(w.place_of(thing, q)).dot(across)
+        if d > 0.0 { right = true } else { left = true }
+    }
+    if left && right && price > 0.0 && price <= joules { .Some(price) } else { .None }
 }
 /// Stone and wood split: along a plane through the spot and along the blow, in wood along its grain as well. All joints between the two sides are paid
 /// together, or all are hurt alike: then a crack runs across, and the next blow finds it.
@@ -502,6 +588,35 @@ priv fn Wreck.splits(mut w: Wreck, thing: u32, at: Vec3, way: Vec3, joules: f32)
     let grain = now.apply(w.cut(thing).grain)
     let side = way.cross(if way.y.abs() < 0.9 { UP } else { RIGHT }).unit_or(RIGHT)
     let up = side.cross(way).unit_or(UP)
+    // a hammer goes through the middle of a door, and takes out what it strikes; only beside an edge the whole length gives way
+    if stuff == .Wood {
+        let next = from.to_u32()
+        for _ in 0..3u32 {
+            let .Some(price) = w.through(thing, next, grain, side, left) else { break }
+            left -= price
+            for j in w.things[thing].joins[next].clone() { if !w.things[thing].joints[j].open { w.things[thing].joints[j].open = true ; opened += 1 } }
+            let (near, far) = (next, 0.17f32)
+            for q in 0..w.things[thing].shards.len().to_u32() {
+                if q == near || w.things[thing].shards[q].gone || w.heap.moves(w.things[thing].shards[q].part) { continue }
+                let closed = false
+                for j in w.things[thing].joins[q] { if !w.things[thing].joints[j].open { closed = true } }
+                let d = w.heap.parts[w.things[thing].shards[q].part].away(at)
+                if closed && d < far { far = d ; next = q }
+            }
+            if next == near { break }
+        }
+        if opened > 0 {
+            // and the wood round it is cracked along its grain
+            for k in 0..w.things[thing].joints.len() {
+                if w.things[thing].joints[k].open { continue }
+                let j = w.joint(thing, k.to_u32())
+                let far = w.joint_at(thing, k.to_u32()).minus(at).length()
+                if j.normal.dot(w.cut(thing).grain).abs() < 0.6 && far < 0.45 { w.things[thing].joints[k].hurt = w.things[thing].joints[k].hurt.max(0.7 - far) }
+            }
+            w.tell(.Chip, stuff, at, 0.5, 0.0)
+            return (opened, 0.7)
+        }
+    }
     for _ in 0..4u32 {
         let group = w.group_of(thing, from.to_u32())
         if group.len() < 2 { break }
@@ -592,7 +707,7 @@ priv fn Wreck.let_go(mut w: Wreck, thing: u32, at: Vec3, way: Vec3, joules: f32)
     }
     let first_bit = w.cut(thing).sets[w.things[thing].set ?? 0].bits.0
     // what is new, and how heavy all of it is
-    let (fresh, all): (Vec<(u32, f32, Vec3)>, f32) = ([], 0.0)
+    let (fresh, all): (Vec<(u32, f32, Vec3, u32)>, f32) = ([], 0.0)
     for g in groups {
         let held = false
         for s in g { if w.things[thing].holds[s + first_bit] { held = true } }
@@ -606,23 +721,28 @@ priv fn Wreck.let_go(mut w: Wreck, thing: u32, at: Vec3, way: Vec3, joules: f32)
         }
         if w.heap.room() == 0 { w.make_room() }
         // nothing new when a body still is what it was
-        if w.heap.free(list) is .Some(b) { let m = w.heap.bodies[b].mass ; all += m ; fresh.push((b, m, w.heap.bodies[b].at)) }
+        if w.heap.free(list) is .Some(b) { let m = w.heap.bodies[b].mass ; all += m ; fresh.push((b, m, w.heap.bodies[b].at, list[0])) }
     }
     // a hammer of a kilo brings its push along, and hands on as much of it as pieces take: near ones the most. So a chip flies, and what is left of
     // the vase only shifts
     let push = (2.0 * joules).max(0.0).sqrt() * WRECK_HANDS_ON
     let shares: f32 = 0.0
-    let split = w.cut(thing).stuff == .Stone
+    let (split, glass) = (w.cut(thing).stuff == .Stone, w.cut(thing).stuff == .Glass)
+    let tipping = dice(w.throws + 1, "tipping")
     w.throws += 1
     let rand = dice(w.throws, "throws")
-    for (_, _, mid) in fresh { shares += near_to(at, mid) }
-    for (b, m, mid) in fresh {
+    for (_, _, mid, _) in fresh { shares += near_to(at, mid) }
+    for (b, m, mid, part) in fresh {
         let v = (push * near_to(at, mid) / shares.max(0.001) / (m + 0.05)).min(WRECK_FAST)
         let any = vec3(rand.range_f32(-1.0, 1.0), rand.range_f32(-0.3, 1.0), rand.range_f32(-1.0, 1.0))
         let out = mid.minus(at).unit_or(way).times(0.8).plus(way.times(0.9)).plus(any.times(0.35)).unit_or(way)
         // what splits is wedged apart, however heavy: the halves of a rock would else stand there pressed together
         let aside = mid.minus(at).level().unit_or(vec3(1.0, 0.0, 0.0))
-        let (parts, tips) = if joules > 0.0 && split && all > m { (aside.times(WRECK_WEDGE), UP.cross(aside).times(WRECK_WEDGE * 1.3)) } else { (Vec3 {}, Vec3 {}) }
+        let (parts, tips) = if joules > 0.0 && split && all > m { (aside.times(WRECK_WEDGE), UP.cross(aside).times(WRECK_WEDGE * 1.3)) } else if glass {
+            // a pane never comes down standing: what gets loose tips out of it at once, or it would stand on its edge for a second
+            let to = w.tips_to(part, way)
+            (to.times(tipping.range_f32(0.10, 0.35)), UP.cross(to).times(tipping.range_f32(1.4, 3.4)))
+        } else { (Vec3 {}, Vec3 {}) }
         w.heap.launch(b, w.heap.speed_at(b, mid).plus(out.times(v)).plus(parts), w.heap.spin(b).plus(any.cross(way).times(v * 1.5)).plus(tips))
     }
     if all > 0.0 { w.drops_from(thing) }
@@ -683,7 +803,16 @@ pub fn Wreck.step(mut w: Wreck) {
     for t in 0..w.things.len().to_u32() {
         if w.things[t].drops.is_empty() { continue }
         let first = w.cut(t).sets[w.things[t].set ?? 0].bits.0
+        // what another blow has knocked down in the meantime waits no longer
+        let hang: Vec<(u32, u32)> = []
+        for (q, after) in w.things[t].drops { let s = w.things[t].shards[q] ; if !s.gone && !w.heap.moves(s.part) { hang.push((q, after)) } }
+        w.things[t].drops = move hang
         let (later, due): (Vec<(u32, u32)>, bool) = ([], false)
+        for (q, after) in w.things[t].drops.clone() {
+            if after != WRECK_SLIPS + 1 { continue }
+            w.slips(t, q)
+            w.tell(.Crack, .Glass, w.heap.parts[w.things[t].shards[q].part].mid, 0.25, w.heap.parts[w.things[t].shards[q].part].mass)
+        }
         for (q, after) in w.things[t].drops { if after > 0 { later.push((q, after - 1)) } else { w.things[t].holds[first + q] = false ; due = true } }
         w.things[t].drops = later
         if due { let _ = w.let_go(t, w.things[t].at, UP.times(-1.0), 0.0) }
@@ -812,8 +941,9 @@ pub fn Wreck.save(w: Wreck, mut s: Save, name: str) {
     s.counts("$name.all", [WRECK_SAVE, n.to_i64(), w.throws.to_i64()])
 }
 /// In a game's `load`, on a wreck in which the things have been put up and none is broken yet, as `start` leaves it. A broken thing of the save that isn't
-/// there any more, stands elsewhere or was cut anew is passed over, and `missing` counts it: the rest of the save is good all the same. False, and nothing
-/// is changed, only when the save isn't whole.
+/// there any more, stands elsewhere or was cut anew is passed over, and `missing` counts it: the rest of the save is good all the same. But when its `Bits` still
+/// know how it was cut `before`, it is broken in its new pieces: open where it was open, and what had fallen lies about where it lay. False, and nothing is
+/// changed, only when the save isn't whole.
 pub fn Wreck.load(mut w: Wreck, s: Saved, name: str) -> bool {
     let fresh = w.clone()
     if !fresh.takes(s, name) { return false }
@@ -834,6 +964,7 @@ priv fn Wreck.takes(mut w: Wreck, s: Saved, name: str) -> bool {
     let marks = [t.mark(w.kinds[t.kind].bits) for t in w.things]
     let taken: Vec<bool> = Vec.filled(marks.len(), false)
     w.missing = 0
+    let anew: Vec<(i64, u32, u32, Vec<i64>)> = []
     for n in 0..all[1] {
         let .Some(mark) = s.count("$name.mark.$n", 0, std.i64.MAX) else { return false }
         let .Some(shards) = s.counts("$name.pieces.$n", 100000, -3, bodies.len().to_i64()) else { return false }
@@ -846,7 +977,19 @@ priv fn Wreck.takes(mut w: Wreck, s: Saved, name: str) -> bool {
         }
         let found = Option<u32>.None
         for k in 0..marks.len() { if found.is_none() && !taken[k] && marks[k] == mark { found = .Some(k.to_u32()) } }
-        let .Some(i) = found else { w.missing += 1 ; continue }
+        let .Some(i) = found else {
+            let old = Option<(u32, u32)>.None
+            for k in 0..marks.len() {
+                if old.is_some() || taken[k] { continue }
+                let many = w.cut(k.to_u32()).was.len()
+                for c in 0..many { if old.is_none() && w.things[k].mark(w.cut(k.to_u32()).was[c]) == mark { old = .Some((k.to_u32(), c.to_u32())) } }
+            }
+            let .Some((k, c)) = old else { w.missing += 1 ; continue }
+            taken[k] = true
+            // those come last: they may need more bodies than they had, and must not take them from the things that lie there as they did
+            anew.push((n, k, c, shards.view_of().to_vec()))
+            continue
+        }
         taken[i] = true
         if !w.takes_one(s, name, n, i, shards, mut bodies) { return false }
     }
@@ -862,6 +1005,10 @@ priv fn Wreck.takes(mut w: Wreck, s: Saved, name: str) -> bool {
     }
     for (body, v, spin, asleep) in made { w.heap.goes_on(body, v, spin, asleep) }
     w.heap.lies_as_it_did()
+    if !anew.is_empty() {
+        for (n, k, c, shards) in anew { if !w.takes_anew(s, name, n, k, c, shards, moves) { return false } }
+        w.heap.lies_as_it_did()
+    }
     w.throws = all[2].to_u64()
     true
 }
@@ -897,7 +1044,7 @@ priv fn Wreck.takes_one(mut w: Wreck, s: Saved, name: str, n: i64, i: u32, shard
         let code = shards[k]
         // a whole one is somewhere, and nothing else
         if joints[0] < 0 && code != -2 && code <= 0 { return false }
-        if code == 0 { continue }
+        if code == 0 { if joints[0] >= 0 && !w.things[i].floor && !w.things[i].holds[first + k] { w.things[i].holds[first + k] = true ; w.things[i].lent.push(k) } ; continue }
         if code == -3 { w.things[i].holds[first + k] = false ; continue }
         if code == -1 { w.things[i].shards[k].gone = true ; w.heap.take(parts[k]) ; continue }
         if at + 7 > places.len() { return false }
@@ -912,8 +1059,123 @@ priv fn Wreck.takes_one(mut w: Wreck, s: Saved, name: str, n: i64, i: u32, shard
         if code > 0 { bodies[(code - 1).to_u64()].push(parts[k]) }
     }
     if at != places.len() { return false }
-    for k in 0..drops.len() / 2 { if drops[k * 2].to_u64() >= many || joints[0] < 0 { return false } ; w.things[i].drops.push((drops[k * 2].to_u32(), drops[k * 2 + 1].to_u32())) }
+    // one that slipped is where it slipped to, and until it falls the frame holds it
+    for k in 0..drops.len() / 2 { if drops[k * 2].to_u64() >= many || joints[0] < 0 { return false } ; w.things[i].drops.push((drops[k * 2].to_u32(), drops[k * 2 + 1].to_u32())) ; if shards[drops[k * 2].to_u64()] == -2 { w.things[i].holds[first.to_u64() + drops[k * 2].to_u64()] = true } }
     true
+}
+/// So many of 125 places in a new piece have to lie where the old thing was open, and it goes as well. Much less than half: rather a little too open than a way that is shut again.
+priv const WRECK_OPEN: u32 = 25
+/// Entry `n` of a save into thing `i`, which was cut as its `was[cut]` then and is cut otherwise now.
+priv fn Wreck.takes_anew(mut w: Wreck, s: Saved, name: str, n: i64, i: u32, cut: u32, shards: [i64], moves: [f32]) -> bool {
+    let old = w.cut(i).was[cut].clone()
+    let .Some(joints) = s.counts("$name.joints.$n", 1 + old.joints.len(), -1, 0xFFFFFFFF) else { return false }
+    if joints.is_empty() || joints[0] >= old.sets.len().to_i64() { return false }
+    // one that fell as a whole is the same box still
+    let whole = joints[0] < 0
+    let (from, many) = if whole { (0u32, 1u64) } else { let b = old.sets[joints[0].to_u64()].bits ; (b.0, (b.1 - b.0).to_u64()) }
+    if shards.len() != many { return false }
+    let .Some(text) = s.text("$name.places.$n", many * 42) else { return false }
+    let .Some(places) = numbers_of(text) else { return false }
+    let lies: Vec<Option<(Vec3, Turn)>> = []
+    let at: u64 = 0
+    for code in shards {
+        if code == 0 || code == -1 || code == -3 { if whole { return false } ; lies.push(.None) ; continue }
+        if at + 7 > places.len() { return false }
+        let l = places.view_of()[at..at + 7]
+        at += 7
+        let (.Some(mid), .Some(axis)) = (vec_out(l[0..3], WRECK_WORLD), vec_out(l[3..6], 1.01)) else { return false }
+        let way = Turn { x: axis.x, y: axis.y, z: axis.z, w: l[6] }
+        if !((way.x * way.x + way.y * way.y + way.z * way.z + way.w * way.w - 1.0).abs() <= 0.01) { return false }
+        lies.push(.Some((mid, way)))
+    }
+    if at != places.len() { return false }
+    for code in shards { if code > 0 { let k = (code - 1).to_u64() * 6 ; if vec_out(moves[k..k + 3], 100.0).is_none() || vec_out(moves[k + 3..k + 6], 100.0).is_none() { return false } } }
+    if whole {
+        let .Some((mid, way)) = lies[0] else { return false }
+        w.things[i].fell = true
+        w.heap.lay(w.things[i].whole, mid, way)
+        if shards[0] <= 0 { return true }
+        if w.heap.room() == 0 { w.make_room() }
+        if w.heap.free([w.things[i].whole]) is .Some(b) { w.goes_as(b, shards[0], moves) ; return true }
+        // no room for it even so: it is dust, as in `make_room`, and doesn't hang in the air
+        w.opens(i, 0)
+        for q in 0..w.things[i].shards.len().to_u32() { w.goes_to_dust(i, q) }
+        return true
+    }
+    // the pattern whose middle lies nearest to that of the old one
+    let (set, near, mid) = (0u32, 1.0e9f32, old.sets[joints[0].to_u64()].at)
+    for k in 0..w.cut(i).sets.len() { let d = w.cut(i).sets[k].at.minus(mid).length() ; if d < near { near = d ; set = k.to_u32() } }
+    w.opens(i, set)
+    let first = w.cut(i).sets[set].bits.0
+    let turn = w.things[i].turn
+    // for each new piece the old one that it goes with: 0 stands, else its number from 1
+    let goes: Vec<u32> = []
+    for q in 0..w.things[i].shards.len().to_u32() {
+        let b = w.cut(i).bits[first + q]
+        let votes: Vec<u32> = Vec.filled(many, 0u32)
+        for x in 0..5u32 { for y in 0..5u32 { for z in 0..5u32 {
+            let p = b.mid.plus(b.turn.apply(vec3((x.to_f32() - 2.0) * 0.4 * b.half.x, (y.to_f32() - 2.0) * 0.4 * b.half.y, (z.to_f32() - 2.0) * 0.4 * b.half.z)))
+            let (best, least) = (0u64, 1.0e9f32)
+            for k in 0..many { let d = old.bits[from.to_u64() + k].away_from(p) ; if d < least { least = d ; best = k } }
+            votes[best] += 1
+        } } }
+        let (open, best, most) = (0u32, 0u32, 0u32)
+        for k in 0..many.to_u32() { if shards[k] == 0 || shards[k] == -3 { continue } ; open += votes[k] ; if votes[k] > most { most = votes[k] ; best = k + 1 } }
+        goes.push(if open >= WRECK_OPEN { best } else { 0 })
+    }
+    for q in 0..goes.len().to_u32() {
+        if goes[q] == 0 { continue }
+        let k = goes[q] - 1
+        let part = w.things[i].shards[q].part
+        w.things[i].holds[first + q] = false
+        let .Some((mid, way)) = lies[k] else { w.things[i].shards[q].gone = true ; w.heap.take(part) ; continue }
+        // it lies to the old piece as it did when both were in the thing
+        let was = old.bits[from + k]
+        let round = way.then_of(turn.then_of(was.turn).back())
+        let b = w.cut(i).bits[first + q]
+        w.heap.lay(part, mid.plus(round.apply(turn.apply(b.mid.minus(was.mid)))), round.then_of(turn.then_of(b.turn)))
+    }
+    // what stands holds together, and so does what lay in one lump
+    let lump: fn(u32, [i64]) -> i64 = { (g: u32, shards: [i64]) -> i64 => if g == 0 { 0 } else if shards[g - 1] > 0 { shards[g - 1] } else { -1 - g.to_i64() } }
+    for k in 0..w.things[i].joints.len().to_u32() { let j = w.joint(i, k) ; w.things[i].joints[k].open = lump(goes[j.a], shards) != lump(goes[j.b], shards) }
+    // what stood stands, also where the piece that joined it to its hinges has gone: its heaviest piece holds it from now on, until a blow strikes that one out
+    let seen: Vec<bool> = Vec.filled(goes.len(), false)
+    for q in 0..goes.len().to_u32() {
+        if seen[q] || w.things[i].shards[q].gone { continue }
+        let group = w.group_of(i, q)
+        for k in group { seen[k] = true }
+        if goes[q] == 0 {
+            // on the floor nothing holds: it lies there
+            if w.things[i].floor { continue }
+            let (held, big, most) = (false, q, 0.0f32)
+            for k in group { if w.things[i].holds[first + k] { held = true } ; let kg = w.cut(i).bits[first + k].kg ; if kg > most { most = kg ; big = k } }
+            if !held { w.things[i].holds[first + big] = true ; w.things[i].lent.push(big) }
+            continue
+        }
+        if w.heap.room() == 0 { w.make_room() }
+        if w.heap.free([w.things[i].shards[k].part for k in group]) is .Some(b) { w.goes_as(b, shards[goes[q] - 1], moves) ; continue }
+        // no room for it even so: it is dust, as in `make_room`, and doesn't hang in the air
+        for k in group { w.goes_to_dust(i, k) }
+    }
+    true
+}
+/// This piece is gone, and what joined it to others is open.
+priv fn Wreck.goes_to_dust(mut w: Wreck, thing: u32, q: u32) {
+    w.heap.take(w.things[thing].shards[q].part)
+    w.things[thing].shards[q].gone = true
+    for j in w.things[thing].joins[q].clone() { w.things[thing].joints[j].open = true }
+}
+/// A body goes on as body `code` of a save did, counted from 1; 0 or less: it was none, and only falls. It stays awake, for its shape is new and has to find its rest.
+priv fn Wreck.goes_as(mut w: Wreck, body: u32, code: i64, moves: [f32]) {
+    let (v, spin) = (Vec3 {}, Vec3 {})
+    if code > 0 { let l = moves[((code - 1) * 6).to_u64()..((code - 1) * 6 + 6).to_u64()] ; v = vec3(l[0], l[1], l[2]) ; spin = vec3(l[3], l[4], l[5]) }
+    w.heap.goes_on(body, v, spin, false)
+}
+/// How far a place is from a piece's box, and below nothing how deep in it.
+priv fn Bit.away_from(b: Bit, p: Vec3) -> f32 {
+    let l = b.turn.back().apply(p.minus(b.mid))
+    let d = vec3(l.x.abs() - b.half.x, l.y.abs() - b.half.y, l.z.abs() - b.half.z)
+    vec3(d.x.max(0.0), d.y.max(0.0), d.z.max(0.0)).length() + d.x.max(d.y).max(d.z).min(0.0)
 }
 /// Every thing of a wreck, whole or in pieces, with its cracks.
 pub fn Picture.wreck(mut p: Picture, w: Wreck) {
@@ -936,7 +1198,8 @@ pub fn Picture.wreck(mut p: Picture, w: Wreck) {
             if q.gone { continue }
             let number = s.bits.0 + k
             let b = w.cut(n).bits[number]
-            let body = w.heap.parts[q.part].body
+            // one that slips in its frame has a place of its own
+            let body = if w.slipping(n, k) { 4294967295 - k } else { w.heap.parts[q.part].body }
             let found = false
             for i in 0..places.len() { if places[i].0 == body { whose[k] = i.to_u32() ; found = true } }
             if !found {
@@ -948,14 +1211,25 @@ pub fn Picture.wreck(mut p: Picture, w: Wreck) {
             p.add(Thing { shape: match look { .File(m) => .Part(m, number), .Own(m) => .Own(m + 1 + number) }, at, turn, casts: b.half.length() > 0.025 })
         }
         let .File(m) = look else { continue }
+        let (pieces, cracks) = (s.bits.0, s.joints.0)
         for k in 0..w.things[n].joints.len().to_u32() {
             if !w.things[n].joints[k].open && w.things[n].joints[k].hurt < 0.1 { continue }
             let j = w.joint(n, k)
             let (a, b) = (w.things[n].shards[j.a], w.things[n].shards[j.b])
+            // a loose shard of glass is seen by its broken sides alone, and from the front it has none: so the line goes along with both
+            let together = !a.gone && !b.gone && w.heap.parts[a.part].body == w.heap.parts[b.part].body && !w.slipping(n, j.a) && !w.slipping(n, j.b)
+            if !together && w.cut(n).stuff == .Glass && w.things[n].joints[k].open {
+                for (q, one) in [(j.a, a), (j.b, b)] {
+                    if one.gone || w.cut(n).bits[pieces + q].half.length() < 0.035 { continue }
+                    let (_, at, turn) = places[whose[q]]
+                    p.add(Thing { shape: .Part(m, w.cut(n).bits.len().to_u32() + cracks + k), at, turn, casts: false })
+                }
+                continue
+            }
             // the line is seen as long as both sides are where they were to each other
-            if a.gone || b.gone || w.heap.parts[a.part].body != w.heap.parts[b.part].body { continue }
+            if !together { continue }
             let (_, at, turn) = places[whose[j.a]]
-            p.add(Thing { shape: .Part(m, w.cut(n).bits.len().to_u32() + s.joints.0 + k), at, turn, casts: false })
+            p.add(Thing { shape: .Part(m, w.cut(n).bits.len().to_u32() + cracks + k), at, turn, casts: false })
         }
     }
 }

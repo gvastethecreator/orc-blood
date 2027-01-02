@@ -20,3 +20,17 @@ test "breath: breath lasts as long as it says, runs out once and comes back in t
     c.spend(std.f32.NAN)
     assert near(c.share(), 0.75) && !c.spent
 }
+test "breath: a blow that takes all of it runs out once, and nothing takes less than nothing" {
+    let b = breath(4.0)
+    b.spend(1.0) ; b.spend(0.0) ; b.spend(-3.0)
+    assert b.left == 3.0 && !b.ran_out
+    b.spend(100.0)
+    assert b.left == 0.0 && b.spent && b.ran_out && b.share() == 0.0
+    assert !b.step(true) && !b.ran_out
+    // who has none at all never runs, and it tells nothing
+    for most in [0.0f32, -2.0] {
+        let no = breath(most)
+        for _ in 0..5u32 { assert !no.step(true) && !no.ran_out }
+        assert no.share() == 0.0
+    }
+}

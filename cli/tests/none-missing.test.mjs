@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import report, { places, reckon } from '../../tools/none-missing.mjs';
+import { atOnce } from '../../tools/slow-tests.mjs';
 
 const box = fs.mkdtempSync(path.join(os.tmpdir(), 'orc-none-missing-'));
 after(() => fs.rmSync(box, { recursive: true, force: true }));
@@ -50,6 +51,25 @@ test('a choice leaves tests out on purpose: said, and not red; a failed one stay
   const failed = round('failed', `${t}('one', () => { throw Error('no'); });\n${t}('two', () => {});\n`);
   assert.equal(failed.code, 1);
   assert.match(failed.out, /\n2 tests of 1 file ran, 1 failed, 0 skipped\n/);
+});
+test('few files run at once, however many cores there are, and a number given by hand counts', () => {
+  assert.deepEqual([1, 2, 4, 8, 9, 10, 32, 128].map(atOnce), [1, 1, 3, 7, 8, 8, 8, 8]);
+  const folder = path.join(box, 'many'), env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  fs.mkdirSync(folder);
+  // twelve files that each write down from when to when they ran
+  const files = Array.from({ length: 12 }, (_, i) => path.join(folder, `f${i}.test.mjs`));
+  for (const f of files) fs.writeFileSync(f, `import fs from 'node:fs';\n${head}${t}('waits', async () => { const from = Date.now(); await new Promise((r) => setTimeout(r, 400)); fs.writeFileSync(import.meta.filename + '.ran', JSON.stringify([from, Date.now()])); });\n`);
+  /** The most of them that ran at the same moment. */
+  const most = (some, ...options) => {
+    const r = spawnSync(process.execPath, [path.join(import.meta.dirname, '../../tools/test-cli.mjs'), ...options, ...some], { encoding: 'utf8', env });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const ran = some.map((f) => JSON.parse(fs.readFileSync(`${f}.ran`, 'utf8')));
+    return Math.max(...ran.map(([from]) => ran.filter(([a, b]) => a <= from && from < b).length));
+  };
+  const all = most(files);
+  assert.ok(all <= atOnce(os.availableParallelism()), `${all} at once`);
+  assert.equal(most(files.slice(0, 3), '--test-concurrency=1'), 1);
 });
 test('every way to make a test is known by the place that node tells for it', () => {
   const it = 'i' + 't', all = `import { before, describe, ${it} } from 'node:${t}';\nbefore(() => {});\n${t}.skip('left', () => {});\n${t}.todo('later');\n${t}('soon', { todo: 'needs a pad' }, () => { throw Error('no'); });\n${it}('is', () => {});\n${it}.skip('is not', () => {});\ndescribe('group', () => { ${t}('in it', () => {}); ${it}('too', () => {}); });\n${t}.only('this', () => {});\n${t}('parts', async (c) => { await c.${t}('part', () => {}); });\n`;

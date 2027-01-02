@@ -356,3 +356,66 @@ test "a tilted solid is drawn as it is touched" {
         for way in [RIGHT, UP, AHEAD] { assert near3(p.things[0].turn.apply(way), shows(s, way)) }
     }
 }
+test "what a game lists keeps its order, and of a priority said twice the last one counts" {
+    let a = about("A").later(["b.glb", "a.glb"]).later(["c.glb"]).sky("day.ktx2").sky("night.ktx2").reflection("hall.ktx2").priority("gate", 3).priority("horn", 9).priority("gate", 200)
+    assert a.may_come_later() == ["b.glb", "a.glb", "c.glb"] && a.skies() == ["day.ktx2", "night.ktx2"] && a.reflections() == ["hall.ktx2"]
+    assert a.sound_priority("gate") == 200 && a.sound_priority("horn") == 9 && a.sound_priority("nobody") == 0
+    assert a.json() == r#"{"name":"A","mouse":"none","actions":[],"later":true}"#
+    assert about("A").json_with_scenes(["cave", "roof"]) == r#"{"name":"A","mouse":"none","actions":[],"scenes":["cave","roof"]}"#
+}
+/// Goes where it is sent, and says what it heard last.
+struct Sent { x: f32, heard: str }
+impl Game for Sent {
+    fn about() -> About { about("Sent") }
+    fn meshes(level: u32) -> Vec<Mesh> { [] }
+    fn start(seed: u64, level: u32) -> Self { Sent { x: 0.0, heard: "" } }
+    fn step(mut g: Self, i: Input, mut s: Sound) {}
+    fn draw(g: Self, mut p: Picture) { p.camera = camera(vec3(g.x, 5.0, 5.0), vec3(g.x, 0.0, 0.0), 50.0) }
+    fn state(g: Self) -> State { .Playing }
+    fn numbers(g: Self, mut n: Numbers) {}
+    fn auto(g: Self) -> Option<Moves> { .None }
+    fn told(mut g: Self, text: str) { g.heard = text.clone() }
+    fn asks(g: Self) -> str { g.heard.clone() }
+    fn senses(g: Self, mut s: Senses) { s.thing(sensed("gate", vec3(g.x, 0.0, 0.0), 2.0)) }
+    fn scenes() -> Vec<str> { ["far"] }
+    fn scene(mut g: Self, name: str) { if name == "far" { g.x = 50.0 } }
+}
+test "a game sent to a scene is seen there at once, and one it doesn't know leaves it where it is" {
+    let r = run<Sent>(1, 1)
+    assert near(r.eye().at.x, 0.0) && r.senses().contains("gate")
+    r.scene("nowhere")
+    assert near(r.eye().at.x, 0.0)
+    let before = r.senses()
+    r.scene("far")
+    assert near(r.eye().at.x, 50.0) && near(r.preview(0.5).camera.at.x, 50.0) && r.senses() != before
+}
+test "what a game asks goes out as it is, what is wrong in it is told instead, and no flood of words gets in" {
+    let r = run<Sent>(1, 1)
+    assert r.asks().is_empty()
+    r.told(std.bytes.of_str("who\nare you"))
+    assert r.asks() == "who\nare you" && r.problem().is_empty()
+    let long = ""
+    for _ in 0..4001u32 { long.push("x") }
+    r.told(std.bytes.of_str(long))
+    assert r.asks() == "who\nare you"
+    // the sign of a text that is cut in two
+    r.told([0xC3u8])
+    assert r.asks() == "who\nare you"
+    r.told(std.bytes.of_str("who\nwrong the door has no name"))
+    assert r.asks().is_empty() && r.problem().contains("the door has no name")
+}
+test "a recipe keeps its layers in their order, and a loop of one's own has to be held" {
+    let ring = once(0.5).strike(Strike { hz: 700.0 }).air(Air {}).slide(Slide { at: 0.1 }).loud(0.4).seed(9).rate(.Half)
+    assert ring.layers.len() == 3 && ring.layers[0] is .Strike(_) && ring.layers[1] is .Air(_) && ring.layers[2] is .Slide(_)
+    assert !ring.loops && ring.seconds == 0.5 && ring.loudness == 0.4 && ring.dice == 9 && ring.divisor() == 2
+    let wind = loop_of(4.0).rush(Rush {}).hum(Hum {}).grains(Grains {}).rate(.Quarter)
+    assert wind.loops && wind.layers.len() == 3 && wind.divisor() == 4 && once(1.0).divisor() == 1
+    let s = Sound.new(about("t").recipe("ring", ring).recipe("wind", wind))
+    s.play(.Own(0), How {})
+    s.hold(.Own(1), How {})
+    s.hold(.Own(0), How {})
+    s.play(.Own(1), How {})
+    s.hush(4)
+    assert s.lines() == "play ring 1 1\nhold wind 1 1\nwrong ring hold\nwrong wind play\nhush 4\n"
+    assert near(semitones(0.0), 1.0) && near(semitones(12.0), 2.0) && near(semitones(-12.0), 0.5) && near(semitones(7.0) * semitones(-7.0), 1.0)
+}

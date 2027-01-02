@@ -1,0 +1,163 @@
+/// Running along a wall. The jump off it is `kit.WallJump`'s.
+///
+///     // in the struct `run: kit.WallRun, off_walls: kit.WallJump`, and in `start`: run: kit.wall_run(), off_walls: kit.wall_jump()
+///     // every step, right after the hero's, with the same `want`, and before the jump off the wall:
+///     g.hero.step(want, i.pressed(JUMP), i.holds(JUMP), g.level)
+///     let _ = g.run.step(mut g.hero, want, g.level)
+///     if g.off_walls.step(mut g.hero, i.pressed(JUMP), g.level) { s.play(.Jump, kit.How {}) }
+///     // in `draw` the picture leans away from the wall: p.camera = g.run.lean(g.eye.seen(p.between, p.calm), p.between, p.calm)
+///
+/// It begins in the air, beside a wall that stands upright, for who is fast enough along it. It only changes the speed of the walker, whose own step
+/// moves it: so it meets corners, roofs and the ground as always. Leave it out of a step in which something else holds the walker, a ladder or a ledge.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub struct WallRun {
+    /// Seconds on one wall at most.
+    pub lasts: f32 = 1.1
+    /// Metres a second along the wall: below the first it doesn't begin or ends, and it gets as fast as the second.
+    pub needs: f32 = 3.0
+    pub speed: f32 = 7.0
+    /// It falls by this share of the walker's gravity, more and more towards the end.
+    pub falls: f32 = 0.25
+    /// Only who is so high above the ground, metres.
+    pub above: f32 = 0.6
+    /// On which side the wall is while one runs: 1 right, -1 left, seen the way one runs. 0: not on a wall.
+    pub side: f32 = 0.0
+    /// The way off the wall, 1 long.
+    pub off: Vec3 = Vec3 {}
+    /// Only in the step in which a run began.
+    pub began: bool = false
+    priv steps: u32 = 0
+    /// The wall one left last. Another run on it only after the ground, or one could climb it for ever.
+    priv last: Vec3 = Vec3 {}
+    priv last_at: Vec3 = Vec3 {}
+    /// How high it last stood on ground that isn't in the list of solids, until a run begins.
+    priv land: Option<f32> = .None
+    /// A fall is being caught.
+    priv catches: bool = false
+    /// The way of the last run, for the picture still leans when that is over.
+    priv way: Vec3 = Vec3 {}
+    priv tilt: f32 = 0.0
+    priv was_tilt: f32 = 0.0
+}
+
+/// It is pressed to the wall so fast, metres a second, so that it touches it, as a jump off it needs. Faster away than that is such a jump.
+priv const TO_WALL: f32 = 1.5
+/// A run may begin with the wall so far from the skin, metres.
+priv const WALL_NEAR: f32 = 0.25
+/// So many steps later it touches the wall, for `kit.WallJump` keeps a press for 7. Nobody is drawn to a wall faster than the second.
+priv const WALL_STEPS: u32 = 5
+priv const TO_WALL_MOST: f32 = 4.0
+/// Who falls faster than this, metres a second, falls past. Slower falls are caught, down to the second, by the third each second.
+priv const FALLS_PAST: f32 = 10.0
+priv const FALLS_SLOW: f32 = 1.0
+priv const CATCHES: f32 = 60.0
+
+pub fn wall_run() -> WallRun { WallRun {} }
+pub fn WallRun.active(r: WallRun) -> bool { r.side != 0.0 }
+/// How much of the run is over, 0 to 1.
+pub fn WallRun.share(r: WallRun) -> f32 { if r.active() { (r.steps.to_f32() * STEP / run_number(r.lasts, 1.1).max(STEP)).min(1.0) } else { 0.0 } }
+
+priv fn run_number(x: f32, usual: f32) -> f32 { if x.is_finite() { x.clamp(0.0, 1000.0) } else { usual } }
+
+/// An upright wall on this side of the walker, no further than this from its skin.
+priv fn wall_at_side(hero: Walker, way: Vec3, more: f32, solids: [Solid]) -> Option<Hit> {
+    let middle = hero.body().middle
+    let .Some(hit) = ray(middle, way).first(solids, hero.radius + more) else { return .None }
+    if hit.normal.y.abs() > 0.2 || hit.normal.level().length() < 0.5 { .None } else { .Some(hit) }
+}
+/// Whether this is the wall that one has just left: the same plane.
+priv fn WallRun.is_last(r: WallRun, off: Vec3, at: Vec3) -> bool { r.last != (Vec3 {}) && off.dot(r.last) > 0.95 && at.minus(r.last_at).dot(off).abs() < 0.5 }
+priv fn WallRun.ends(mut r: WallRun) { r.side = 0.0 ; r.steps = 0 }
+/// How fast to go to the wall, so that it is touched in time however far it was.
+priv fn WallRun.to_wall(r: WallRun, hero: Walker, wall: Hit) -> f32 {
+    let gap = hero.body().middle.minus(wall.at).dot(r.off) - hero.radius
+    let left = if r.steps < WALL_STEPS { WALL_STEPS - r.steps } else { 1 }
+    (gap / (left.to_f32() * STEP)).clamp(TO_WALL, TO_WALL_MOST)
+}
+
+/// One step, right after the walker's. True while one runs on a wall.
+pub fn WallRun.step(mut r: WallRun, mut hero: Walker, want: Vec3, solids: [Solid]) -> bool {
+    r.began = false
+    // a game may write anything into it
+    if r.side.abs() != 1.0 { r.ends() }
+    r.was_tilt = r.tilt
+    r.tilt += (r.side - r.tilt) * 0.16
+    if (r.side - r.tilt).abs() < 0.001 { r.tilt = r.side }
+    if !hero.at.is_finite() || !hero.steer.velocity.is_finite() || !(hero.radius > 0.0 && hero.radius.is_finite()) { r.ends() ; return false }
+    if hero.on_ground() || hero.steer.jumped {
+        r.ends()
+        r.last = Vec3 {}
+        if hero.stands_on is .Some(i) { r.land = if i < solids.len() { .None } else { .Some(hero.at.y) } }
+        return false
+    }
+    let want = if want.is_finite() { want.level().at_most(1.0) } else { Vec3 {} }
+    let v = hero.steer.velocity
+    let (needs, top) = (run_number(r.needs, 3.0), run_number(r.speed, 7.0))
+    if r.active() {
+        // the wall may bend: what is beside it now counts
+        let .Some(hit) = wall_at_side(hero, r.off.times(-1.0), 0.35, solids) else { r.ends() ; return false }
+        r.off = hit.normal.level().unit()
+        r.last = r.off
+        r.last_at = hit.at
+        let (along, over) = (r.along(), r.share() >= 1.0)
+        r.way = along
+        let fast = v.dot(along)
+        if over || v.dot(r.off) > TO_WALL || fast < needs * 0.5 || want.dot(along) < 0.2 { r.ends() ; return false }
+        r.steps += 1
+        // the walker's own step has taken all of its gravity already: most of it comes back, less and less
+        let pull = run_number(hero.steer.gravity, 24.0) * STEP
+        let up = v.y + pull * (1.0 - run_number(r.falls, 0.25).min(1.0) * (0.4 + 1.2 * r.share()))
+        // once it is slow the run's own falling goes on from there
+        if r.catches && up < -FALLS_SLOW { up = (up + CATCHES * STEP).min(-FALLS_SLOW) }
+        r.catches = r.catches && up < -FALLS_SLOW
+        hero.steer.velocity = along.times(if fast < top { (fast + 20.0 * STEP).min(top) } else { fast }).minus(r.off.times(r.to_wall(hero, hit))).plus(UP.times(up))
+        return true
+    }
+    // begins: beside a wall, fast enough along it, wanting to go that way, and not just over the ground
+    let way = v.level()
+    if way.length() < needs || want.length() < 0.2 || v.y < -FALLS_PAST { return false }
+    let above = run_number(r.above, 0.6)
+    // hills aren't in the list, so only the height tells of them
+    if r.land is .Some(high) { if (hero.at.y - high).abs() < above { return false } }
+    let right = way.unit().cross(UP)
+    for side in [1.0f32, -1.0] {
+        let .Some(hit) = wall_at_side(hero, right.times(side), WALL_NEAR, solids) else { continue }
+        let off = hit.normal.level().unit()
+        if r.is_last(off, hit.at) { continue }
+        let along = off.cross(UP).times(side)
+        if v.dot(along) < needs || v.dot(off) > TO_WALL || want.dot(along) < 0.2 { continue }
+        if ray(hero.body().middle, DOWN).first(solids, hero.radius + above).is_some() { continue }
+        r.side = side
+        r.off = off
+        r.last = off
+        r.last_at = hit.at
+        r.steps = 0
+        r.began = true
+        r.land = .None
+        r.catches = v.y < -FALLS_SLOW
+        // still leaning from the last run, it goes on from what one sees
+        let turned = r.way.dot(along)
+        r.tilt *= turned
+        r.was_tilt *= turned
+        r.way = along
+        // a jump goes on a little
+        hero.steer.velocity = along.times(v.dot(along)).minus(off.times(r.to_wall(hero, hit))).plus(UP.times(v.y.min(3.0)))
+        hero.steer.rising = false
+        return true
+    }
+    false
+}
+/// The way one runs, 1 long. Nowhere when one doesn't.
+pub fn WallRun.along(r: WallRun) -> Vec3 { r.off.cross(UP).times(r.side) }
+
+/// The camera, leant away from the wall by up to `much` radians: the whole of it for who looks along the run, or back, and nothing for who looks at the
+/// wall. With `calm` it stays level.
+pub fn WallRun.lean(r: WallRun, camera: Camera, between: f32, calm: bool, much: f32 = 0.16) -> Camera {
+    let k = if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }
+    let tilt = (r.was_tilt + (r.tilt - r.was_tilt) * k) * (if calm || !much.is_finite() { 0.0 } else { much.clamp(-0.6, 0.6) })
+    let tilt = tilt * camera.ahead.dot(r.way)
+    if tilt == 0.0 || !tilt.is_finite() { return camera }
+    Camera { up: turn_about(camera.ahead, -tilt).apply(camera.up), ..camera }
+}

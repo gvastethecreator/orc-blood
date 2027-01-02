@@ -500,6 +500,7 @@ export class Game {
         throw new GameError('orc_draw_stats.lights does not have the form of the contract', `It needs non-negative integers: ${fields.join(', ')}.`);
       }
     }
+    if (v.hint !== undefined && typeof v.hint !== 'string') throw new GameError('orc_draw_stats.hint does not have the form of the contract', 'It has to be a sentence.');
     if (v.things !== undefined) {
       const t = v.things;
       if (!t || typeof t !== 'object' || Array.isArray(t) || !['total', 'seen'].every((k) => Number.isInteger(t[k]) && t[k] >= 0)) {

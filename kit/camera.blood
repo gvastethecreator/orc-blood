@@ -87,8 +87,13 @@ pub fn Camera.mix(a: Camera, b: Camera, k: f32) -> Camera {
     Camera { at: a.at.mix(b.at, k), ahead, up: right.cross(ahead), lens: a.lens + (b.lens - a.lens) * k, near: b.near, aside: a.aside + (b.aside - a.aside) * k }
 }
 
+/// What tells a fall from walking: where the feet were, how far they sank in the last step, how much farther than in the
+/// one before, how high they last stood, and whether they fall from there.
+@derive(Copy, Eq, Show)
+priv struct Fall { feet: Vec3 = Vec3 {}, sank: f32 = 0.0, faster: f32 = 0.0, stood: f32 = 0.0, on: bool = false }
+
 /// A camera behind somebody's back. It comes closer instead of going through walls, stays below ceilings, and keeps so
-/// far from both that it doesn't cut into them.
+/// far from both that it doesn't cut into them. When somebody falls off an edge it comes closer in time, without a jump.
 @derive(Copy, Eq, Show)
 pub struct Follow {
     /// Radians. The mouse changes both; set them to turn the camera yourself.
@@ -110,6 +115,7 @@ pub struct Follow {
     priv tip: f32 = 0.0
     priv aim: Vec3 = Vec3 {}
     priv out: f32 = 0.0
+    priv fall: Fall = Fall {}
     priv before: Camera = Camera { at: Vec3 {} }
     priv now: Camera = Camera { at: Vec3 {} }
 }
@@ -125,6 +131,7 @@ pub fn follow(target: Vec3, solids: [Solid]) -> Follow {
 pub fn Follow.jump_to(mut f: Follow, target: Vec3, solids: [Solid]) {
     f.aim = f.over(target, solids)
     f.out = f.room(solids)
+    f.fall = Fall { feet: target, stood: target.y }
     f.now = f.place_in(solids, true)
     f.before = f.now
 }
@@ -143,6 +150,59 @@ priv fn Follow.over(f: Follow, target: Vec3, solids: [Solid]) -> Vec3 {
 priv fn Follow.room(f: Follow, solids: [Solid]) -> f32 {
     if ray(f.aim, way_of(f.yaw, f.tilt).times(-1.0)).first_ball(EYE, solids, f.away) is .Some(h) { h.far } else { f.away }
 }
+/// When somebody falls off an edge, it comes between them and the camera from one step to the next, and only the short way
+/// in front of it is left. So while they fall this looks half a second ahead: how much room there will be at the least, and
+/// how much nearer to come in this step to be there in time, evenly. Who walks, goes down steps, jumps on level ground or
+/// rides a lift doesn't fall.
+priv fn Follow.foresee(mut f: Follow, target: Vec3, over: Vec3, room: f32, solids: [Solid]) -> (f32, f32) {
+    let was = f.fall
+    let go = target.minus(was.feet)
+    let faster = -go.y - was.sank
+    // gravity adds the same in every step, also on the way up; rolling over an edge doesn't
+    let even = faster > 0.0008 && (faster - was.faster).abs() < faster * 0.05
+    let stood = if faster > 0.0008 || was.faster > 0.0008 { was.stood } else { was.feet.y }
+    // the aim sinks a little longer than they do
+    let on = was.on && f.aim.y > over.y + 0.02
+    f.fall = Fall { feet: target, sank: -go.y, faster, stood, on }
+    let fell = stood - target.y
+    if !on && !(even && fell > 0.1) { return (room, 0.0) }
+    let high = over.y - target.y
+    let deep = if ray(over, DOWN).first(solids, high + 30.0) is .Some(h) { (h.far - high).max(0.0) } else { 30.0 }
+    // an edge only comes between when they fall deeper than it aims above them
+    if !on && (deep < 0.05 || fell + deep < f.above - EYE) { return (room, 0.0) }
+    f.fall.on = true
+    if !even { faster = faster.min(0.0) }
+    let side = go.level()
+    let wide = moved(over, over.plus(side.times(30.0)), solids).minus(over)
+    // only what lies between their way and the camera's; 1 + 2 + .. + 30 is 465
+    let back = way_of(f.yaw, f.tilt).times(-f.away)
+    let end = over.plus(wide).minus(UP.times(deep.min(465.0 * faster.max(0.0) - 30.0 * go.y.min(0.0))))
+    let (lo, hi) = (lower_corner(f.aim, lower_corner(over, end)), upper_corner(f.aim, upper_corner(over, end)))
+    let (lo, hi) = (lower_corner(lo, lo.plus(back)), upper_corner(hi, hi.plus(back)))
+    let middle = lo.mix(hi, 0.5)
+    let reach = reach_of(middle, hi.minus(lo), 0.5, EYE)
+    let near: Vec<Solid> = []
+    for s in solids { if !outside(s, middle, reach) { near.push(s) } }
+    let g = f
+    let soon = room
+    let nearer: f32 = 0.0
+    let sank = -go.y
+    let down: f32 = 0.0
+    for k in 1..=30u32 {
+        let steps = k.to_f32()
+        sank = (sank + faster).max(0.0)
+        down = (down + sank).min(deep)
+        g.aim = g.aim.mix(over.plus(wide.at_most(side.length() * steps)).minus(UP.times(down)), g.pull())
+        let then = g.room(near)
+        soon = soon.min(then)
+        nearer = nearer.max((f.out - then) / steps)
+        // later ones can't ask for more
+        if nearer * steps >= f.out { break }
+    }
+    (soon, nearer)
+}
+/// The part of the way to whom it follows that the aim goes in a step.
+priv fn Follow.pull(f: Follow) -> f32 { 1.0 / (if f.soft < 1.0 { 1.0 } else { f.soft }) }
 priv fn Follow.place(f: Follow) -> Camera {
     let way = way_of(f.yaw, f.tilt)
     looking(f.aim.minus(way.times(f.out)), way, degrees(f.lens))
@@ -153,10 +213,11 @@ pub fn Follow.step(mut f: Follow, target: Vec3, look_x: f32, look_y: f32, solids
     f.tilt = (f.tilt + look_y).clamp(f.lowest, f.highest)
     // it comes after softly, but always from where there is a free way to whom it follows
     let over = f.over(target, solids)
-    f.aim = moved(over, f.aim.mix(over, 1.0 / (if f.soft < 1.0 { 1.0 } else { f.soft })), solids)
+    f.aim = moved(over, f.aim.mix(over, f.pull()), solids)
     let room = f.room(solids)
-    // in at once, out again softly
-    f.out = if room < f.out { room } else { f.out + (room - f.out) * 0.1 }
+    let (soon, nearer) = f.foresee(target, over, room, solids)
+    // in at once, or evenly when somebody falls and it is seen to come; out again softly
+    f.out = if room < f.out { room } else if nearer > 0.0 { f.out - nearer } else { f.out + (soon - f.out) * 0.1 }
     f.before = f.now
     f.now = f.place_in(solids, false)
 }

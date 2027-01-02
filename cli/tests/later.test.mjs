@@ -38,14 +38,16 @@ function stage(beside) {
   s.host.beside = beside;
   s.draw = (...ids) => { s.used = []; s.host.run(words(...picture(...ids))); return s.used; };
   s.host.run(words(target, shader(1), shader(2, '// beside: -10\nfn a() {}'), pipeline(10, 1), pipeline(11, 1), pipeline(20, 2), pipeline(21, 2)));
+  // each picture begins one of them
+  s.begin = () => { while (s.host.queue.length) s.host.run(words()); };
   return s;
 }
 const soon = () => new Promise((ok) => { setImmediate(ok); });
 
 test('the game goes on with the usual pipelines until all are there, then they change together', async () => {
   const s = stage(true);
-  assert.equal(s.waits.length, 2);
   assert.deepEqual(s.draw(20, 21), ['once', 'once']);
+  assert.equal(s.waits.length, 2);
   s.waits[1].ok();
   await soon();
   assert.deepEqual(s.draw(20, 21), ['once', 'once']);
@@ -64,6 +66,7 @@ test('it goes the other way round, too: the usual one made later, the painted on
   const s = stage(true);
   s.host.run(words(shader(4, '// beside: +10\n'), pipeline(13, 1), pipeline(3, 4)));
   assert.deepEqual(s.draw(3), ['once']);
+  s.begin();
   for (const one of s.waits) one.ok();
   await soon();
   assert.deepEqual(s.draw(3), ['beside']);
@@ -78,6 +81,7 @@ test('the tools have them at once', () => {
 });
 test('if one can not be made, the game keeps its usual light and the page hears of it', async () => {
   const s = stage(true);
+  s.begin();
   s.waits[0].ok();
   s.waits[1].no(new Error('no such entry point'));
   await soon();
@@ -85,7 +89,9 @@ test('if one can not be made, the game keeps its usual light and the page hears 
   assert.deepEqual(s.told, [{ kind: 'card', text: 'no such entry point' }]);
 });
 test('what was still being made for a game that is over touches the next one in nothing', async () => {
-  const s = stage(true), old = s.waits.slice();
+  const s = stage(true);
+  s.begin();
+  const old = s.waits.slice();
   s.host.clear();
   s.host.run(words(target, shader(1), shader(2, '// beside: -10\n'), pipeline(10, 1), pipeline(20, 2)));
   old[0].ok();
@@ -100,6 +106,7 @@ test('what was still being made for a game that is over touches the next one in 
 test('only the first line of a shader counts', () => {
   const s = stage(true);
   s.host.run(words(shader(3, 'fn a() {}\n// beside: -10\n'), pipeline(23, 3)));
+  s.begin();
   assert.equal(s.waits.length, 2);
   assert.deepEqual(s.draw(23), ['once']);
 });
@@ -119,8 +126,47 @@ test('one with a layout of its own names what stands for it, and its group is ex
   assert.deepEqual(draw([13, 30], bind(63)), [['once'], [1]]);
   // no pass goes on with what the one before exchanged
   assert.deepEqual(draw(bind(63)), [[], [2]]);
+  s.begin();
   for (const one of s.waits) one.ok();
   await soon();
   assert.deepEqual(draw([13, 40], bind(63), [13, 30], bind(63)), [['beside', 'beside'], [2, 2]]);
   assert.deepEqual(s.told, []);
+});
+test('one that is described wrongly is refused before anything waits for it', async () => {
+  const s = stage(true);
+  assert.throws(() => s.host.run(words(pipeline(12, 1), [11, 22, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 99])), /pipeline can't be followed/);
+  assert.equal(s.host.missing, 2);
+  assert.equal(s.host.objects.has(22), false);
+  s.begin();
+  for (const one of s.waits) one.ok();
+  await soon();
+  assert.deepEqual(s.draw(20, 21), ['beside', 'beside']);
+});
+test('each picture begins only one of them, and the card reads a shader only for its first pipeline', async () => {
+  const s = stage(true), read = [];
+  const { createShaderModule } = s.host.device;
+  s.host.device.createShaderModule = (what) => { read.push(what.code.slice(0, 15)); return createShaderModule(what); };
+  s.begin();
+  const had = s.waits.length;
+  s.host.run(words(shader(7, '// beside: -10\nfn b() {}'), shader(8, '// beside: -10\nfn c() {}'), shader(9), pipeline(24, 1), pipeline(34, 7), pipeline(25, 1), pipeline(35, 8)));
+  // the plain one at once; of the two others the first
+  assert.deepEqual(read, ['', '// beside: -10\n']);
+  assert.equal(s.waits.length, had + 1);
+  assert.equal(s.host.missing, had + 2);
+  assert.deepEqual(s.draw(34, 35), ['once', 'once']);
+  assert.equal(read.length, 3);
+  assert.equal(s.waits.length, had + 2);
+  for (const one of s.waits) one.ok();
+  await soon();
+  assert.deepEqual(s.draw(34, 35), ['beside', 'beside']);
+  // behind the loading page all at once
+  s.host.run(words(...[51, 52, 53, 54, 55].flatMap((id) => [pipeline(id - 10, 1), pipeline(id, 7)])));
+  assert.equal(s.waits.length, had + 3);
+  s.host.beginAll();
+  assert.equal(s.waits.length, had + 7);
+  assert.equal(s.host.queue.length, 0);
+  // what a game that is over hadn't begun yet is never begun
+  s.host.run(words(pipeline(26, 1), pipeline(36, 7), pipeline(27, 1), pipeline(37, 7)));
+  s.host.clear();
+  assert.equal(s.host.queue.length, 0);
 });

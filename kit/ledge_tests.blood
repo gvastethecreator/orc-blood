@@ -131,3 +131,18 @@ test "ledge lets go of a hero without a size" {
         assert !l.active() && h.at == was
     }
 }
+
+test "ledge: whoever hangs four kilometres from the middle of the world goes along the rim and gets up" {
+    for from in [Vec3 {}, vec3(-4000.0, 300.0, 4000.0)] {
+        let level = [block(from.plus(vec3(0.0, 1.0, -1.5)), vec3(6.0, 2.0, 2.0))]
+        let l = ledge()
+        let h = walker(from.plus(UP.times(0.3)))
+        assert l.try_grab(mut h, AHEAD, false, level) && l.mode == .Hanging
+        for _ in 0..10u32 { l.step(mut h, 0.0, 0.0, false, false, level) ; assert l.mode == .Hanging }
+        let x = h.at.x
+        for _ in 0..60u32 { l.step(mut h, 1.0, 0.0, false, false, level) ; assert l.mode == .Hanging }
+        assert (h.at.x - x).abs() > 1.7 && (h.at.x - x).abs() < 1.9
+        for _ in 0..30u32 { l.step(mut h, 0.0, 1.0, false, false, level) }
+        assert !l.active() && (h.at.y - from.y - 2.0).abs() < 0.01
+    }
+}

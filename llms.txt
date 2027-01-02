@@ -6,7 +6,7 @@ To make a game, on Linux x86-64, a Mac with Apple silicon or Windows x86-64 (tri
 
 - `git clone https://github.com/TheOrcDev/orc-blood`
 - `node orc-blood/cli/orc.mjs doctor --install` (brings what is missing: 480 MB to download the first time, about 1 GB on the disk; on Windows 950 MB and 1.2 GB)
-- `node orc-blood/cli/orc.mjs new my-game --from space` (or `--from arena`)
+- `node orc-blood/cli/orc.mjs new my-game --from space` (or `--from arena`, `--from talk`)
 - Go into `my-game` and read `AGENTS.md` there.
 
 ## Working with an agent
@@ -14,7 +14,7 @@ Read [skills/orc-blood/SKILL.md](skills/orc-blood/SKILL.md) before writing a gam
 
 - `npx skills add TheOrcDev/orc-blood` (pulls `skills/orc-blood/` from GitHub; ORC BLOOD itself is not on npm)
 
-The commands are doctor, new, check, see, sense, play, sound, speed, talk, open, make, move, model, crack, upgrade, publish and blood. Each takes `--json`; exit code 0 is pass, 1 is fail, 2 means that nothing was judged. To play with the built-in browser runner, one needs a browser with WebGPU (no native desktop runner ships yet). The live page takes a standard gamepad. A game can ask for a stick and keys on a phone's screen with `.thumbs([JUMP, FIRE])`. There is no endless landscape. Boxes fall and stack, but nothing hangs on hinges or ropes.
+The commands are doctor, new, check, see, sense, play, sound, speed, talk, open, make, move, model, crack, upgrade, publish and blood. Each takes `--json`; exit code 0 is pass, 1 is fail, 2 means that nothing was judged. To play with the built-in browser runner, one needs a browser with WebGPU (no native desktop runner ships yet). The live page takes a standard gamepad. A game can ask for a stick and keys on a phone's screen with `.thumbs([JUMP, FIRE])`. There is no endless landscape. Boxes fall and stack, but hinges or ropes don't join them.
 
 ## Make a game
 - [Skill](skills/orc-blood/SKILL.md): the way from nothing to a finished game, for an agent (with bundled `references/` and `examples/`)

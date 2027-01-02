@@ -1,0 +1,26 @@
+{
+  "speaks": "Maren, 58, a beekeeper with an old orchard. Warm and plain, short sentences. She is worried today, because half of her oldest hive has flown off, and she often breaks off to listen.",
+  "samples": ["Mind the grass, please.", "Hush. No. Only the wind.", "Bees don't hurry, and still they are never late."],
+  "moments": {
+    "how": { "express": "She is worried: half of her oldest hive flew off at noon, and an empty box is a sad sight.", "may": ["It was the blue hive.", "She has kept bees for thirty years."], "mood": "Worried, but glad that somebody asks." },
+    "one": { "express": "A swarm never goes far at first. It hangs in a tree close by, like a bunch of grapes, and waits a day for its scouts. So she looks up, not out.", "may": ["The old oak is where she would look first.", "A hanging swarm is gentle: it has nothing to defend."], "mood": "Sure of herself." },
+    "two": { "express": "It will rain before evening. The bees all fly home and none goes out. They do that an hour before rain, and an hour is enough for her.", "may": ["She doesn't open a hive before rain."], "mood": "She listens to the hives while she says it." },
+    "bye": { "express": "She wishes the player well and asks them to call her if they hear a tree hum.", "may": [] },
+    "talk": { "free": true, "mood": "She has time, but half an ear is with the trees.", "may": [
+      "Her name is Maren, she is 58, and the orchard was her grandfather's.",
+      "She has kept bees for thirty years.",
+      "She has four hives: a white, a yellow, a blue and a green one. The blue one is the oldest, and it is empty now.",
+      "Half of the blue hive flew off with the old queen at noon.",
+      "A swarm hangs in a tree close by for a day while its scouts look for a new home. Then it is gone.",
+      "She would look in the old oak first, but her knees don't like ladders.",
+      "Before rain all bees fly home, and none goes out. Then there is an hour left.",
+      "It will rain before evening.",
+      "On the bench stand a jar of last year's honey and her smoker. Smoke makes bees calm.",
+      "She wears a veil because of the young bees, and throws it back when she talks to somebody. The old bees know her.",
+      "She lives alone in the house behind the fence, with a cat called Button.",
+      "She sells honey at the market on Saturdays.",
+      "She likes rain on the roof and dark bread. She doesn't like it when people wave their arms at bees.",
+      "She doesn't know who the player is, and is glad of the company."
+    ] }
+  }
+}

@@ -237,6 +237,8 @@ struct Painter {
     inspect_json: str = ""
     /// Why the picture can't be painted. Empty while it can.
     wrong: str = ""
+    /// For whoever makes the game: something is drawn otherwise than they will have meant it, and the game goes on. The first one stays (`orc check` tells it).
+    hint: str = ""
     worn: Worn = Worn {}
     stored: Stored = Stored {}
 }
@@ -759,6 +761,9 @@ impl Others for Nobody {
 fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: kit.Picture, width: u32, height: u32) {
     let level = p.level
     if width == 0 || height == 0 { return }
+    if !G.harms() && !G.figures().is_empty() && p.hint.is_empty() && (picture.held.any { h => h.thing.harm.shows() }) {
+        p.hint = "Something that a figure holds has `harm`, and the game doesn't say that it uses that, so it is drawn whole. Write `fn harms() -> bool { true }` into its `impl kit.Game`."
+    }
     if G.meshes_change() { p.apply_mesh_updates(picture.mesh_updates) }
     let frame = std.bytes.Bytes.with_capacity(p.frame_bytes)
     for i in 0..picture.lamps.len() {
@@ -897,6 +902,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
                     if G.harms() && harmed && rows.is_empty() { let _ = put(mut rows, [0.0; 16]) }
                     let row = rows.len().to_u32() / HARM_BYTES
                     let marked = G.harms() && harmed && row < MOST_HARMED && harm_bytes(mut rows, thing, p.stuffs[m], p.harm_room.chance)
+                    if G.harms() && harmed && row >= MOST_HARMED && p.hint.is_empty() { p.hint = "More than ${MOST_HARMED - 1} parts of the picture have `harm`, and the others are drawn whole. Leave it off what is far away." }
                     if G.harms() && harmed && !marked && row < MOST_HARMED { p.says("The harm of thing number $i of the picture has a number that is infinite or none at all (NaN). Something was divided by 0.") }
                     if thing_bytes_with(mut bytes, thing, picture.camera.at, if marked { row } else { 0 }, thermal, record) {
                         if thing.opens && focus[3] > 0.0 { opens = true }

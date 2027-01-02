@@ -1,4 +1,7 @@
 /// Loose things. Each meets the level as one ball. They do not hold one another up.
+///
+///     let under = barrel.float_in([g.lake], 0.5)     // only where there is water
+///     let hit = barrel.step(g.level)
 namespace kit
 
 @derive(Copy, Eq, Show)
@@ -30,6 +33,8 @@ pub struct Prop {
     pub kg: f32 = 0.0
     priv held: bool = false
     priv grip_steps: u32 = 0
+    /// `float_in` found it in a fluid in this step.
+    priv wet: bool = false
     priv pressed: Pressed = Pressed {}
 }
 
@@ -112,6 +117,8 @@ pub fn Prop.step_on<G: Ground>(mut p: Prop, solids: [Solid], land: G) -> PropHit
     p.held = false
     let last = p.pressed
     p.pressed = Pressed {}
+    let wet = p.wet
+    p.wet = false
     if p.sleeping { return hit }
     // A rising floor can already overlap the ball before its first sweep.
     let s = Slid { middle: p.at, velocity: p.velocity, ground: .None, bumped: false }
@@ -158,7 +165,9 @@ pub fn Prop.step_on<G: Ground>(mut p: Prop, solids: [Solid], land: G) -> PropHit
             hit = PropHit { bounced: bounce > 0.0, impact_speed: inward, at: h.at, normal: h.normal, which: .Some(h.which), surface: h.surface }
         }
         let tangent = p.velocity.plus(h.normal.times(inward))
-        let slow = p.friction * prop_number(h.surface.grip, 1.0).max(0.0) * STEP
+        // In water only the ground brakes. On the side of a post even a quick stream would leave it hanging.
+        let brake = if wet && h.normal.y <= GROUND_NORMAL { 0.0 } else { p.friction }
+        let slow = brake * prop_number(h.surface.grip, 1.0).max(0.0) * STEP
         let rolling = tangent.at_most((tangent.length() - slow).max(0.0))
         // Gravity was paid for the whole step. Reflecting it all at an early
         // floor hit can feed a small bounce forever. Use the mid-step speed.
@@ -174,6 +183,42 @@ pub fn Prop.step_on<G: Ground>(mut p: Prop, solids: [Solid], land: G) -> PropHit
         p.spin = Vec3 {}
     }
     hit
+}
+
+/// Water under a loose thing. Call it in every step before `step` or `step_on`. `weight` is against as much water: 0.2 is a
+/// beach ball, 0.5 wood that lies half under, 0.9 ice, and above 1 it sinks. Says how much of it is under, 0 to 1.
+///
+/// A stream takes it along. In a bog only what is heavy sinks, slowly. In the hand it isn't moved: call it after `hold_toward`.
+pub fn Prop.float_in(mut p: Prop, fluids: [Fluid], weight: f32) -> f32 {
+    p.prepare()
+    let .Some(f) = fluid_round(fluids, p.at.minus(UP.times(p.radius)), p.radius) else { return 0.0 }
+    let high = ((f.surface_y - p.at.y) / (2.0 * p.radius) + 0.5).clamp(0.0, 1.0)
+    // the part of a ball below a height
+    let under = high * high * (3.0 - 2.0 * high)
+    if p.held || !(under > 0.0) { return under }
+    p.wet = true
+    let heavy = prop_number(weight, 0.5).clamp(0.05, 100.0)
+    let sink = long(prop_number(f.sink_pull, 0.0))
+    let lift = if sink > 0.0 && heavy > 1.0 { p.gravity - sink } else { p.gravity * under / heavy }
+    // what is light follows the water sooner
+    let rate = prop_number(f.drag, 4.5).clamp(2.0, 60.0) * under / heavy
+    let flow = prop_vector(f.current)
+    if p.sleeping {
+        // A stone on the ground stays where it is, unless the stream can keep it going at the speed that it wakes with. Slower
+        // than that it would fall asleep again and again, and creep in jerks.
+        if lift <= p.gravity && (flow.level().length() - 0.25) * rate <= p.friction { return under }
+        p.sleeping = false
+        p.velocity = flow.level().at_most(0.25)
+    }
+    // Less than 1 however strong the drag is, or a light ball would stand still half way up.
+    let hold = rate * STEP / (1.0 + rate * STEP)
+    let goal = p.velocity.plus(UP.times((lift - p.gravity) * STEP)).mix(flow, hold)
+    // what only comes nearer never arrives
+    if goal.far_from(flow) < 0.002 && (lift - p.gravity).abs() < 0.1 { goal = flow }
+    // `step` takes the fall off again
+    p.velocity = goal.plus(UP.times(p.gravity * STEP))
+    p.spin = p.spin.times(1.0 - hold)
+    under
 }
 
 /// Instead of step, swing about a fixed base until the centre is level with it.

@@ -49,10 +49,10 @@ const run = ([name, command, ...args]) => new Promise((done) => {
 });
 const OLD = (before) => `games of v${before} get here`;
 async function check() {
-  const node = process.execPath, tests = fs.readdirSync(at('cli/tests')).filter((f) => f.endsWith('.test.mjs')).map((f) => `cli/tests/${f}`), before = last();
+  const node = process.execPath, before = last();
   // Two rows side by side: what needs the compiler in this folder would only wait for each other.
   const rows = [
-    [['the packages\' tests', node, 'tools/test-packages.mjs'], ['the language guide\'s examples', node, 'docs/check-snippets.mjs'], ['orc\'s tests', node, '--test', '--test-concurrency=2', ...tests], ...(before ? [[OLD(before), node, 'tools/try-upgrade.mjs', `v${before}`]] : [])],
+    [['the packages\' tests', node, 'tools/test-packages.mjs'], ['the language guide\'s examples', node, 'docs/check-snippets.mjs'], ['orc\'s tests', node, 'tools/test-cli.mjs', '--test-concurrency=2'], ...(before ? [[OLD(before), node, 'tools/try-upgrade.mjs', `v${before}`]] : [])],
     [['the guard\'s own tests', node, 'tools/guard-test.mjs'], ['this script\'s own tests', node, 'tools/release-test.mjs'], ['the check of copies, its tests', node, 'tools/check-copied-test.mjs'], ['copies in packages/', node, 'tools/check-copied.mjs'], ['the kit\'s shaders are the ones written', node, 'kit/plain/make-shader.mjs', '--check'], ['every starter, from nothing to a published game', 'bash', 'cli/tests/fresh-game.sh'], ['the guard over everything', node, 'tools/guard.mjs', '--need-words']],
   ];
   if (!before) console.log('not tried: games of an older version, because none is out yet');

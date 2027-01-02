@@ -206,7 +206,11 @@ struct Tiles {
     bare: bool = false
     /// The view turns so fast that nobody sees a piece get sharp: then it is so at once, or a whole turn would be soft.
     hurry: bool = false
+    /// A game was loaded or another scene begins: in this one picture there may be more.
+    arrives: bool = false
 }
+/// So many pieces at most in the picture in which a scene begins.
+const SHOWN_AT_ONCE: u64 = 64
 fn Tiles.new(many: u64) -> Tiles { Tiles { all: Vec.filled(many, Tile {}) } }
 /// How much is left free for what is still shown while finer pieces are on their way.
 fn Tiles.room(t: Tiles) -> u64 { t.all.len() - t.all.len() / 8 }
@@ -245,6 +249,9 @@ fn Tiles.step(mut t: Tiles, wants: [Want], sheets: [Sheet], sun: kit.Vec3, most:
         let cover = p.above(std.num.min(root - p.level, 2))
         if !(covers.any { c => c.0 == cover }) { covers.push((cover, w.sheet)) }
     }
+    // Where a scene begins whoever stands there old gets something at once, or it would look new for a few pictures. It is coarse, so that is little for a
+    // room. In a world of hundreds of old things those beyond SHOWN_AT_ONCE wait for the next picture. In all other pictures `most` is the limit.
+    let bare = covers.len()
     // What lacks two steps or more gets something half as fine first, four times as much in the same time: an even wall that is a little soft is noticed
     // far less than sharp and soft patches side by side. The softest first, or a far wall waits for every small thing that stands nearer.
     for steps in [4u64, 3, 2] { for (by, n) in lacks {
@@ -252,7 +259,11 @@ fn Tiles.step(mut t: Tiles, wants: [Want], sheets: [Sheet], sun: kit.Vec3, most:
         let up = wants[n].piece.above(1)
         if !(covers.any { c => c.0 == up }) { covers.push((up, wants[n].sheet)) }
     } }
-    for (piece, sheet) in covers { if fills.len() < most && t.put(mut place, piece, sheet) is .Some(at) { fills.push(Fill { tile: at, piece, sheet }) } }
+    for n in 0..covers.len() {
+        let (piece, sheet) = covers[n]
+        if fills.len() >= most && (!t.arrives || n >= bare || sheets[sheet].there < FADE || fills.len() >= SHOWN_AT_ONCE) { continue }
+        if t.put(mut place, piece, sheet) is .Some(at) { fills.push(Fill { tile: at, piece, sheet }) }
+    }
     for n in missing { if fills.len() < most && place.lookup(wants[n].piece.key()) is .None && t.put(mut place, wants[n].piece, wants[n].sheet) is .Some(at) { fills.push(Fill { tile: at, piece: wants[n].piece, sheet: wants[n].sheet }) } }
     t.busy = missing.any { n => place.lookup(wants[n].piece.key()) is .None }
     // whether something would still be plain

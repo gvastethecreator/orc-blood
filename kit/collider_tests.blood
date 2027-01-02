@@ -451,3 +451,20 @@ test "an even slope is lit evenly to the edge of the ground" {
     let .Some(far) = heightfield(Vec3 {}, 1.0, 2, 2, [top, -top, -top, top], Surface {}) else { return }
     for v in far.mesh(rgb(0), rgb(0xFFFFFF)).corners { assert near(vec3(v[3], v[4], v[5]).length(), 1.0) }
 }
+test "ground without a triangle holds nobody and stops nothing, and a surface is changed only where there is one" {
+    let .Some(none) = mesh_collider(Mesh.new(), Surface {}) else { assert false ; return }
+    assert none.ray(ray(UP, DOWN), 9.0).is_none() && none.first_ball(ray(UP, DOWN), 0.4, 9.0).is_none()
+    let w = walker(UP)
+    for _ in 0..60u64 { w.step_on(Vec3 {}, false, false, [], none) }
+    assert !w.on_ground() && w.at.y < -5.0
+    let m = plane_mesh()
+    let .Some(g) = mesh_collider(m, Surface {}) else { assert false ; return }
+    assert g.set_surface(1, Surface { tag: 7, grip: 0.2 }) && !g.set_surface(2, Surface { tag: 9 })
+    let tags: Vec<u32> = []
+    for at in [vec3(0.2, 1.0, 0.3), vec3(-0.2, 1.0, -0.3), vec3(0.3, 1.0, -0.2), vec3(-0.3, 1.0, 0.2)] {
+        let .Some(h) = g.ray(ray(at, DOWN), 9.0) else { assert false ; return }
+        assert h.surface.tag == (if h.which == 1 { 7u32 } else { 0 })
+        tags.push(h.surface.tag)
+    }
+    assert tags.contains(7) && tags.contains(0)
+}

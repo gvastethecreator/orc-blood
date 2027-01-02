@@ -478,9 +478,10 @@ pub fn Shots.name(s: Shots) -> str {
 pub fn Shots.left(s: Shots) -> u32 {
     if s.current is .Some(sh) {
         let own = if sh.hold && s.t >= sh.long { 0 } else if sh.long > s.t { sh.long - s.t } else { 0 }
-        let total = own
-        for q in s.queue { total += q.long }
-        return total
+        // one that stays until it is skipped may be as long as a number goes
+        let total = own.to_u64()
+        for q in s.queue { total += q.long.to_u64() }
+        return std.num.min(total, std.u32.MAX.to_u64()).to_u32()
     }
     if s.glide_len > s.glide { s.glide_len - s.glide } else { 0 }
 }

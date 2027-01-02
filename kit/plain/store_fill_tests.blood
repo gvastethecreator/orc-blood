@@ -56,9 +56,11 @@ test "no picture draws more than its share into the store, and when nobody moves
             let many = filled(made)
             // of the patterns: first a few of them small, then one strip, and never together with tiles
             let strokes = [w[0] for w in of(made, 13) if w[0] >= p.worn.make + 8 && w[0] < p.worn.make + 16].len()
-            assert many <= most && (strokes == 0 || many == 0)
-            assert strokes <= (if n < SOFT_STEPS { 3 } else { 1 })
-            if n >= SOFT_STEPS && strokes > 0 { sharp += 1 }
+            // the very first picture may take more: all stand there old, so each gets something coarse and the patterns are there small
+            if n == 0 { assert many > 0 && many.to_u64() <= SHOWN_AT_ONCE && strokes == if level == 1 { 8 } else { 7 } } else {
+                assert many <= most && (strokes == 0 || many == 0) && strokes <= 1
+                if strokes > 0 { sharp += 1 }
+            }
             drawn += many
         }
         assert sharp.to_u64() == strips(level).len() && p.patterns_done()
@@ -132,7 +134,8 @@ test "another window, another place and a picture with nothing old need nothing 
     for (picture, wide, high) in [(q.clone(), 1920u32, 1080u32), (q.clone(), 700, 400), (new_place, 700, 400), (plain, 700, 400), (q, 700, 400)] {
         for n in 0..60u32 {
             let made = painted(mut p, picture, wide, high)
-            assert filled(made) <= 12
+            // what comes into an empty place stands there old at once, and only in that picture may it be more
+            assert filled(made).to_u64() <= (if n == 0 { SHOWN_AT_ONCE } else { 12 })
             // no texture, shader or pipeline of the store a second time
             for c in made { if one_of(c.code, [1u32, 4, 8, 11]) { assert !(c.words[0] >= STORE_TABLE && c.words[0] < KEEP_PIPELINES + 5) } }
             if picture.wear.is_none() { assert filled(made) == 0 && p.worn.records.is_empty() }
@@ -208,4 +211,93 @@ test "among old things only the one that stood there without age turns old bit b
         for s in p.stored.sheets { if s.there < FADE { fading += 1 } else { old += 1 } }
         assert fading == 1 && old == (if more { 4 } else { 3 })
     }
+}
+test "a loaded game stands there old at once, also straight after a menu in which nothing was old" {
+    for (pictures, many) in [(0u32, 0u64), (1, 2), (40, 2), (40, 5)] {
+        let p = Painter.new(1)
+        p.prepare([])
+        let menu = old_room()
+        menu.wear = .None
+        // another place, seen from there, once with just as many things as the room
+        menu.camera.at.x += 40.0
+        menu.things = [wall(40.0 + n.to_f32() * 5.0, 60.0, 2.0, .Stone) for n in 0..many]
+        for _ in 0..pictures { let _ = painted(mut p, menu, 1280, 720) }
+        let _ = painted(mut p, old_room(), 1280, 720)
+        assert p.stored.sheets.len() == 4
+        for s in p.stored.sheets { assert s.there == FADE }
+    }
+}
+test "what stands there old has something to show in its first picture, also when it is much and comes after a plain menu" {
+    for level in [0u32, 1] {
+        let p = Painter.new(level)
+        p.prepare([])
+        let menu = old_room()
+        menu.wear = .None
+        menu.things = [wall(40.0, 60.0, 2.0, .Stone)]
+        menu.camera = kit.camera(kit.vec3(40.0, 1.6, 66.0), kit.vec3(40.0, 1.6, 60.0), 60.0)
+        for _ in 0..3u32 { let _ = painted(mut p, menu, 1280, 720) }
+        let much = old_room()
+        for n in 0..20u32 { much.things.push(wall((n % 10).to_f32() * 0.6 - 3.0, -2.0 - (n / 10).to_f32() * 0.5, 0.5, .Stone)) }
+        let _ = painted(mut p, much, 1280, 720)
+        assert p.stored.tiles.now > 0 && !p.stored.tiles.bare
+        assert p.stored.tiles.all.any { t => t.key != 0 }
+        // and from one old place to another
+        for _ in 0..140u32 { let _ = painted(mut p, much, 1280, 720) }
+        for t in mut much.things { t.at.x += 300.0 }
+        much.camera.at.x += 300.0
+        let _ = painted(mut p, much, 1280, 720)
+        assert p.stored.arrives && !p.stored.tiles.bare
+        let _ = painted(mut p, much, 1280, 720)
+        assert !p.stored.arrives
+        assert p.wrong.is_empty()
+    }
+}
+test "while somebody plays no picture takes more than its share, however much a turn brings into it" {
+    for (level, most) in [(0u32, 8u32), (1, 12)] { for culled in [false, true] {
+        let p = Painter.new(level)
+        p.prepare([])
+        let behind: Vec<kit.Thing> = [wall((n % 20).to_f32() * 1.5 - 15.0, 6.0 + (n / 20).to_f32() * 1.5, 0.6, .Stone) for n in 0..400u32]
+        let q = old_room()
+        if !culled { for t in behind { q.things.push(t) } }
+        for _ in 0..140u32 { let _ = painted(mut p, q, 1280, 720) }
+        // some games hand over only what is in view: then a turn brings nothing but other things
+        if culled { q.things = behind }
+        q.camera = kit.camera(q.camera.at, kit.vec3(0.0, 1.0, 14.0), 60.0)
+        for _ in 0..90u32 { assert filled(painted(mut p, q, 1280, 720)) <= most && !p.stored.arrives }
+        assert !p.stored.tiles.bare && p.wrong.is_empty()
+    } }
+}
+test "the first old thing in a world of new ones takes no long picture" {
+    let p = Painter.new(1)
+    p.prepare([])
+    let q = old_room()
+    q.wear = .None
+    for t in mut q.things { if t.stuff == .Plaster { t.stuff = .Stone } }
+    for _ in 0..3u32 { let _ = painted(mut p, q, 1280, 720) }
+    q.things.push(kit.Thing { shape: .Box, at: kit.vec3(0.0, 0.5, -1.0), size: kit.vec3(1.0, 1.0, 1.0), stuff: .Wood, wear: .Some(kit.worn(0.8)) })
+    // also when somebody is on the way fast
+    q.camera.at.x += 2.0
+    let made = painted(mut p, q, 1280, 720)
+    assert [w[0] for w in of(made, 13) if w[0] >= p.worn.make + 8 && w[0] < p.worn.make + 16].len() <= 3 && filled(made) == 0 && !p.stored.arrives
+}
+test "without a jump of the view no scene begins: who looks at the sky and down again, and an old room behind a new door" {
+    for (level, most) in [(0u32, 8u32), (1, 12)] { for seen_before in [false, true] {
+        let p = Painter.new(level)
+        p.prepare([])
+        let q = old_room()
+        for n in 0..60u32 { q.things.push(wall((n % 10).to_f32() * 0.6 - 3.0, -2.0 - (n / 10).to_f32() * 0.5, 0.5, .Stone)) }
+        let sky = q.clone()
+        sky.things.clear()
+        // once the room is known already, once it's new and only the sky was there
+        if seen_before { for _ in 0..140u32 { let _ = painted(mut p, q, 1280, 720) } }
+        for _ in 0..3u32 { let _ = painted(mut p, sky, 1280, 720) }
+        for n in 0..60u32 {
+            assert filled(painted(mut p, q, 1280, 720)) <= most && !p.stored.arrives
+            // all age together, and not before all have something to show
+            let there = p.stored.sheets[0].there
+            for s in p.stored.sheets { assert s.there == there }
+            if n == 0 { assert there <= 1 }
+        }
+        assert p.stored.sheets[0].there == FADE && p.wrong.is_empty()
+    } }
 }

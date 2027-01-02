@@ -196,6 +196,8 @@ pub fn HingeDoor.step_by(mut d: HingeDoor, people: [Walker]) -> bool {
     false
 }
 
+/// The strongest lock that a save keeps.
+priv const MOST_LOCK: f32 = 1.0e9
 /// How it stands and moves, its lock, and what the player knows of it: `g.cellar.save("cellar", mut s)`. Not its place and size, for the game builds
 /// those in `start`. `prefix` has the signs of a save's field, 52 at most.
 pub fn HingeDoor.save(d: HingeDoor, prefix: str, mut out: Save) {
@@ -205,7 +207,11 @@ pub fn HingeDoor.save(d: HingeDoor, prefix: str, mut out: Save) {
     out.number("$prefix.spin", d.spin)
     if d.target is .Some(to) { out.number("$prefix.goal", to) }
     out.flag("$prefix.locked", d.locked)
-    out.number("$prefix.lock_hp", d.lock_hp)
+    // a save keeps no endless number, so that is said in a field of its own. An older version reads the 0, and then too only a key helps.
+    // What is no number at all is kept as 0, for with that too only a key helped
+    let endless = d.lock_hp == std.f32.INFINITY
+    out.number("$prefix.lock_hp", if d.lock_hp.is_finite() { d.lock_hp.clamp(0.0, MOST_LOCK) } else { 0.0 })
+    if endless { out.flag("$prefix.endless", true) }
     out.flag("$prefix.breached", d.breached)
     out.flag("$prefix.tried", d.tried)
 }
@@ -216,7 +222,8 @@ pub fn HingeDoor.load(mut d: HingeDoor, prefix: str, saved: Saved) {
     let .Some(angle) = saved.number("$prefix.angle", n.min_angle, n.max_angle) else { return }
     let .Some(spin) = saved.number("$prefix.spin", -1000.0, 1000.0) else { return }
     let .Some(locked) = saved.flag("$prefix.locked") else { return }
-    let .Some(lock_hp) = saved.number("$prefix.lock_hp", 0.0, 1.0e9) else { return }
+    // up to 0.13.1 a save could hold any number: above the most counts as the most, below 0 as 0
+    let .Some(lock_hp) = saved.number("$prefix.lock_hp", std.f32.MIN, std.f32.MAX) else { return }
     let .Some(breached) = saved.flag("$prefix.breached") else { return }
     let .Some(tried) = saved.flag("$prefix.tried") else { return }
     n.target = .None
@@ -225,7 +232,12 @@ pub fn HingeDoor.load(mut d: HingeDoor, prefix: str, saved: Saved) {
         let .Some(goal) = saved.number("$prefix.goal", n.min_angle, n.max_angle) else { return }
         n.target = .Some(goal)
     }
-    d = HingeDoor { angle, spin, locked, lock_hp, breached, tried, slammed: false, held: false, ..n }
+    let lock = lock_hp.clamp(0.0, MOST_LOCK)
+    if saved.fields.get_cloned("$prefix.endless").is_some() {
+        let .Some(endless) = saved.flag("$prefix.endless") else { return }
+        if endless { lock = std.f32.INFINITY }
+    }
+    d = HingeDoor { angle, spin, locked, lock_hp: lock, breached, tried, slammed: false, held: false, ..n }
 }
 
 priv fn HingeDoor.leaf(d: HingeDoor) -> (HingeDoor, f32) {

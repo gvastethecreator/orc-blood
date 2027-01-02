@@ -150,3 +150,19 @@ test "inventory step_cursor stays in its column when the last row isn't full" {
     bag.step_cursor(4, std.i32.MAX, std.i32.MIN)
     assert bag.selected() < 10
 }
+
+test "inventory counts up to the last number without running over, and saves it" {
+    let most = std.u32.MAX
+    let bag = inventory(2)
+    assert bag.add(most, most, most) == 0 && bag.add(most, most, most) == 0
+    assert bag.add(most, 1, most) == 1
+    assert bag.total(most) == most.to_u64() * 2 && bag.has(most, most.to_u64() * 2) && !bag.has(most, most.to_u64() * 2 + 1)
+    let out = Save.new(1)
+    bag.save("bag", mut out)
+    let .Some(saved) = read_save(std.bytes.of_str(out.whole()), 1) else { assert false ; return }
+    let again = inventory(2)
+    again.load("bag", saved, most, most)
+    assert again == bag
+    assert bag.take(most, most) && bag.total(most) == most.to_u64()
+    assert bag.take_at(1, most) == most && bag.total(most) == 0 && !bag.take(most, 1)
+}

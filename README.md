@@ -30,7 +30,7 @@ The engine core and your game are pure Blood (`caps: []`): they write a portable
   <a href="docs/readme/sun-court.webp"><img src="docs/readme/sun-court.webp" width="400" alt="Sun Court: a fox in a blue coat runs over a tiled court by the sea, between two red beams"></a>
 </p>
 
-Two starters come with the engine (`--from space` and `--from arena`) to play and build on; `orc see` took their pictures above. Games made with ORC BLOOD, each with public source, also on [orcblood.dev/games](https://www.orcblood.dev/games). They need a computer with a keyboard and mouse and a current Chrome or Edge, and don't run on phones:
+Three starters come with the engine to play and build on: `--from space` and `--from arena`, whose pictures above `orc see` took, and `--from talk`, an orchard with one person to talk to. Games made with ORC BLOOD, each with public source, also on [orcblood.dev/games](https://www.orcblood.dev/games). They need a computer with a keyboard and mouse and a current Chrome or Edge, and don't run on phones:
 
 | Game | What it is | Links |
 |---|---|---|
@@ -85,7 +85,7 @@ cd orc-blood
 npm install -g ./cli             # makes the command `orc`; keep this folder
 orc doctor --install             # fetches 480 MB into one folder of yours, 1 GB unpacked (Windows: 950 MB, 1.2 GB)
 cd ..
-orc new my-game --from space     # or: --from arena
+orc new my-game --from space     # or: --from arena, --from talk
 orc open my-game                 # play it in your browser, Ctrl+C ends it
 ```
 
@@ -100,7 +100,7 @@ A game keeps the engine it was made with. For a newer one, run `git pull` in `or
 ## What works
 | `orc` | What it does |
 |---|---|
-| `new` | Begins a game from a starter: `space` is Slipstream, `arena` is Sun Court |
+| `new` | Begins a game from a starter: `space` is Slipstream, `arena` is Sun Court, `talk` is a person to talk to |
 | `check` | Types, files, shaders, sounds, unit tests, named scenes and every kept play (with `--quick`, `--tests`, and screenshot checks). Says what to do about each mistake, and what it did not check |
 | `see` | A picture, a strip of pictures or a film (with optional `--sound`), plus scene inspection (`--inspect`, `--debug`), baseline diffs (`--compare`) and how far its mood is from a picture you like (`--match`), without a window or a graphics card |
 | `sense` | Says in words what the player has before them, and goes on with the player's own keys (`--do`), without a browser |
@@ -119,7 +119,7 @@ A game keeps the engine it was made with. For a newer one, run `git pull` in `or
 
 Games have baked and formula-built models, animated figures (foot-matched strides, limb layers, arm reach, morph targets, blade trails and held items), crowds drawn with shared GPU motion (`Picture.crowd`, `kit.ways`, `kit.herd`), sun and lamp shadows, wind in plants, trees with a year of their own and falling leaves, painted light for matt scenes, drifting cloud shadows, daylight cycles, weather from clear sky to storm and blizzard, electric arcs, things that look burnt, wet or frozen, marks on uneven ground, monitors that show another camera, screen filters, low mist, wet floors that mirror, interior reflections, beams in dusty air, in-world signs, bars and labels and HUD text, icons, images or custom `.ttf` fonts. Physics and kit building blocks cover walking, jumping, wall-jumping, tilted solids, ramps, capsules, heightfields, static mesh colliders and swept-sphere collision, boxes that fall and stack, cars, ledges, ladders, ropes and ziplines, crouching and crawling, doors and drawers moved by hand, fire and electricity that spread, things to hold and throw, ground that dents, along with procedural dungeons, first-person and queued cameras, hitstop, sight/hearing/tracks, timed statuses, people who talk and can be typed to on your own computer, inventories, skill trees, combos, slow motion, scopes and shots that drift with the wind, lock-on missiles, locks, radar, grid bags, background asset loading (`.later`) and named scenes.
 
-For sound, the kit builds tones by numbers, live procedural recipes (`.recipe`) and tempo-synced music (`kit.tempo`), mixes channels with dialogue ducking, and plays `.wav` or `.mp3` files; both starters have sounds and music, and M mutes them. Games can save locally (two checksummed copies with multi-tab protection), copy progress as a `#` share link (`.save_link()`) that goes to no server, and recover automatically after a lost GPU or crash when published. On the live page, Controls lets the player rebind keys and standard gamepads and adjust text or reduced motion. On phones, `.touch()` and `.thumbs([JUMP, FIRE])` add single-finger or stick-and-button controls with notch and home-bar safe areas; the stick and a button were tried on one real phone, while look-touch, safe areas and silent-switch audio were not. `orc help` says more about each command.
+For sound, the kit builds tones by numbers, live procedural recipes (`.recipe`) and tempo-synced music (`kit.tempo`), mixes channels with dialogue ducking, and plays `.wav` or `.mp3` files; the starters `space` and `arena` have sounds and music, and M mutes them. Games can save locally (two checksummed copies with multi-tab protection), copy progress as a `#` share link (`.save_link()`) that goes to no server, and recover automatically after a lost GPU or crash when published. On the live page, Controls lets the player rebind keys and standard gamepads and adjust text or reduced motion. On phones, `.touch()` and `.thumbs([JUMP, FIRE])` add single-finger or stick-and-button controls with notch and home-bar safe areas; the stick and a button were tried on one real phone, while look-touch, safe areas and silent-switch audio were not. `orc help` says more about each command.
 
 ## What doesn't, yet
 - **No native desktop runner ships in `orc` yet.** The engine core and game code are pure Blood and not tied to the browser, so a native runner is meant to read the same [`cli/CONTRACT.md`](cli/CONTRACT.md) stream without changing game code, but today `orc` ships only the WebGPU browser runner (`cli/web/`) and headless software rendering (`orc see`).
@@ -127,7 +127,7 @@ For sound, the kit builds tones by numbers, live procedural recipes (`.recipe`) 
 - **Speed is barely measured across hardware.** Our tests draw in software and say nothing about frame rate on a real graphics card. Real-GPU runs so far are from a few machines (including an Apple M4); weaker chips, dense scenes and Safari are not measured. `orc speed` and `orc speed --prices` tell you about yours.
 - **Platform and phone coverage is thin.** We have tried it on one Mac (Apple M4, macOS 26) and one Windows 11 PC (where `orc doctor`, the tests and starters run in software, and Slipstream ran smoothly in Brave without speed numbers). The Windows trial was with version 0.1.1; what came after it, and Windows 10, we have not tried. Firefox is untried in a real game; on phones, only the `.thumbs` stick and a button have run on a real device, and silent-switch audio has not been tried on a real iPhone.
 - **A program can measure sounds, but whether they are beautiful takes ears.**
-- There is no endless landscape. Boxes fall and stack (`kit.heap`), but nothing hangs on hinges or ropes, and only some hundred move at once.
+- There is no endless landscape. Boxes fall and stack (`kit.heap`), but hinges or ropes don't join them, and only some hundred move at once.
 - Everything may still change, and Blood itself is young.
 
 ## Where to read on

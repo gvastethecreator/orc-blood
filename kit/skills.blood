@@ -29,7 +29,7 @@ pub struct SkillNode {
     pub max_rank: u32 = 1
     /// Node IDs that must each have `rank >= 1` before this node can unlock.
     pub need: Vec<u32> = []
-    /// Node IDs that must all have `rank == 0` before this node can unlock.
+    /// Node IDs that can't be taken together with this one, whichever comes first. It is enough when one of the two names the other.
     pub excludes: Vec<u32> = []
 }
 
@@ -85,6 +85,12 @@ pub fn SkillTree.can_unlock(t: SkillTree, id: u32) -> bool {
     }
     for ex in t.nodes[i].excludes {
         if t.rank(ex) != 0 { return false }
+    }
+    // The other way round too, but only for a first rank: who has both from an older save may go on raising what could be raised then.
+    if t.ranks[i] == 0 {
+        for j in 0..t.nodes.len() {
+            if t.ranks[j] != 0 && t.nodes[j].excludes.contains(id) { return false }
+        }
     }
     true
 }
@@ -177,6 +183,7 @@ pub fn SkillTree.save(t: SkillTree, prefix: str, mut out: Save) {
 
 /// Replaces `points` and all `ranks` from `saved`. Ranks are kept by a node's place in the list. A save from before the game had its last nodes
 /// loads whole, and those begin at 0: so add nodes only at the end. Tampered values, or more ranks than nodes, reset ranks and points to zero.
+/// It never asks what `excludes` what: that may have been added later, and who has both keeps both.
 pub fn SkillTree.load(mut t: SkillTree, prefix: str, saved: Saved, max_points: u32) {
     t.wipe()
     if prefix.is_empty() || prefix.len() > 60 { return }
@@ -194,10 +201,6 @@ pub fn SkillTree.load(mut t: SkillTree, prefix: str, saved: Saved, max_points: u
         for req in t.nodes[i].need {
             let .Some(j) = t.index(req) else { return }
             if ranks[j] == 0 { return }
-        }
-        for ex in t.nodes[i].excludes {
-            let r = if t.index(ex) is .Some(j) { ranks[j] } else { 0 }
-            if r != 0 { return }
         }
     }
     t.ranks = ranks

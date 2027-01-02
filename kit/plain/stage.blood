@@ -455,6 +455,7 @@ fn Stage.stats_json<G: kit.Game>(s: Stage<G>) -> str {
         if plots > 0 { write_item(mut w, "grass", [PLOTS], plots, triangles) }
     }
     w.end_array()
+    if !s.painter.hint.is_empty() { w.field_str("hint", s.painter.hint) }
     w.end_object()
     w.finish()
 }

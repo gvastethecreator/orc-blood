@@ -21,8 +21,10 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `dungeon.blood` | Connected rooms, doors, corridors and spawn points from a seed | `let d = kit.dungeon(seed, kit.Plan {})`, `d.solids()`, `d.rooms[d.start].middle` |
 | `tile_fit.blood` | Which piece of a path fits its neighbours | `kit.tile_fit(ahead, right, back, left)`, `kit.TileForm`, `kit.TileFit`. Six models, one line. |
 | `tiles.blood` | A floor plan of squares the game can change | `kit.tiles(corner, cols, rows, size)`, `plan.cell_at(at)`, `plan.middle(col, row)`, `plan.get`, `plan.set` |
-| `prop.blood` | Loose objects and wind | `kit.Prop`, `kit.prop(at, radius)`, `crate.hold_toward(target, 14.0, 0.82)`, `crate.launch(velocity)`, `crate.wake()`, `crate.step(level)`, `crate.step_on(level, hills)`, `kit.PropHit`, `crate.topple(base, toward)`, `crate.seen_at(between)`, `crate.seen_turn(between)`, `kit.Vortex`, `wind.accel(at)` |
+| `prop.blood` | Loose objects and wind | `kit.Prop`, `kit.prop(at, radius)`, `crate.hold_toward(target, 14.0, 0.82)`, `crate.launch(velocity)`, `crate.wake()`, `crate.step(level)`, `crate.step_on(level, hills)`, `crate.float_in(fluids, 0.5)`, `kit.PropHit`, `crate.topple(base, toward)`, `crate.seen_at(between)`, `crate.seen_turn(between)`, `kit.Vortex`, `wind.accel(at)` |
 | `door.blood` | Hinged doors and drawers | `kit.HingeDoor`, `kit.hinge_door(hinge, wide, high, thick, yaw)`, `door.bolted()`, `door.sensed(name, USE, has_key)`, `door.use_by(feet, has_key)`, `door.step_by([hero])`, `door.save`, `door.load`, `door.toggle`, `door.unlock`, `door.force_open`, `door.step`, `door.solid`, `door.latch_at`, `door.is_open`, `kit.pull_door(door, angle, kg)`, `kit.pull_drawer(shut, travel, kg)`, `kit.Handle`, `handle.pull`, `handle.drop`, `handle.step`, `handle.open`, `handle.solid` |
+| `sliding.blood` | Doors that slide into the wall, by hand, with a key or by themselves | `let d = kit.slide_door(kit.block(at, kit.vec3(1.6, 2.2, 0.08))).shuts_after(2.0)`, `d.let_in([hero], 4.0)`, `d.use_by(has_key)`, `d.step_by([hero])`, `d.solids()`, `d.seen(p.between)`, `d.sensed(name, USE, has_key)`, `d.save`, `d.load` |
+| `lift.blood` | A lift with floors, calls and doors | `let l = kit.lift(slab, [0.0, 4.0, 8.0]).doored(door)`, `l.call(2)`, `l.step_by([hero])`, `l.came`, `l.solids()`, `l.seen(p.between)`, `l.button(2, name, at, USE)`, `l.is_called(2)`, `l.goes()`, `l.floor_now()`, `l.save`, `l.load` |
 | `collider.blood` | Static triangles and editable heightfields | `kit.mesh_collider(mesh, stone)`, `cave.ray(r, most)`, `cave.first_ball(r, radius, most)` |
 | `harm.blood` | What has happened to a thing: burnt, wet, frozen | `harm: kit.Harm { burnt: 0.6, embers: 1.0 }` on a `kit.Thing`, see "Looks" |
 | `zone.blood` | Places that notice who comes and goes | `finish.look(0, hero.body()) == .Entered` |
@@ -40,6 +42,7 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `herd.blood` | A crowd that gathers round a goal and comes to rest there | `let go = g.herd.step(g.ways, places)`, `g.herd.looks(k)`, `g.herd.arrived(k)` |
 | `patrol.blood` | A guard that walks a list of stops and waits at each | `kit.patrol([gate, well], 60)`, `g.round.goal()`, `g.round.step(there)`, `g.ways.lead_to(goal)`, `g.ways.far(at).is_none()` then `g.round.skip()`, `g.round.resume(from)` |
 | `wall_jump.blood` | Jump again after landing or from another wall that faces a different way. Only solids count, not mesh colliders or heightfields. | Keep `let jump = kit.wall_jump()` and call `jump.step(mut hero, i.pressed(JUMP), level)` after `hero.step` |
+| `wall_run.blood` | Running along a wall. The jump off it is `kit.wall_jump` | `kit.wall_run()`, `run.step(mut hero, want, level)` after `hero.step` and before the step of the wall jump, `run.began`, `run.side`, `run.active()`, `run.along()`, `run.share()`, `run.lean(camera, p.between, p.calm)` |
 | `flight.blood` | Bursts in the air, a jet with fuel, a parachute, a wingsuit and a drone | `kit.BoostPack`, `kit.boost_pack(2)`, `boost.step(mut hero, i.pressed(JUMP), want)`, `boost.charges`, `kit.Jetpack`, `kit.jetpack(3.5)`, `pack.step(mut hero, i.holds(BOOST), want)`, `pack.thrusting`, `pack.fuel.share()`, `kit.Glider`, `kit.parachute()`, `kit.wingsuit()`, `wings.step(mut hero, steer, pull, wind, level)`, `wings.step_on`, `wings.seen_turn(between)`, `kit.Drone`, `kit.drone(at)`, `eye.step(right, ahead, rise, look_x, look_y, level)`, `eye.step_on`, `eye.camera(between, 60.0)`, `eye.out_of_range` |
 | `heap.blood` | Boxes that fall, tip, slide, stack and come to rest | `let h = kit.heap(300)`, `h.add(at, kit.Turn {}, size, 600.0)`, `h.free([crate])`, `h.step()`, `h.pose(crate, p.between)` |
 | `wreck.blood` | Things that crack and break where they are struck: clay, glass, stone, wood | `let w = kit.wreck(200)`, `let vases = w.kind(vase_bits(), .File(0))`, `w.stand(vases, at, kit.Turn {}, .Floor)`, `w.strike(at, way, 40.0)`, `w.step()`, `w.news`, `p.wreck(w)`; pieces from `orc crack` |
@@ -194,7 +197,7 @@ table(mut p, kit.pose(kit.vec3(-2.0, 0.0, -4.0), kit.Turn {}))
 table(mut p, kit.pose(kit.vec3(2.0, 0.0, -4.0), kit.turn_about(kit.UP, kit.degrees(90.0))))
 ```
 
-Call `g.lift.reverse()` to turn a `kit.Tween` round where it is. With `long = 60`, `runs = 0` and `back = true`, a full trip takes 120 steps in either direction. The first step of the next trip draws from zero. A lift people stand on moves its solid in `step` with `at(1.0)`.
+Call `g.lift.reverse()` to turn a `kit.Tween` round where it is. With `long = 60`, `runs = 0` and `back = true`, a full trip takes 120 steps in either direction. The first step of the next trip draws from zero. A platform people stand on moves its solid in `step` with `at(1.0)`. For a lift with floors and doors take `kit.lift`.
 
 ```blood
 let from = kit.vec3(0.0, 0.25, -6.0)
@@ -599,7 +602,9 @@ At an edge or a jetty up to `climb` (0.6 m) above the water, swim towards it and
 - **Heavier:** a `buoyancy` below the walker's gravity (24) sinks whoever doesn't swim.
 - **To draw them:** a `kit.Fluid` shows nothing. Draw a lake with `p.sea`, a basin, stream or bog with `p.pool`, as high as `surface_y` and with `flow: river.current`.
 - **For the eye and ear:** `splashed` and `splash_speed` for spray and sound, `depth` and `in_fluid` for the figure's clip, `climbed` for the jump out.
-- **For boats and floating things:** `kit.fluid_at(fluids, at)` gives the fluid at a place, with `surface_y` and `current`. Ask a little below what floats.
+- **For boats and things of your own:** `kit.fluid_at(fluids, at)` gives the fluid at a place, with `surface_y` and `current`. Ask a little below what floats.
+- **Loose things in water:** call `let under = barrel.float_in([g.lake], 0.5)` in every step before `barrel.step(g.level)`. The number is the weight against as much water: 0.2 a beach ball, 0.5 wood that lies half under, 0.9 ice, above 1 it sinks. A stream takes it along and round a post. Only a flat wall across the stream, or the exact middle of a post, holds it. `under` goes from 0 to 1, for a splash when it is no longer 0. In the hand it is left alone: call it after `hold_toward` and before `step`.
+- **A floating thing is one ball**, however long it is drawn: a log of 3 m with a ball of 0.2 m goes 1.3 m into a flat wall with its end. Draw it hardly longer than the ball, or take several props for it. Nothing holds those together, so the game has to.
 
 As when walking, the body is a ball at the feet. In a tunnel under water the head needs room of its own, and after moving somebody elsewhere start with a fresh `kit.swim()`.
 
@@ -762,6 +767,54 @@ level[slot] = door.solid()
 
 A locked door needs `unlock()` or enough damage to spend a positive `lock_hp`. A zero stop on one side lets it swing only the other way. `is_open()` means more than 0.25 radians from shut.
 
+### Doors that slide
+
+One leaf, or two that part in the middle. Give the block that fills the doorway. It opens by itself for who is near, and opens again when somebody stands between its leaves.
+
+```blood
+// in the struct `hall: kit.SlideDoor`, and in `start`: shut again two seconds after the last one went
+hall: kit.slide_door(kit.block(kit.vec3(0.0, 1.1, -3.0), kit.vec3(1.6, 2.2, 0.08))).shuts_after(2.0),
+
+// in `step`
+if g.hall.let_in([g.hero], 4.0) { s.play(.Click, kit.How { loud: 0.3 }) }
+let _ = g.hall.step_by([g.hero])
+g.level = walls()
+for leaf in g.hall.solids() { g.level.push(leaf) }
+
+// in `draw`
+for leaf in g.hall.seen(p.between) { p.solid(leaf, kit.rgb(0x8A9298)) }
+```
+
+At the usual run of 6 m/s, give the leaves 4 m of warning. With 2 m the runner bumps into them before they part far enough. 3 m is just enough through the very middle. Somebody at 8 to 10 m/s needs 5 m, and beside the middle they may still brush a leaf.
+
+By hand leave `let_in` out: `g.hall.use_by(g.has_key)` opens and shuts it, and answers as a hinged door does. Add `.bolted()` for a lock. `kit.slide_door(gap, 1)` has one leaf, which slides to the block's own +x; turn the block half round for the other side. `.sensed(..)` is for `kit.Focus`.
+
+### A lift
+
+Give the slab people stand on and how high one stands on each floor. It comes when it is called, stops for every call on its way, and opens its door only where it stands.
+
+```blood
+// in the struct `lift: kit.Lift`, and in `start`: three floors, and a door like this one on each
+lift: kit.lift(kit.block(kit.vec3(0.0, 0.0, -6.2), kit.vec3(2.0, 0.2, 2.0)), [0.0, 4.0, 8.0])
+    .doored(kit.slide_door(kit.block(kit.vec3(0.0, 1.1, -5.06), kit.vec3(1.4, 2.2, 0.08)))),
+
+// in `step`, before the hero's own step. The button of a floor and the one inside the lift are the same call
+if i.pressed(USE) && g.lift.call(2) { s.play(.Click, kit.How {}) }
+let _ = g.lift.step_by([g.hero])
+if g.lift.came.is_some() { s.play(.Pass, kit.How { loud: 0.5 }) }
+g.level = walls()
+for part in g.lift.solids() { g.level.push(part) }
+
+// in `draw`: the slab, then the doors of all floors
+for part in g.lift.seen(p.between) { p.solid(part, kit.rgb(0x9AA4AA)) }
+p.words.text(.Top, 0.0, 4.0, 5.0, kit.rgb(0xFFFFFF), "${g.lift.floor_now() + 1}")
+```
+
+- **Build the level in the same order in every step.** A walker goes along with the solid of its number.
+- **The shaft is the game's own, and inside it has to be smooth:** put the doors flush with its wall. On a ledge, whoever leans on the door is left hanging when the lift goes down.
+- It waits for who stands in its door, and for who stands under it, 1.9 m over their feet: `lift.clear`. `lift.stays` is how long the door is open, `fast` and `soft` how it goes.
+- For a floor that needs a key set `lift.doors[2].locked = true`. `lift.button(2, "third floor", at, USE)` is a button for `kit.Focus`; `is_called` lights its lamp, `goes()` is the arrow: 1 up, -1 down.
+
 ### Moving it by hand
 
 For a shut, unlocked door use `let .Some(handle) = kit.pull_door(door, kit.degrees(90.0), 32.0) else { return }`. Keep this handle in the game and use its solid for the moving leaf. For a drawer use `kit.pull_drawer(shut, travel, kg)`, with the solid where it starts and the vector to the open end. Give a weight over 0 and up to 1000 kg, a door 0.1 to 4 m wide with a swing of 0.01 radians to half a turn, or a slide of 0.01 to 4 m. Both give `.None` for a bad stroke or weight.
@@ -773,6 +826,27 @@ A pull adds a share of the whole stroke. Use `handle.pull(1.0)` to open all the 
 Say `fn depth_of_field() -> bool { true }` in `impl kit.Game` to prepare the shader before the first picture. In `draw`, set `p.sharp_at = 0.46` for a thing held 46 cm ahead of the camera. The room behind it goes soft. Use the distance along the view in metres, or 0 for a sharp view throughout. The effect uses the depth of solid surfaces. Glass and sparks have no depth of their own. Words stay clear.
 
 Keep `view: kit.Inspect` in the game. Start with `kit.inspect(0.5, true)`. Weight runs from 0 for light to 1 for heavy. Set the second argument for flat things to tip them a little away from the light. Call `g.view.step(i.now, i.holds(TURN), i.pressed(HOME))` each step. Use `.Look` for the mouse. Turn while held and use the wheel to zoom. Home puts it back by the short way. In draw, `let (turn, zoom) = g.view.seen(p.between, p.calm)` gives the turn relative to the camera and the scale from 0.5 to 2.6. Place the thing ahead of `p.camera.at` and turn it by `turn.then(p.camera.turned_as())`. While holding it, leave the look out of the camera's step or the room will turn too.
+
+### Running along a wall
+
+Whoever jumps beside an upright wall and is fast along it runs on it for about a second. `kit.WallJump` is the jump off it, to the next wall.
+
+```blood
+// in the struct `run: kit.WallRun, off_walls: kit.WallJump`, and in `start`
+run: kit.wall_run(), off_walls: kit.wall_jump(),
+
+// in `step`, in this order, with the same `want` as the hero
+g.hero.step(want, i.pressed(JUMP), i.holds(JUMP), g.level)
+let _ = g.run.step(mut g.hero, want, g.level)
+if g.off_walls.step(mut g.hero, i.pressed(JUMP), g.level) { s.play(.Jump, kit.How {}) }
+
+// in `draw`: the picture leans a little away from the wall
+p.camera = g.run.lean(g.eye.seen(p.between, p.calm), p.between, p.calm)
+```
+
+It begins by itself, from 3 m/s along the wall and 0.6 m above the ground, and ends with its time, with the wall, with a jump, or when one stops wanting to go that way. The wall one comes from doesn't count again before the ground or another wall, and two in one line are the same one: along a fence with a gap there is one run, not two. A run carries higher than a jump: with the walker's own numbers 1.7 m along a whole wall, and up to 2.2 m where the wall begins in the middle of the jump, in place of 1.3 m. Who falls faster than 10 m/s falls past. `lasts`, `speed` and `falls` are for the game to set. `run.side` says where the wall is, 1 right and -1 left: for the figure's clip, with `run.along()` for the way it faces. In the air the walker follows the stick, so to get from wall to wall one has to steer over. It knows solids, not triangles of a collider.
+
+The walker is a ball of 0.8 m, here too, and feels no ceiling above that. Under a low roof the run goes on and the drawn head goes through it: leave room for the whole figure over the highest place of the run.
 
 ## Doors, things to take, people
 A game with a key for "use" says the same thing in three places: what the key does, what the hint promises, and what `orc sense` tells. Write it once. One function of the game lists what is here and what one can do with it now; `kit.Focus` chooses the one that is meant, and all three go by that.
@@ -1167,9 +1241,9 @@ if i.pressed(UNLOCK) && tree.unlock(g.cursor_node) { s.play(.Pass, kit.How {}) }
 let speed_bonus = 1.0 + tree.rank(SWIFT).to_f32() * 0.1
 ```
 
-A node needs every `need` id already unlocked, and every `excludes` id still at rank 0. `refund` gives the cost back unless a child would be left without its parent. `reset_all` returns every spent point. At most 256 nodes, first id wins if two share one. Save with `tree.save("tree", mut s)` and restore with `tree.load("tree", saved, 99)`. A save that unlocks a child without its parent, two peers that shut each other out, a rank above `max_rank`, or more ranks than there are nodes is thrown away: ranks and points are 0 then.
+A node needs every `need` id already unlocked, and nothing taken that it `excludes` or that `excludes` it. `refund` gives the cost back unless a child would be left without its parent. `reset_all` returns every spent point. At most 256 nodes, first id wins if two share one. Save with `tree.save("tree", mut s)` and restore with `tree.load("tree", saved, 99)`. A save that unlocks a child without its parent, a rank above `max_rank`, or more ranks than there are nodes is thrown away: ranks and points are 0 then.
 
-Once somebody has saves of your game, **add new nodes only at the end of the list**. An older save then keeps its ranks and points, and the new nodes begin at 0. Ranks are kept by place, so never reorder nodes or take one out, and don't lower a `max_rank` or add a `need` or `excludes` to an old node: a rank would go to another node, or the whole save be thrown away.
+Once somebody has saves of your game, **add new nodes only at the end of the list**. An older save then keeps its ranks and points, and the new nodes begin at 0. Ranks are kept by place, so never reorder nodes or take one out, and don't lower a `max_rank` or add a `need` to an old node: a rank would go to another node, or the whole save be thrown away. An `excludes` added later costs nobody their save: who has both keeps both. But a node can't rise any further while one that it `excludes` is taken, so of two that name each other neither does until the other is given back.
 
 ## A pause of the game's own
 
@@ -1345,7 +1419,7 @@ p.wreck(g.w)
 - **What holds:** `.Floor` nothing, and the thing stands on its lowest point. `.Frame` the shards at the edge of a pane. `.Within(low, high)` all pieces that touch this box, in the thing's own space: a door's hinges.
 - **What stands can be hit as well,** by a falling rock as by a hammer. A thing with `.Floor` that stands on another one falls when that breaks. On a `w.block` it stays.
 - What comes loose together falls as one body and may break again where it lands. `news` has `.Mark`, `.Crack`, `.Chip`, `.Break` and `.Land` of the last step, with `stuff`, `at`, `much` (0 to 1) and `kg`: for sound and dust.
-- **Saves:** `g.w.save(mut s, "wreck")` in `save`, `g.w.load(s, "wreck")` in `load`, after `start` has put the things up. What lay lies there again, what flew flies on. A thing is known again by its cut and its place, so new things and another order do no harm; one that was cut anew or moved stands whole, and `w.missing` counts it. `load` is false only when the save itself is damaged. Whole things cost nothing, a broken one some 2 KB of the 200 that a save may have.
+- **Saves:** `g.w.save(mut s, "wreck")` in `save`, `g.w.load(s, "wreck")` in `load`, after `start` has put the things up. What lay lies there again, what flew flies on. A thing is known again by its cut and its place, so new things and another order do no harm; one that was moved stands whole, and `w.missing` counts it. One that was cut anew with `orc crack` since is open where it was open, and what had fallen lies about where it lay, in the new pieces: its rules file keeps the earlier cuts for that, so leave it there when you cut anew. `load` is false only when the save itself is damaged. Whole things cost nothing, a broken one some 2 KB of the 200 that a save may have.
 - **Only what is closed can break.** `--close` shuts flat holes, such as an open bottom; `--thick 0.005` gives a sheet a back. A file of many solids is cut one by one, and those that touch hold together there.
 - At most 60 pieces a thing, and none ever gets smaller than it was prepared. Crumbs and dust are yours, from `news`. A thing is of one stuff: a door with iron bands is a door and bands.
 - The pieces know nothing of `kit.Solid` and the walker: he walks through what lies there. Put a solid where a whole thing stands, and take it away when it broke, `!w.whole(thing)`. A crack alone breaks nothing.
@@ -1530,15 +1604,15 @@ fn senses(g: Self, mut s: kit.Senses) {
 }
 ```
 
-Then `orc sense walk --do "open cellar door"` walks there, turns to it, presses the key of `USE` and says what changed.
+Then `orc sense walk --do "open cellar door"` walks there, turns to it, presses the key of `USE` and says what changed. In a game that doesn't look with the mouse it only does what is in reach already: go there with the keys first.
 
-- `s.me(feet, yaw)` says where the player stands and looks. Without it the camera counts, so a game whose camera goes round the hero needs it, or `go` measures from the camera.
+- `s.me(feet, yaw)` says where the player stands and looks. Without it the camera counts, so a game whose camera isn't the hero's eyes needs it, or the way and what is in reach are measured from the camera.
 - **Never say more than the player could know.** A locked door is "closed" until somebody has tried it. What they aren't to know gets `.hidden()`: only `orc sense --all` tells it, for tests. A secret drawn with the same model file as others is called like them, so nothing marks it.
 - `at` is the foot of the thing, where it is drawn. Each name is there once: "left lever", "right lever".
 - The verb is one word, and the last number is from how near it works, in metres: over the floor, and up or down only what is missing between feet and eyes, foot and top. So a bell on a gallery is out of reach. Use the same rule in `step`, best in one function that both ask, or the text says what isn't so.
 - Say what matters for the rules, and not each stone. Nobody asks in a step or for a picture, so it costs a player nothing, and it can't change the game.
 - It is for whoever builds and tests the game. For somebody IN the game who sees and hears, take `kit.Eyes` and `kit.Noise` in `sense.blood`.
-- Glass, crowds, signs, marks on things, what a monitor shows and what has a painter of its own aren't told, and a figure counts as a slim box. `orc sense` says so each time under "Not sure here". Leaves count as closed: of what stands behind a bush it says "at most 60 % of it behind birch, not sure".
+- Glass, crowds, signs, marks on things, what a monitor shows and what has a painter of its own aren't told. `orc sense` says so each time under "Not sure here". Figures are as their joints bend them, and leaves let through what one sees between them. Only where no drawing shows a figure, as in a crowd, it counts as a slim box, and only where a model's picture can't be read its leaves count as closed: then it says of what stands behind a bush "at most 60 % of it behind birch, not sure".
 
 ## Checks
 ```sh
@@ -1597,9 +1671,9 @@ p.add(kit.Thing { shape: .Model(0), at, harm: kit.Harm { burnt: g.burnt, embers:
 - `wet` from 0 to 1 soaks into wood and hide, runs down in the grain and hangs in drops on metal and tusk; `frost` from 0 to 1 begins on edges, on tips and on what looks up. Rain that puts out a fire: `embers` down while `wet` goes up.
 - **Name the materials** of a model: wood, iron or steel, hide or leather or cord, tusk or bone or horn, reed or straw, stone or clay. Each burns in its own way. Without a name, what the file says is metal takes it as metal and all else as wood, whose grain runs upwards in the file. In a material without any picture only the names of `stuff` count (wood, metal, stone, cloth and so on); hide and tusk burn like wood there.
 - It is the look alone. Nothing spreads by itself, nothing in the game changes, and figures, glass and cutouts don't take it.
-- Its shaders are begun with the first picture, behind the loading screen, and made beside the game, so the game doesn't wait for them when the first thing burns. In the first second or two a thing may still be drawn unharmed; what the very first picture shows harmed is waited for. Without `harms` a game has nothing of all this to load, and a thing with `harm` is an error that says what to write. What a figure holds is drawn unharmed then, without that error.
+- Its shaders are begun with the first picture, behind the loading screen, and made beside the game, so the game doesn't wait for them when the first thing burns. In the first second or two a thing may still be drawn unharmed; what the very first picture shows harmed is waited for. Without `harms` a game has nothing of all this to load, and a thing with `harm` is an error that says what to write. What a figure holds is drawn unharmed then, without that error; `orc check` has a hint instead.
 - With `p.painted_light` it is lit like everything else. Leaves of trees with seasons don't take it.
-- One picture shows at most about 4,000 harmed parts; more than that are drawn unharmed. A model has a part for each material with pictures.
+- One picture shows at most about 4,000 harmed parts; more than that are drawn unharmed, and `orc check` has a hint then. A model has a part for each material with pictures.
 
 **Plants:** a hedge that is only a box with a pattern has the outline of a box. Make a rough body and grow leaves on it, both in `meshes`: `let body = ..` and `kit.leaves_on(body, kit.Leaf { long: 0.25, many: 60.0 }, 7)`. Draw the body with `stuff: .Leaves` in a dark green, the leaves at the same place with `stuff: .Leaves`, `thin: true`, `color: kit.rgb(0xFFFFFF)` and `casts: false`: the body throws the shadow, and the sun shines through the leaves. `kit.ivy_along(mut m, path, out, leaf, seed)` grows ivy along a wall, `kit.tuft(..)` grass in a joint or on a meadow. A leaf is two triangles (`fine: true` makes it four, rounder, for what stands right in front of the camera), and one call grows at most 200,000 of them. So make a second mesh for what is far away, with leaves twice as long and a fifth as many, and make a long hedge out of several pieces, so that those out of sight cost less.
 
@@ -1670,7 +1744,7 @@ p.add(kit.Thing { .., stuff: .Brick, wear: .Some(kit.worn(0.9)) })     // one th
 - `.Plaster` is a wall of plaster in the thing's `color`. New it is smooth; old it comes off in plates with a thickness and shows the brick behind.
 - Things of the same size and `seed` have the same spots: give each stone and each board of a row its own `seed`.
 - Plain stone and old stone look different: plain `.Stone` has large dark cracks, and old stone is rough and has none of them, from the smallest age on. So where both stand side by side give the plain one a small age too, such as `wear: .Some(kit.worn(0.2))`, and let a wall that grows old slowly begin there and not at 0.
-- What it costs: on the low and the medium level what boxes show is drawn once and kept on the card, 32 MB at most (16 on the low level), so build rooms of boxes there. The first picture is finished behind the loading page, so loading takes longer: on the card named below it came after 0.87 seconds instead of 0.70 on medium, after 0.79 instead of 0.70 on low, and no later on high. Those were games opened before; a first visit takes longer. Later it comes in small portions: after a quick turn a wall can be a little soft for a few pictures, and what turns old in the middle of the game does so in about a second. On the low level 16 MB are too little for a whole room in view: its walls stay clearly soft. Measured on a Radeon 610M, a small card built into a desktop's processor, at 1920x1080, on a walk through an old room beside the same walk with everything new: on medium about 1.1 ms more for a picture in the middle and 2.8 ms in the worst of 2,400, on low about the same in the middle and 2.0 ms more in the worst of 1,200. Everything that isn't a box, and all of it on the high level, is worked out in each picture: on high the same walk took 31 ms more for a picture, 77 instead of 46, and the first one 173 ms more, so a card like that should stay on medium. The patterns for it take 39 MB there. The processor works out what touches what, and does all of it again in each picture in which a box moves: among 500 old boxes that is nothing one would notice, among 2,000 it took a desktop's processor about 2.5 ms more than without wear. What is neither old nor a box, a cylinder or a plane moves for nothing.
+- What it costs: on the low and the medium level what boxes show is drawn once and kept on the card, 32 MB at most (16 on the low level), so build rooms of boxes there. The first picture is finished behind the loading page, so loading takes longer: on the card named below it came after 0.87 seconds instead of 0.70 on medium, after 0.79 instead of 0.70 on low, and no later on high. Those were games opened before; a first visit takes longer. Later it comes in small portions: after a quick turn, when a new place comes into view, or when one steps straight back from a wall, it can be a little soft for a moment, and what turns old in the middle of the game does so in about a second. Where another scene begins, such as a saved game loaded from a menu, everything old stands there old from the first picture on, and that one picture takes longer. A scene begins where most things are others than in the picture before and the camera has jumped by more than a metre. Without such a jump, what is old right after a picture without anything old in it, such as an old room behind the door of a new one, stands there new for a moment and then ages: so let the camera of a menu stand somewhere else than the player. On the low level 16 MB are too little for a whole room in view: its walls stay clearly soft. Measured on a Radeon 610M, a small card built into a desktop's processor, at 1920x1080, on a walk through an old room beside the same walk with everything new: on medium about 1.1 ms more for a picture in the middle and 2.8 ms in the worst of 2,400, on low about the same in the middle and 2.0 ms more in the worst of 1,200. Everything that isn't a box, and all of it on the high level, is worked out in each picture: on high the same walk took 31 ms more for a picture, 77 instead of 46, and the first one 173 ms more, so a card like that should stay on medium. The patterns for it take 39 MB there. The processor works out what touches what, and does all of it again in each picture in which a box moves: among 500 old boxes that is nothing one would notice, among 2,000 it took a desktop's processor about 2.5 ms more than without wear. What is neither old nor a box, a cylinder or a plane moves for nothing.
 - What moves keeps its spots. What changes its size is plain until it has stayed the same for ten pictures, and on the low and the medium level so is what rolls or tumbles without being a box. What is old and harmed (`harm`) shows only the harm.
 - Not yet: glass, cutouts, figures, crowds, and models with pictures of their own stay as they are. Balls, cylinders, models and own shapes get all but the broken outline. The finest looks, such as brush strokes and the lip of each flake, are left to the high level.
 

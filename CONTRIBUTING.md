@@ -36,6 +36,7 @@ Run every check that matches what you changed:
 | `cli/` | `node tools/test-cli.mjs`, or with the test files that belong to it. It fails if a test never ran |
 | `docs/blood.md` | `node docs/check-snippets.mjs` |
 | `tools/guard.mjs` | `node tools/guard-test.mjs` |
+| `tools/name-gift.mjs` | `node tools/name-gift-test.mjs` |
 | `tools/release.mjs` | `node tools/release-test.mjs` |
 | Any commit or pull request | `node tools/guard.mjs` (never bypass with `--no-verify`) |
 

@@ -176,3 +176,106 @@ test "prop rejects bad numbers and repeats six hundred steps" {
         assert h == j && p == q && p.at.is_finite()
     }
 }
+
+test "prop thrown very fast stops at a thin wall, and one put inside a block gets out of it" {
+    let wall = [block(AHEAD.times(6.0), vec3(20.0, 20.0, 0.05))]
+    let p = prop(Vec3 {}, 0.1)
+    p.launch(AHEAD.times(900.0))
+    for _ in 0..30u32 { let _ = p.step(wall) ; assert p.at.z > -6.0 }
+    let level = [block(Vec3 {}, vec3(2.0, 2.0, 2.0)), block(vec3(0.0, -1.5, 0.0), vec3(40.0, 1.0, 40.0))]
+    let q = prop(Vec3 {}, 0.2)
+    for _ in 0..300u32 { let _ = q.step(level) }
+    assert q.at.is_finite() && !level[0].holds(q.at) && q.at.y > -1.0 && q.at.length() < 6.0
+}
+
+test "prop comes to rest four kilometres from the middle of the world, on the ground and not in it" {
+    let from = vec3(4000.0, 100.0, -4000.0)
+    let level = [block(from.minus(UP.times(0.5)), vec3(40.0, 1.0, 40.0))]
+    let p = prop(from.plus(UP.times(1.5)), 0.2)
+    p.launch(vec3(1.5, 0.0, 0.0))
+    for _ in 0..900u32 { let _ = p.step(level) ; assert p.at.y > from.y + 0.198 }
+    assert p.sleeping && p.at.y < from.y + 0.21 && p.at.far_from(from) < 8.0
+}
+
+fn float_sea() -> Fluid { water_plane(0.0, Vec3 {}) }
+
+test "prop in water: lies as deep as it is heavy, and then doesn't stir" {
+    for weight in [0.05f32, 0.2, 0.5, 0.9] { for radius in [0.1f32, 0.35, 1.0] {
+        let p = prop(vec3(0.0, 2.0, 0.0), radius)
+        let under: f32 = 0.0
+        for _ in 0..900u32 { under = p.float_in([float_sea()], weight) ; let _ = p.step([]) }
+        assert (under - weight).abs() < 0.02
+        let at = p.at
+        for _ in 0..300u32 { let _ = p.float_in([float_sea()], weight) ; let _ = p.step([]) }
+        assert p.at == at && !p.sleeping
+    } }
+}
+test "prop in water: what is heavy sinks to the ground, sleeps, and only a strong stream moves it" {
+    let bed = [block(vec3(0.0, -5.5, 0.0), vec3(200.0, 1.0, 200.0))]
+    let p = prop(vec3(0.0, 1.0, 0.0), 0.35)
+    for _ in 0..900u32 { assert p.float_in([float_sea()], 2.5) <= 1.0 ; let _ = p.step(bed) }
+    assert p.sleeping && (p.at.y + 4.65).abs() < 0.01
+    let brook = water_plane(0.0, vec3(1.0, 0.0, 0.0))
+    for _ in 0..60u32 { let _ = p.float_in([brook], 2.5) ; let _ = p.step(bed) }
+    assert p.sleeping && p.at.x == 0.0
+    // about as strong as its hold: it lies still or goes on, and doesn't creep in jerks
+    for speed in [3.35f32, 3.45, 3.6, 3.8] {
+        let (q, naps) = (p, 0u32)
+        for _ in 0..1200u32 {
+            let _ = q.float_in([water_plane(0.0, vec3(speed, 0.0, 0.0))], 2.5)
+            let awake = !q.sleeping
+            let _ = q.step(bed)
+            if awake && q.sleeping { naps += 1 }
+        }
+        assert naps == 0 && (q.at.x == 0.0) == (speed < 3.5)
+    }
+    let flood = water_plane(0.0, vec3(6.0, 0.0, 0.0))
+    for _ in 0..120u32 { let _ = p.float_in([flood], 2.5) ; let _ = p.step(bed) }
+    assert p.at.x > 1.0
+    // wood that lay dry comes up when the water does
+    let log = prop(vec3(0.0, -4.65, 0.0), 0.35)
+    for _ in 0..200u32 { let _ = log.step(bed) }
+    assert log.sleeping
+    for _ in 0..900u32 { let _ = log.float_in([float_sea()], 0.5) ; let _ = log.step(bed) }
+    assert log.at.y.abs() < 0.01
+}
+test "prop in water: a stream takes it along at its own speed, round a post and through no wall" {
+    let river = water_plane(0.0, vec3(2.0, 0.0, 0.0))
+    let p = prop(Vec3 {}, 0.35)
+    for _ in 0..300u32 { let _ = p.float_in([river], 0.5) ; let _ = p.step([]) }
+    assert (p.velocity.x - 2.0).abs() < 0.003
+    for speed in [0.5f32, 4.0] {
+        let (brook, post) = (water_plane(0.0, vec3(speed, 0.0, 0.0)), [cylinder(vec3(2.0, 0.0, 0.0), 0.22, 4.0)])
+        let b = prop(vec3(0.0, 0.0, 0.06), 0.35)
+        for _ in 0..900u32 { let _ = b.float_in([brook], 0.5) ; let _ = b.step(post) ; assert b.at.level().far_from(post[0].middle.level()) > 0.56 }
+        assert b.at.x > 3.0
+    }
+    let weir = [block(vec3(p.at.x + 3.0, 0.0, 0.0), vec3(0.02, 4.0, 4.0))]
+    for _ in 0..600u32 { let _ = p.float_in([river], 0.5) ; let _ = p.step(weir) ; assert p.at.x < weir[0].middle.x - 0.3 }
+}
+test "prop in water: a bog holds what is light and swallows what is heavy, slowly" {
+    let bog = swamp_pool(block(vec3(0.0, -2.0, 0.0), vec3(6.0, 4.0, 6.0)), 0.0, 3.0)
+    let (log, stone) = (prop(vec3(-1.0, 0.0, 0.0), 0.35), prop(vec3(1.0, 0.0, 0.0), 0.35))
+    for _ in 0..180u32 {
+        let _ = log.float_in([bog], 0.5)
+        let _ = log.step([])
+        let _ = stone.float_in([bog], 2.0)
+        let _ = stone.step([])
+    }
+    assert log.at.y.abs() < 0.01 && stone.at.y < -0.7 && stone.at.y > -3.0
+}
+test "prop in water: nothing in the hand, in the air or from bad numbers" {
+    let p = prop(vec3(0.0, 5.0, 0.0), 0.35)
+    let same = p
+    assert p.float_in([float_sea()], 0.5) == 0.0 && p == same && p.float_in([], 0.5) == 0.0
+    p.at = Vec3 {}
+    p.hold_toward(vec3(0.0, 0.5, 0.0), 14.0, 0.82)
+    let v = p.velocity
+    assert p.float_in([float_sea()], 0.5) > 0.4 && p.velocity == v
+    for x in [std.f32.NAN, std.f32.INFINITY, -std.f32.INFINITY, 1.0e30, 0.0, -1.0] {
+        for f in [Fluid { drag: x, ..float_sea() }, Fluid { current: vec3(x, x, x), ..float_sea() }, Fluid { sink_pull: x, ..float_sea() }, Fluid { surface_y: x, ..float_sea() }] {
+            let p = prop(Vec3 {}, 0.35)
+            for _ in 0..8u32 { let u = p.float_in([f], x) ; let _ = p.step([]) ; assert u >= 0.0 && u <= 1.0 && p.at.is_finite() }
+        }
+    }
+}

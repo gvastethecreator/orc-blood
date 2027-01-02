@@ -4,7 +4,9 @@ import { once } from 'node:events';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { Instance, STEPS, readAbout, readNumbers, soundWhere } from '../web/game.js';
 import { Player } from '../web/play.js';
+import { onlyBackground } from '../web/unseen.js';
 import { readWords } from '../web/words.js';
+import { Nothing, nothingIn } from './inview.mjs';
 import { asProblem, isGameError, newGame, reader } from './project.mjs';
 import { written, proveSave } from './prove-save.mjs';
 import { stopped } from './say.mjs';
@@ -72,6 +74,15 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
       const spare = new Set(two.spare());
       for (const f of waiting) if (!spare.has(f)) { needed.push([f, two.steps]); waiting.delete(f); }
     };
+    // Whether anything is in view is asked only of a picture that shows nothing but its background, and what goes wrong in asking is no fault of the play.
+    const nothing = new Nothing();
+    const drawn = (stream, state) => {
+      if (!order) return;
+      try {
+        const things = onlyBackground(stream) ? two.drawStats()?.things : null;
+        nothing.at(two.steps, nothingIn(things, things, state), things, () => two.camera());
+      } catch (e) { if (!isGameError(e)) throw e; }
+    };
     const began = one.memory();
     const checking = saves && two.about.saves && !play.scene;
     let look;
@@ -107,7 +118,7 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
       two.step(input);
       // Each step fills its picture, painted or not: orc_words does that without painting. So a name that isn't there is
       // told by orc_problem, however short the thing was there that asked for it, and a line that can't be read is found.
-      if (n < STEPS || n % LOOKS === 0) { two.draw(640, 360, 1); sample(); }
+      if (n < STEPS || n % LOOKS === 0) { drawn(two.draw(640, 360, 1), numbers.state); sample(); }
       readWords(two.words());
       // Now a slow computer and now a quick one: the picture may follow that, the game may not.
       if (one.i.has('orc_took')) { const ms = n % 240 < 120 ? 60 : 4; two.took(ms, ms); }
@@ -136,7 +147,7 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
     }
     const judged = player.judged;
     for (const j of judged) if (!j.ok) problems.push({ where: at(j.line), what: `${j.said}: it is ${j.got} after ${j.step} steps (${clock(j.step)})`, fix: j.said.startsWith('until') ? 'Watch the numbers on the way with --watch, or look with: orc see. What comes after this line was not played.' : 'Either the game is wrong or the play expects the wrong thing. Look with: orc see' });
-    return done(judged.length || auto ? 'pass' : 'void', { ...(order && { needed }), judged, look, sees: player.sees, talks: [...one.talks?.asked ?? []], numbers, memory: { began, ended: one.memory() } });
+    return done(judged.length || auto ? 'pass' : 'void', { ...(order && { needed, nothing: nothing.told() }), judged, look, sees: player.sees, talks: [...one.talks?.asked ?? []], numbers, memory: { began, ended: one.memory() } });
   } catch (e) {
     if (!isGameError(e)) throw e;
     const line = e.line ?? player?.play.orders[player.order]?.line, held = input && one ? one.about.actions.filter((_, k) => input.held & (1 << k)).map((a) => a.name).join('+') : '';

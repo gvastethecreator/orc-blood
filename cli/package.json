@@ -1,6 +1,6 @@
 {
   "name": "orc-blood",
-  "version": "0.12.0",
+  "version": "0.13.1",
   "private": true,
   "description": "The orc command of the ORC BLOOD engine",
   "license": "MIT OR Apache-2.0",

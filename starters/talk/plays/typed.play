@@ -1,0 +1,39 @@
+# The player's own words. `voice silent`: only this play answers for her. Nothing in the game may hang on what is typed or answered.
+seed 1
+voice silent
+tap talk
+wait 1s
+type person Who taught you all this?
+wait 2
+expect she = thinking
+# a key does nothing while she thinks
+tap one
+expect one = false
+tell answer person 1 My grandfather. He talked to them every evening.
+wait 1s
+expect lost = false
+expect state = playing
+# no answer is no answer, and she says so
+type person And who taught him?
+wait 2
+tell answer person 2
+wait 1s
+expect lost = true
+expect one = false
+# nobody answers a ready question either: after nine seconds her written line comes
+tap two
+until she = speaking within 10s
+expect two = true
+# away with Escape in the middle of an answer: nobody waits for it any more
+type person Do they sting?
+wait 10
+leave person
+wait 2
+expect talks = false
+expect she = silent
+# and she is there again
+tap talk
+expect she = listening
+tap one
+tell answer person 5
+until state = won within 2s

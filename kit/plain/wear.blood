@@ -41,6 +41,10 @@ struct Worn {
     stood: Vec<Stood> = []
     lies: Vec<Lies> = []
     beside: Vec<Beside> = []
+    /// What stood in the last picture, if nothing at all was old in it.
+    unaged: Vec<Stood> = []
+    /// From where the last picture was seen.
+    eye: Option<kit.Vec3> = .None
     /// For each thing of the picture for how many pictures more it is drawn as new (`runs`).
     plain: Vec<u32> = []
     /// For each thing of the picture its record and one more, 0 for none.
@@ -242,15 +246,44 @@ fn runs(now: Stood, before: Stood, keeps: bool) -> bool {
     // nothing is known of how large it was while it was neither old nor solid
     (before.worn || before.solid) && now.stuff == before.stuff && now.at.minus(before.at).length() < 2.0 && (now.half != before.half || !keeps && tilted(now.turn, before.turn))
 }
+/// Whether these are other things than in the last picture, `before`, most of them at least, and seen from somewhere else.
+priv fn arrives(stood: [Stood], before: [Stood], jumped: bool) -> bool {
+    // first of all: who looks at the sky and down again has nothing in the last picture, either, where only what is in view is handed over
+    if !jumped { return false }
+    if before.is_empty() { return true }
+    let places: Set<u64> = Set.new()
+    for s in before { if s.solid { places.insert(marked(0, [s.at.x, s.at.y, s.at.z])) } }
+    let (all, known) = (0u64, 0u64)
+    for i in 0..stood.len() {
+        let s = stood[i]
+        if !s.solid { continue }
+        all += 1
+        let same = stood.len() == before.len() && before[i].solid && before[i].half == s.half && s.at.minus(before[i].at).length() < 2.0
+        if same || places.contains(marked(0, [s.at.x, s.at.y, s.at.z])) { known += 1 }
+    }
+    known * 2 < all
+}
+/// For each of `stood` whether it stood there in the last picture, `before`, and looked new.
+priv fn stood_plain(stood: [Stood], before: [Stood]) -> Vec<bool> {
+    // the list may have got shorter or longer: then the place decides
+    let places: Set<u64> = Set.new()
+    if stood.len() != before.len() { for s in before { if s.solid && !s.aged { places.insert(marked(0, [s.at.x, s.at.y, s.at.z])) } } }
+    let out: Vec<bool> = Vec.with_capacity(stood.len())
+    for i in 0..stood.len() {
+        let s = stood[i]
+        out.push(if stood.len() == before.len() { let b = before[i] ; b.solid && !b.aged && b.half == s.half && s.at.minus(b.at).length() < 2.0 } else { places.contains(marked(0, [s.at.x, s.at.y, s.at.z])) })
+    }
+    out
+}
 /// Twenty numbers for each worn thing, then eight for each box that a side of it has to know of; wear_edge.wgsl says which is which.
 priv const RECORD: u64 = 20
 priv const MOST_PLACES: u64 = 2097152
-fn Painter.wear_records(mut p: Painter, picture: kit.Picture) {
+fn Painter.wear_records(mut p: Painter, picture: kit.Picture, jumped: bool) {
     p.look_afresh(picture.time)
     let stood: Vec<Stood> = Vec.with_capacity(picture.things.len())
     let wears: Vec<Option<kit.Wear>> = Vec.with_capacity(picture.things.len())
     let many: u64 = 0
-    // nothing at all was old in the last picture: then nobody knows what stood where
+    // whether nothing at all was old in the last picture
     let first = p.worn.records.is_empty()
     p.worn.records.clear()
     for i in 0..picture.things.len() {
@@ -271,16 +304,12 @@ fn Painter.wear_records(mut p: Painter, picture: kit.Picture) {
         wears.push(w)
         if w.is_some() { many += 1 ; p.worn.records.push(many.to_u32()) } else { p.worn.records.push(0) }
     }
-    let plain: Vec<bool> = []
-    if p.stores() && !first {
-        // the list may have got shorter or longer: then the place decides
-        let places: Set<u64> = Set.new()
-        if stood.len() != p.worn.stood.len() { for s in p.worn.stood { if s.solid && !s.aged { places.insert(marked(0, [s.at.x, s.at.y, s.at.z])) } } }
-        for i in 0..stood.len() {
-            let s = stood[i]
-            plain.push(if stood.len() == p.worn.stood.len() { let b = p.worn.stood[i] ; b.solid && !b.aged && b.stuff == s.stuff && s.at.minus(b.at).length() < 2.0 } else { places.contains(marked(0, [s.at.x, s.at.y, s.at.z])) })
-        }
-    }
+    // A game was loaded, or another scene begins: one long picture is noticed by nobody there. While somebody plays there is no such picture: whoever turns
+    // round stands where they stood, and whoever walks knows most of what is there.
+    p.stored.arrives = p.stores() && (if first { arrives(stood, p.worn.unaged, jumped) } else { arrives(stood, p.worn.stood, jumped) })
+    // Nothing was old in the last picture, and no scene begins: then there is nothing to show yet, and all of it ages evenly once there is.
+    let plain: Vec<bool> = if !p.stores() || first && !p.stored.arrives { [] } else if first { stood_plain(stood, p.worn.unaged) } else { stood_plain(stood, p.worn.stood) }
+    p.worn.unaged.clear()
     if stood != p.worn.stood {
         p.worn.keep(touching(stood))
         p.worn.stood = stood
@@ -447,9 +476,17 @@ fn Painter.worn_pipelines(mut p: Painter) {
 }
 /// Before the things are written: what they touch. The first time also shaders and patterns.
 fn Painter.wear(mut p: Painter, picture: kit.Picture) -> bool {
-    if !picture.has_wear() { p.worn.records.clear() ; return false }
+    let jumped = if p.worn.eye is .Some(v) { !(v.minus(picture.camera.at).length() < 1.0) } else { true }
+    p.worn.eye = .Some(picture.camera.at)
+    if !picture.has_wear() {
+        p.worn.records.clear()
+        // who turns old in the next picture is known by having stood here: a loaded game stands there old at once
+        p.worn.unaged.clear()
+        if p.stores() { for t in picture.things { p.worn.unaged.push(stood_of(t, false, (kit.Vec3 {}, kit.Vec3 {}))) } }
+        return false
+    }
     p.prepare_worn()
-    p.wear_records(picture)
+    p.wear_records(picture, jumped)
     true
 }
 /// Glass, cutouts and shapes with pictures of their own stay as they are.

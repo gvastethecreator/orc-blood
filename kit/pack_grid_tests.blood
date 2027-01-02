@@ -67,3 +67,19 @@ test "a bag whose sides a game changes counts and places by the cells it may hav
     // one cell across: turned, below what lies there
     assert bag.auto_place(3, 2, 1, 1) == .Some(3) && bag.at(0, 2) == bag.get(3)
 }
+
+test "pack grid as full as a bag can be comes back whole from a save, and takes no 129th thing" {
+    let bag = pack_grid(99, 99)
+    for k in 0..128u32 { assert bag.place(k, k % 16, k / 16, 1, 1, k % 2 == 0, std.u32.MAX) == .Some(k + 1) }
+    assert bag.place(7, 0, 9, 1, 1, false, 1).is_none() && bag.auto_place(7, 1, 1, 1).is_none() && bag.free_cells() == 128
+    let out = Save.new(1)
+    bag.save(mut out, "bag")
+    let .Some(saved) = read_save(std.bytes.of_str(out.whole()), 1) else { assert false ; return }
+    let again = pack_grid(16, 16)
+    assert again.load(saved, "bag") && again == bag
+    // a smaller bag can't hold them, and keeps what it had
+    let small = pack_grid(8, 8)
+    let _ = small.place(3, 0, 0, 2, 1, false, 1)
+    let had = small.clone()
+    assert !small.load(saved, "bag") && small == had
+}

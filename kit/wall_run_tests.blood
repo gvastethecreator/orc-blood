@@ -1,0 +1,224 @@
+namespace kit
+
+/// A floor up to z = 0 with a deep gap behind it, and a wall along it on the right at x = 1 (or wherever).
+priv fn run_level(walls: [f32]) -> Vec<Solid> {
+    let all: Vec<Solid> = [block(vec3(0.0, -0.5, 5.0), vec3(40.0, 1.0, 10.0))]
+    for x in walls { all.push(block(vec3(x + 0.1 * x.signum(), 0.0, -10.0), vec3(0.2, 20.0, 60.0))) }
+    all
+}
+/// Runs ahead and jumps at the edge. Gives how far it got before it fell below the floor.
+priv fn run_over(mut r: WallRun, mut hero: Walker, level: [Solid]) -> f32 {
+    for _ in 0..400u32 {
+        hero.step(AHEAD, hero.at.z < 0.4 && hero.on_ground(), true, level)
+        let _ = r.step(mut hero, AHEAD, level)
+        if hero.at.y < -0.5 { break }
+    }
+    hero.at.z
+}
+
+test "wall run: along a wall one gets much further than by a jump, and not for ever" {
+    let (r, hero) = (wall_run(), walker(vec3(0.5, 0.0, 6.0)))
+    let without = run_over(mut r, mut hero, run_level([]))
+    let (r, hero) = (wall_run(), walker(vec3(0.5, 0.0, 6.0)))
+    let along = run_over(mut r, mut hero, run_level([1.0]))
+    assert without > -6.0 && along < without - 4.0 && along > -16.0
+    // on the left as well, the mirror of it
+    let (m, other) = (wall_run(), walker(vec3(-0.5, 0.0, 6.0)))
+    let left = run_over(mut m, mut other, run_level([-1.0]))
+    assert (left - along).abs() < 0.01
+}
+test "wall run: it says when it begins, on which side, and ends after its time" {
+    for (x, side) in [(1.0f32, 1.0f32), (-1.0, -1.0)] {
+        let (r, hero, level) = (wall_run(), walker(vec3(x * 0.5, 0.0, 6.0)), run_level([x]))
+        let (began, steps, top) = (0u32, 0u32, 0.0f32)
+        for _ in 0..200u32 {
+            let now = hero.at.z < 0.4 && hero.on_ground()
+            hero.step(AHEAD, now, true, level)
+            let on = r.step(mut hero, AHEAD, level)
+            if r.began { began += 1 }
+            if on { steps += 1 ; assert r.side == side && r.off.dot(vec3(-side, 0.0, 0.0)) > 0.999 && r.along().dot(AHEAD) > 0.999 ; top = top.max(-hero.steer.velocity.z) }
+            if !on { assert !r.active() && r.share() == 0.0 }
+            if hero.at.y < -3.0 { break }
+        }
+        assert began == 1 && steps > 50 && steps < 70 && (top - 7.0).abs() < 0.05
+    }
+}
+test "wall run: with the jump off walls one goes from wall to wall, but not up one and the same" {
+    let level = run_level([1.0, -1.0])
+    let (r, j, hero) = (wall_run(), wall_jump(), walker(vec3(0.5, 0.0, 6.0)))
+    let (jumps, sides) = (0u32, "")
+    for _ in 0..240u32 {
+        // a third of a second on each wall, then over to the other
+        let now = hero.on_ground() && hero.at.z < 0.4 || r.share() > 0.3
+        let want = if j.from == (Vec3 {}) { AHEAD } else { j.from.times(0.7).plus(AHEAD.times(0.7)) }
+        hero.step(want, now, true, level)
+        let _ = r.step(mut hero, want, level)
+        if r.began { sides.push(if r.side > 0.0 { "R" } else { "L" }) }
+        let was = r.active()
+        if j.step(mut hero, now, level) { jumps += 1 ; assert was && hero.steer.velocity.dot(j.from) > 3.3 }
+        if hero.at.y < -3.0 { break }
+    }
+    assert sides.starts_with("RLR") && jumps >= 2
+    // one wall alone: pushing back to it after the jump gives no second run
+    let (r, j, hero, one) = (wall_run(), wall_jump(), walker(vec3(0.5, 0.0, 6.0)), run_level([1.0]))
+    let (began, high) = (0u32, 0.0f32)
+    for _ in 0..200u32 {
+        let now = hero.on_ground() && hero.at.z < 0.4 || r.share() > 0.3
+        let want = if began == 0 { AHEAD } else { vec3(0.6, 0.0, -0.8) }
+        hero.step(want, now, true, one)
+        let _ = r.step(mut hero, want, one)
+        let _ = j.step(mut hero, now, one)
+        if r.began { began += 1 }
+        high = high.max(hero.at.y)
+    }
+    assert began == 1 && high < 3.5
+}
+test "wall run: a jump at any moment of it is heard, however far the wall was, and ends it" {
+    let level = run_level([1.0])
+    for (x, drifts) in [(0.5f32, 0.0f32), (0.36, 0.0), (0.38, -1.4)] {
+        // 0 is the step in which it begins
+        for wait in [0u32, 1, 2, 4, 30] {
+            let (r, j, hero) = (wall_run(), wall_jump(), walker(vec3(x, 3.0, -8.0)))
+            hero.steer.velocity = vec3(drifts, 0.0, -6.0)
+            let (jumped, after) = (1000u32, 0u32)
+            for t in 0..100u32 {
+                hero.step(AHEAD, t == wait, true, level)
+                let on = r.step(mut hero, AHEAD, level)
+                if t == 0 { assert r.began }
+                if on && jumped < 1000 { after += 1 }
+                if j.step(mut hero, t == wait, level) { assert jumped == 1000 ; jumped = t }
+            }
+            assert jumped >= wait && jumped <= wait + 6 && after == 0
+        }
+    }
+}
+test "wall run: a fall is caught softly and then falls as any run does, and a deep one goes past" {
+    let level = run_level([1.0])
+    let (r, hero) = (wall_run(), walker(vec3(0.5, 9.0, -8.0)))
+    hero.steer.velocity = vec3(0.0, -25.0, -6.0)
+    for _ in 0..20u32 { hero.step(AHEAD, false, false, level) ; assert !r.step(mut hero, AHEAD, level) }
+    let lost: Vec<f32> = []
+    for falls in [0.5f32, 1.1, 8.0] {
+        let (r, hero) = (wall_run(), walker(vec3(0.5, 9.0, -2.0)))
+        hero.steer.velocity = vec3(0.0, -falls, -6.0)
+        let (was, steps, middle, from) = (-falls, 0u32, 0.0f32, hero.at.y)
+        for _ in 0..100u32 {
+            hero.step(AHEAD, false, false, level)
+            if !r.step(mut hero, AHEAD, level) { break }
+            steps += 1
+            assert (hero.steer.velocity.y - was).abs() < 1.2
+            was = hero.steer.velocity.y
+            if steps == 30 { middle = was }
+        }
+        // faster and faster towards the end, however it began
+        assert steps > 60 && middle < -1.5 && was < middle - 2.0
+        lost.push(from - hero.at.y)
+    }
+    // who falls faster loses more, and not much more
+    assert lost[0] < lost[1] && lost[1] < lost[2] && lost[2] < lost[0] + 2.0
+}
+test "wall run: over hills a small hop beside a wall begins none, and a jump does" {
+    let flat: Vec<f32> = [0.0 for _ in 0..1681u32]
+    let .Some(land) = heightfield(vec3(-20.0, 0.0, -20.0), 1.0, 41, 41, flat, Surface {}) else { assert false ; return }
+    let wall = [block(vec3(1.1, 0.0, 0.0), vec3(0.2, 20.0, 38.0))]
+    for (held, runs) in [(false, false), (true, true)] {
+        let (r, hero) = (wall_run(), walker(vec3(0.5, 0.0, 15.0)))
+        let (began, low) = (false, 9.0f32)
+        for t in 0..75u32 {
+            hero.step_on(AHEAD, t == 30, held, wall, land)
+            let _ = r.step(mut hero, AHEAD, wall)
+            if r.began { began = true ; low = low.min(hero.at.y) }
+        }
+        assert began == runs && (!runs || low >= 0.6)
+    }
+}
+test "wall run: it carries higher than a jump, the most where the wall begins in the middle of it, and no higher than the guide says" {
+    let (least, most) = (9.0f32, 0.0f32)
+    for k in 0..16u32 {
+        // the jump is at about z = 27, and the wall begins there or up to 4 m further on
+        let long = 67.0 - k.to_f32() * 0.25
+        let level = [block(vec3(0.0, -0.5, 0.0), vec3(40.0, 1.0, 80.0)), block(vec3(1.1, 0.0, long * 0.5 - 40.0), vec3(0.2, 20.0, long))]
+        let (r, hero, high) = (wall_run(), walker(vec3(0.5, 0.0, 30.0)), 0.0f32)
+        for t in 0..140u32 { hero.step(AHEAD, t == 30, true, level) ; let _ = r.step(mut hero, AHEAD, level) ; high = high.max(hero.at.y) }
+        least = least.min(high)
+        most = most.max(high)
+    }
+    assert least > 1.25 && most > 2.0 && most < 2.3
+}
+test "wall run: not on the ground, not slowly, not away from it, not on a slope and not just over the floor" {
+    let level = run_level([1.0])
+    // beside the wall on the floor
+    let (r, hero) = (wall_run(), walker(vec3(0.55, 0.0, 8.0)))
+    for _ in 0..30u32 { hero.step(AHEAD, false, false, level) ; assert !r.step(mut hero, AHEAD, level) }
+    // in the air beside it: too slow, wanting away, wanting back
+    for (speed, want) in [(2.0f32, AHEAD), (6.0, vec3(-1.0, 0.0, 0.0)), (6.0, vec3(0.0, 0.0, 1.0)), (6.0, Vec3 {})] {
+        let (r, hero) = (wall_run(), walker(vec3(0.55, 3.0, -8.0)))
+        hero.steer.velocity = AHEAD.times(speed)
+        assert !r.step(mut hero, want, level)
+    }
+    let (r, hero) = (wall_run(), walker(vec3(0.55, 3.0, -8.0)))
+    hero.steer.velocity = AHEAD.times(6.0)
+    assert r.step(mut hero, AHEAD, level)
+    // over the floor by less than `above`
+    let (r, hero) = (wall_run(), walker(vec3(0.55, 0.3, 5.0)))
+    hero.steer.velocity = AHEAD.times(6.0)
+    assert !r.step(mut hero, AHEAD, level)
+    // a wall that leans by 30 degrees is none
+    let leaning = [block(vec3(1.6, 3.0, -8.0), vec3(0.2, 20.0, 60.0)).turned(turn_about(AHEAD, 0.5))]
+    let (r, hero) = (wall_run(), walker(vec3(0.9, 3.0, -8.0)))
+    hero.steer.velocity = AHEAD.times(6.0)
+    assert !r.step(mut hero, AHEAD, leaning)
+}
+test "wall run: round a post it keeps to it, and it ends where the wall does" {
+    let (r, hero) = (wall_run(), walker(vec3(0.0, 5.0, 0.0)))
+    let round = [cylinder(vec3(3.5, 5.0, 0.0), 3.0, 30.0)]
+    hero.steer.velocity = AHEAD.times(6.0)
+    hero.at = vec3(0.1, 5.0, 0.0)
+    let turned = 0.0f32
+    for _ in 0..60u32 {
+        let want = if r.active() { r.along() } else { AHEAD }
+        hero.step(want, false, false, round)
+        if !r.step(mut hero, want, round) { break }
+        turned = turn_between(0.0, yaw_of(r.along())).abs().max(turned)
+    }
+    assert turned > 1.0
+    let (r, hero) = (wall_run(), walker(vec3(0.55, 5.0, 0.0)))
+    let short = [block(vec3(1.1, 5.0, 0.0), vec3(0.2, 20.0, 4.0))]
+    hero.steer.velocity = AHEAD.times(6.0)
+    let steps = 0u32
+    for _ in 0..60u32 { hero.step(AHEAD, false, false, short) ; if r.step(mut hero, AHEAD, short) { steps += 1 } }
+    assert steps > 8 && steps < 25 && !r.active()
+}
+test "wall run: bad numbers do no harm, and the picture leans softly or not at all" {
+    let (none, much) = (std.f32.NAN, std.f32.INFINITY)
+    for bad in [none, much, -much, -1.0, 0.0] {
+        let (r, hero, level) = (wall_run(), walker(vec3(0.5, 0.0, 6.0)), run_level([1.0]))
+        r.lasts = bad ; r.needs = bad ; r.speed = bad ; r.falls = bad ; r.above = bad
+        for t in 0..200u32 {
+            let now = t % 40 == 39
+            hero.step(AHEAD, now, true, level)
+            let _ = r.step(mut hero, if t % 50 == 0 { vec3(bad, bad, 0.0) } else { AHEAD }, level)
+            assert hero.at.is_finite() && hero.steer.velocity.is_finite()
+        }
+    }
+    let (r, hero, level) = (wall_run(), walker(vec3(0.55, 3.0, 0.0)), run_level([1.0]))
+    hero.steer.velocity = AHEAD.times(6.0)
+    let eye = camera(vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, -5.0), 60.0)
+    let was = 0.0f32
+    for _ in 0..40u32 {
+        hero.step(AHEAD, false, false, level)
+        let _ = r.step(mut hero, AHEAD, level)
+        let x = r.lean(eye, 1.0, false).up.x
+        // away from the wall on the right, and never more than a little in one step
+        assert x <= 0.0 && (x - was).abs() < 0.03 && r.lean(eye, 1.0, true) == eye
+        was = x
+    }
+    assert was < -0.14 && r.lean(eye, none, false, none) == eye
+    // whoever looks back sees it lean away from the same wall, and level for who looks at the wall
+    let back = camera(vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 5.0), 60.0)
+    let side = camera(vec3(0.0, 1.0, 0.0), vec3(5.0, 1.0, 0.0), 60.0)
+    assert (r.lean(back, 1.0, false).up.x - was).abs() < 0.001 && r.lean(side, 1.0, false).up.y > 0.9999
+    // what a game writes into `side` is gone with the next step
+    r.side = none
+    for _ in 0..3u32 { let _ = r.step(mut hero, AHEAD, level) ; assert r.lean(eye, 1.0, false).up.is_finite() && !r.side.is_nan() }
+}

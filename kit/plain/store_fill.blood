@@ -53,6 +53,8 @@ struct Stored {
     ahead: kit.Vec3 = kit.Vec3 {}
     /// A tool looks (`orc see`): it draws one picture of a moment and not many one after another, so that one has to be finished.
     finish: bool = false
+    /// A game was loaded or another scene begins (`arrives` in wear.blood).
+    arrives: bool = false
     /// The game's time when a tool looked last.
     looked: f32 = 0.0
 }
@@ -151,6 +153,8 @@ fn Painter.fill_store(mut p: Painter, picture: kit.Picture, aspect: f32, high: u
         while p.stored.made < SOFT_STEPS { p.soft_patterns() }
         while !p.patterns_done() { p.sharp_patterns() }
     }
+    // where a scene begins nobody waits for them: a loaded game after a menu in which nothing was old
+    if p.stored.arrives && p.stored.sheets.any({ s => s.there >= FADE }) { while p.stored.made < SOFT_STEPS { p.soft_patterns() } }
     if p.stored.made < SOFT_STEPS { return p.soft_patterns() }
     let early = !p.patterns_done()
     let c = picture.camera
@@ -174,6 +178,7 @@ fn Painter.fill_store(mut p: Painter, picture: kit.Picture, aspect: f32, high: u
     // somebody who walks wants a few new tiles all the time: then the patterns have every other picture, or they would never be done
     let strip = early && p.stored.made > SOFT_STEPS && p.stored.tiles.now % 2 == 0
     let tiles = p.stored.tiles.all.len()
+    p.stored.tiles.arrives = p.stored.arrives
     let fills = p.stored.tiles.step(wants, sheets, sunny, if whole { tiles } else if strip { 0 } else { fills_of(p.level) }, if whole { tiles } else { ANEW })
     // Age comes in softly, for all at once: it waits until each has something to show, but not for ever, for whoever walks always finds something new.
     if p.stored.tiles.bare { p.stored.waited += 1 } else { p.stored.waited = 0 }

@@ -1,0 +1,217 @@
+/// A lift with floors: it comes when it is called, stops for every call on its way, and its doors open only where it stands.
+///
+///     // in `start`: a slab 2 m by 2 m, and how high one stands on each floor. The door is the one of the lowest floor; each gets one like it
+///     lift: kit.lift(kit.block(at, kit.vec3(2.0, 0.2, 2.0)), [0.0, 4.0, 8.0]).doored(kit.slide_door(kit.block(gate, kit.vec3(1.4, 2.2, 0.08))))
+///     // in every `step`
+///     if pressed_button { let _ = g.lift.call(2) }                // from a floor or from inside: it is the same
+///     if g.lift.step_by([g.hero]) { warn() }                      // somebody stands under it: it waits
+///     if g.lift.came is .Some(floor) { ding(floor) }
+///     for s in g.lift.solids() { g.level.push(s) }                // always as many and in the same order, or nobody rides on it
+///     // in `draw`
+///     for s in g.lift.seen(p.between) { p.solid(s, steel) }       // the slab first, then the doors
+///
+/// The shaft and the walls around the doors are the game's own solids.
+namespace kit
+
+@derive(Eq, Show)
+pub struct Lift {
+    /// What people stand on, at the floor it began on. It only goes up and down.
+    pub car: Solid
+    /// One for each floor, or none. A floor whose door is locked can't be called.
+    pub doors: Vec<SlideDoor> = []
+    /// Metres a second, and how fast it gets there, m/s a second.
+    pub fast: f32 = 1.8
+    pub soft: f32 = 1.2
+    /// Seconds it stands at a floor with its door open.
+    pub stays: f32 = 3.0
+    /// Going down it leaves so much room over the feet of who stands under it, metres.
+    pub clear: f32 = 1.9
+    /// Somebody stood under it in the last step.
+    pub held: bool = false
+    /// Only in the step in which it came to a floor: which.
+    pub came: Option<u32> = .None
+    floors: Vec<f32>
+    calls: Vec<bool>
+    /// How high one stands on it, now and a step before.
+    high: f32
+    was: f32
+    speed: f32 = 0.0
+    /// Where it stands, or stood last.
+    floor: u32 = 0
+    to: Option<u32> = .None
+    /// 1 up, -1 down. It goes on that way while somebody there has called.
+    way: f32 = 0.0
+    waits: u32 = 0
+}
+
+/// `floors`: how high one stands on each, metres. It begins on the first. Without a floor it stays where `car` is.
+pub fn lift(car: Solid, floors: [f32]) -> Lift {
+    let all: Vec<f32> = [if f.is_finite() { f } else { 0.0 } for f in floors]
+    let top = car.bounds().1.y
+    let high = if all.is_empty() { top } else { all[0] }
+    let car = car.moved_to(car.middle.plus(UP.times(high - top)))
+    Lift { car, calls: [false for _ in all], floors: all, high, was: high }
+}
+/// A door for each floor, all like this one of the first floor. For another side change `doors[2].shut`.
+pub fn Lift.doored(move l: Lift, door: SlideDoor) -> Lift {
+    // the lift says when they open and shut
+    l.doors = [SlideDoor { shut: door.shut.moved_to(door.shut.middle.plus(UP.times(f - l.floors[0]))), stays: 0.0, ..door } for f in l.floors]
+    l
+}
+
+/// Somebody presses the button of this floor, there or inside. True if that changed anything: a lamp goes on, or its door opens again.
+pub fn Lift.call(mut l: Lift, floor: u32) -> bool {
+    if floor.to_u64() >= l.floors.len() || l.calls[floor] { return false }
+    if floor.to_u64() < l.doors.len() && l.doors[floor].locked { return false }
+    if l.to.is_none() && floor == l.floor {
+        l.waits = 0
+        return floor.to_u64() < l.doors.len() && l.doors[floor].opens()
+    }
+    l.calls[floor] = true
+    true
+}
+/// Whether the lamp of this floor's button is on.
+pub fn Lift.is_called(l: Lift, floor: u32) -> bool { floor.to_u64() < l.calls.len() && l.calls[floor] }
+/// 1 while it goes up, -1 down, 0 while it stands.
+pub fn Lift.goes(l: Lift) -> i32 { if l.to.is_none() { 0 } else if l.way < 0.0 { -1 } else { 1 } }
+/// The floor it stands on or is nearest to, for the display.
+pub fn Lift.floor_now(l: Lift) -> u32 {
+    let best = l.floor
+    for k in 0..l.floors.len() { if (l.floors[k] - l.high).abs() < (l.floors[best] - l.high).abs() { best = k.to_u32() } }
+    best
+}
+
+/// The nearest floor that is called, this way from a height, and no nearer than it can stop.
+priv fn Lift.next(l: Lift, way: f32, least: f32) -> Option<u32> {
+    let best: Option<u32> = .None
+    let near = std.f32.INFINITY
+    for k in 0..l.floors.len() {
+        let far = (l.floors[k] - l.high) * way
+        if l.calls[k] && far >= least && far < near { near = far ; best = .Some(k.to_u32()) }
+    }
+    best
+}
+/// Whether the slab, once it is here, would leave somebody under it too little room.
+priv fn Lift.would_hit(l: Lift, slab: Solid, who: Walker) -> bool {
+    let (feet, body) = (who.at, who.body().middle)
+    let (low, high) = slab.bounds()
+    // the ball at the feet, for the walker is no taller for the solids
+    let room = (if l.clear.is_finite() && l.clear >= 0.0 { l.clear } else { 1.9 }).max(who.radius * 2.0)
+    if body.y >= l.solid().bounds().0.y { return false }
+    low.y < feet.y + room && slab.nearest(vec3(body.x, (low.y + high.y) * 0.5, body.z)).far < who.radius - 0.001
+}
+/// Once in every step. True while somebody stands under it, and it waits for them to go.
+pub fn Lift.step_by(mut l: Lift, people: [Walker]) -> bool {
+    l.came = .None
+    l.held = false
+    l.was = l.high
+    for d in mut l.doors { let _ = d.step_by(people) }
+    if l.floors.is_empty() { return false }
+    let fast = if l.fast.is_finite() { l.fast.clamp(0.05, 15.0) } else { 1.8 }
+    let soft = if l.soft.is_finite() { l.soft.clamp(0.05, 30.0) } else { 1.2 }
+    if l.to.is_none() {
+        let here = l.floor.to_u64()
+        let (has, open) = (here < l.doors.len(), here < l.doors.len() && !l.doors[here].is_shut())
+        if has && (l.doors[here].held || l.doors[here].open < 1.0 && l.doors[here].wants) { l.waits = 0 }
+        if !has || l.doors[here].open == 1.0 { l.waits = std.num.min(l.waits + 1, 1000000000) }
+        let waited = l.waits.to_f32() * STEP >= l.stays || !l.stays.is_finite()
+        if has && waited { let _ = l.doors[here].shuts() }
+        if open || !has && !waited { return false }
+        // on the way it had, then back
+        let way = if l.way < 0.0 { -1.0f32 } else { 1.0 }
+        let (ahead, back) = (l.next(way, 0.0), l.next(-way, 0.0))
+        if ahead.is_some() { l.to = ahead ; l.way = way } else if back.is_some() { l.to = back ; l.way = -way } else { l.way = 0.0 }
+        if l.to.is_none() { return false }
+    }
+    let .Some(to) = l.to else { return false }
+    // one that was called on its way, when there is room enough to stop. Where it is stopping already there no longer is
+    let to = if l.next(l.way, l.speed * l.speed / (2.0 * soft) + 0.01) is .Some(k) && (l.floors[k] - l.floors[to]) * l.way < 0.0 { k } else { to }
+    l.to = .Some(to)
+    let goal = l.floors[to]
+    let (high, speed) = glide_to(l.high, l.speed, goal, fast, soft)
+    if high < l.high {
+        let slab = l.at_height(high)
+        if (people.any { who => l.would_hit(slab, who) }) { l.held = true ; l.speed = 0.0 ; return true }
+    }
+    l.high = high
+    l.speed = speed
+    if high == goal {
+        l.speed = 0.0
+        l.calls[to] = false
+        l.floor = to
+        l.to = .None
+        l.came = .Some(to)
+        l.waits = 0
+        if to.to_u64() < l.doors.len() { let _ = l.doors[to].opens() }
+    }
+    false
+}
+
+priv fn Lift.at_height(l: Lift, high: f32) -> Solid {
+    let from = if l.floors.is_empty() { l.high } else { l.floors[0] }
+    l.car.moved_to(l.car.middle.plus(UP.times(high - from)))
+}
+/// What people stand on, where it is now.
+pub fn Lift.solid(l: Lift) -> Solid { l.at_height(l.high) }
+/// That, and after it the leaves of every floor's door. Always as many.
+pub fn Lift.solids(l: Lift) -> Vec<Solid> {
+    let all: Vec<Solid> = [l.solid()]
+    for d in l.doors { for s in d.solids() { all.push(s) } }
+    all
+}
+/// The same between two steps, for `draw`.
+pub fn Lift.seen(l: Lift, between: f32) -> Vec<Solid> {
+    let all: Vec<Solid> = [l.at_height(l.was + (l.high - l.was) * between)]
+    for d in l.doors { for s in d.seen(between) { all.push(s) } }
+    all
+}
+
+/// A button for a floor, for `Focus` and `orc sense`: "here", "called" or "away".
+pub fn Lift.button(l: Lift, floor: u32, name: str, at: Vec3, action: u32) -> Sensed {
+    let here = l.to.is_none() && l.floor == floor
+    let t = sensed(name, at, 0.15).is_now(if l.is_called(floor) { "called" } else if here { "here" } else { "away" })
+    if floor.to_u64() < l.doors.len() && l.doors[floor].locked { return t.cannot("press", action, 1.5, "a key") }
+    t.can("press", action, 1.5)
+}
+
+/// Where it is and who has called, and its doors. Not its place and floors, for the game builds those in `start`. `prefix` has the signs of a
+/// save's field, 40 at most.
+pub fn Lift.save(l: Lift, prefix: str, mut out: Save) {
+    // Save refuses a field without a name and tells it
+    if prefix.is_empty() || prefix.len() > 40 { out.flag("", false) ; return }
+    out.number("$prefix.high", l.high)
+    out.number("$prefix.speed", l.speed)
+    out.number("$prefix.way", l.way)
+    out.count("$prefix.floor", l.floor.to_i64())
+    out.count("$prefix.to", if l.to is .Some(k) { k.to_i64() } else { -1 })
+    out.count("$prefix.waits", l.waits.to_i64())
+    for k in 0..l.floors.len() { out.flag("$prefix.call$k", l.calls[k]) }
+    for k in 0..l.doors.len() { l.doors[k].save("$prefix.door$k", mut out) }
+}
+/// The same back. What isn't whole changes nothing: the lift stays as in `start`.
+pub fn Lift.load(mut l: Lift, prefix: str, saved: Saved) {
+    if l.floors.is_empty() { return }
+    let n = l.clone()
+    let (low, top, last) = (std.f32.INFINITY, -std.f32.INFINITY, l.floors.len().to_i64() - 1)
+    for f in l.floors { low = low.min(f) ; top = top.max(f) }
+    let .Some(high) = saved.number("$prefix.high", low, top) else { return }
+    let .Some(speed) = saved.number("$prefix.speed", -15.0, 15.0) else { return }
+    let .Some(way) = saved.number("$prefix.way", -1.0, 1.0) else { return }
+    let .Some(floor) = saved.count("$prefix.floor", 0, last) else { return }
+    let .Some(to) = saved.count("$prefix.to", -1, last) else { return }
+    let .Some(waits) = saved.count("$prefix.waits", 0, 1000000000) else { return }
+    for k in 0..n.floors.len() {
+        let .Some(called) = saved.flag("$prefix.call$k") else { return }
+        n.calls[k] = called
+    }
+    // one that stands does so at its floor, and one that goes was called
+    if to < 0 && high != n.floors[floor.to_u64()] || to >= 0 && !n.calls[to.to_u64()] { return }
+    for k in 0..n.doors.len() {
+        let .Some(door) = n.doors[k].read_back("$prefix.door$k", saved) else { return }
+        n.doors[k] = door
+    }
+    n.high = high ; n.was = high ; n.speed = speed ; n.way = way ; n.floor = floor.to_u32() ; n.waits = waits.to_u32()
+    n.to = if to < 0 { .None } else { .Some(to.to_u32()) }
+    n.held = false ; n.came = .None
+    l = n
+}

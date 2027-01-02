@@ -387,21 +387,30 @@ fn harmed_by(row: u32, given: u32, here: vec3f, side: vec3f, up: vec3f, facing: 
     let hem = pow(1.0 - saturate(facing), 3.0) * smoothstep(0.02, 0.45, rime);
     // black iron stays black between patches that are white: a thin even film on it would look like zinc, so there it is all or nothing
     let gathers = wide * 0.35 + mid * 0.40 + 0.45 * min(rime, 0.36);
-    var patch_ = smoothstep(0.42, 0.60, gathers + dust * 0.25 - select(0.05, 0.155 - 0.16 * (small - 0.5), is_metal) + 0.25 * edge);
+    var high = gathers + dust * 0.25 - select(0.05, 0.155 - 0.16 * (small - 0.5), is_metal) + 0.25 * edge;
+    var soft = 0.09;
     var white_ = 0.22 + 0.70 * dust;
-    // And it is grain wherever one stands. Where the fine one gets smaller than a pixel another takes over whose cells stay a good two pixels wide, or
+    // And it is grain wherever one stands. Where the fine one gets smaller than a pixel another takes over whose cells stay two pixels wide, or
     // it would be a soft white that looks like something mirrored in the metal. It only frays clumps that stay where they are: a grain that alone made
-    // the white would be another one with every step towards it. By a pixel's shorter side: what is near but at a slant keeps the fine one
-    let afar = select(0.0, smoothstep(3.4e-7, 6.0e-7, min(dot(across, across), dot(down, down))), is_metal);
+    // the white would be another one with every step towards it. The one comes as the other goes, in one sum, so that there is as much white at every
+    // step between. By a pixel's shorter side: what is near but at a slant keeps the fine one
+    let afar = select(0.0, smoothstep(1.76e-7, 3.84e-7, min(dot(across, across), dot(down, down))), is_metal);
     if (afar > 0.0) {
       let level = -log2(max(dot_, 0.0003) * 1.50);
       let t = fract(level);
       let turned = askew(at) * exp2(floor(level));
       // two sizes, one twice the other, and what the mixing takes from the strength is given back
       let grain = (mix(misty(turned), misty(turned * 2.0), t) - 0.5) * inverseSqrt(t * t + (1.0 - t) * (1.0 - t)) * (1.0 - smoothstep(0.004, 0.010, dot_));
-      patch_ = mix(patch_, smoothstep(0.41, 0.71, gathers + 0.35 * (small - 0.5) + 0.32 * grain + 0.38 * edge), afar);
+      // from across a room the clumps themselves are dabs, so there finer spots break them up, fixed on the metal too. They are 4 mm, so they go
+      // when a pixel gets larger than half of that, or they would flicker with every step, and the clumps have their weight back
+      let breaks = smoothstep(0.0019, 0.0027, dot_) * (1.0 - smoothstep(0.0031, 0.0044, dot_));
+      var finer = 0.0;
+      if (breaks > 0.0) { finer = (misty(askew(at) * 236.0 + 5.0) - 0.5) * breaks; }
+      high += afar * ((0.19 - 0.12 * breaks) * (small - 0.5) + 0.26 * finer + 0.32 * grain + 0.13 * edge - 0.02);
+      soft += afar * 0.06;
       white_ = mix(white_, 0.82 + 0.75 * grain, afar);
     }
+    let patch_ = smoothstep(0.51 - soft, 0.51 + soft, high);
     let covers = saturate(patch_ * begun * (0.02 + 0.13 * dust + select(0.0, 0.30, is_metal)) + patch_ * rime * white_ + crystals * 0.45 + hem * select(0.5, 0.25, is_metal));
     let spark = glint * smoothstep(0.10, 0.45, rime) * sharp;
     // thirteen numbers are kept as three, or the rain and the fire would have to hold them all

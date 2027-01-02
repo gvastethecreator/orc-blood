@@ -250,6 +250,13 @@ test "thousands of harmed things stay within their rows, and the game goes on" {
     for i in 0..5000u64 { q.add(harmed_box(kit.vec3(0.0, 0.0, i.to_f32() * -0.01))) }
     let _ = painted(mut p, q, 640, 360)
     assert p.harm_room.count == MOST_HARMED && p.wrong.is_empty()
+    // no fault, but whoever makes the game hears of it
+    assert p.hint.contains("More than 4095 parts of the picture have `harm`")
+    // as many as there is room for need no hint
+    let few = ready_for_harm(0)
+    q.things.truncate((MOST_HARMED - 1).to_u64())
+    let _ = painted(mut few, q, 640, 360)
+    assert few.harm_room.count == MOST_HARMED && few.hint.is_empty()
 }
 test "what a model has without pictures is still what its names say, when they all say the same" {
     let m = a_model()
@@ -307,4 +314,35 @@ test "a model with a normal picture burns with a shader without the patterns, as
     // from both sides there is no such one, as without harm
     p.both[mesh] = true
     assert p.harm_pipeline(mesh, false) == 1
+}
+/// Somebody holds a burning box, and the game doesn't say `harms`.
+struct Holds {}
+impl kit.Game for Holds {
+    fn about() -> kit.About { kit.about("holds") }
+    fn meshes(level: u32) -> Vec<kit.Mesh> { [] }
+    fn figures() -> Vec<str> { ["late.glb"] }
+    fn start(seed: u64, level: u32) -> Self { Holds {} }
+    fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {}
+    fn draw(g: Self, mut p: kit.Picture) { p.camera = from_afar() ; p.held(kit.actor("late.glb", 1.0, kit.Vec3 {}), "hand", harmed_box(kit.Vec3 {})) }
+    fn state(g: Self) -> kit.State { .Playing }
+    fn numbers(g: Self, mut n: kit.Numbers) {}
+    fn auto(g: Self) -> Option<kit.Moves> { .None }
+}
+test "a held thing with harm in a game without `harms` is told to the maker, and stops nothing" {
+    let h = new_game<Holds>(1, 0)
+    let buf: Vec<u8> = Vec.filled(4096, 0u8)
+    // twice, and it is still one sentence
+    for _ in 0..2 { draw<Holds>(h, 320, 180, 1.0) }
+    let n = draw_stats<Holds>(h, mut buf)
+    let said = as_text(buf[0..n.to_u64()])
+    let m = problem<Holds>(h, mut buf)
+    free<Holds>(h)
+    assert said.contains("\"hint\":\"Something that a figure holds has `harm`") && said.contains("fn harms() -> bool { true }")
+    assert m == 0
+    // and nobody else hears anything
+    let k = new_game<LampStatsGame>(1, 0)
+    draw<LampStatsGame>(k, 320, 180, 1.0)
+    let o = draw_stats<LampStatsGame>(k, mut buf)
+    free<LampStatsGame>(k)
+    assert !as_text(buf[0..o.to_u64()]).contains("hint")
 }

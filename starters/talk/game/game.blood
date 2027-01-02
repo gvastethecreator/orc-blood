@@ -1,0 +1,202 @@
+/// Maren's Orchard: one place, and one person to talk to. Four ready questions with written answers, and a line for the player's own words where an AI
+/// can answer. Who she is stands in `person.blood`, how it looks in `picture.blood`, what stands on the screen in `hud.blood`.
+///
+/// The game decides and she only finds the words: what a question changes is written beside `ask`, and nothing hangs on what was typed or answered.
+namespace game
+
+const TALK: u32 = 0
+const HOW: u32 = 1
+const ONE: u32 = 2
+const TWO: u32 = 3
+const BYE: u32 = 4
+const AGAIN: u32 = 5
+
+/// Where she stands, and where one stands: at the gate, and beside her in a talk.
+const HER: kit.Vec3 = kit.Vec3 { x: 0.0, y: 0.0, z: -2.0 }
+const GATE: kit.Vec3 = kit.Vec3 { x: 0.9, y: 0.0, z: 3.6 }
+const BESIDE: kit.Vec3 = kit.Vec3 { x: 0.55, y: 0.0, z: 0.95 }
+/// Steps on the way between the two.
+const WAY: u32 = 70
+/// What she does in turn when the movement of her answer is over, also while one waits for the next answer: her weight on the other leg, a look up into the branches, a breath.
+const QUIET: [str; 3] = ["Idle", "Sway", "Think"]
+/// How long each movement is, in seconds, as `orc model assets/person.glb` tells it.
+fn long(clip: str) -> f32 {
+    for (name, seconds) in [("Talk", 4.4f32), ("Point", 5.2), ("Grieve", 5.2), ("Ease", 7.0), ("Nod", 3.0), ("Think", 4.2), ("Sway", 4.8)] { if name == clip { return seconds } }
+    3.8
+}
+
+pub struct Play {
+    her: kit.Talk
+    body: kit.Actor
+    seed: u64
+    detail: u32
+    steps: u64 = 0
+    /// How far the player has gone to her, in steps up to `WAY`.
+    near: u32 = 0
+    was_near: u32 = 0
+    /// Whether she was asked about each of the two things. The rules go by this, never by what she said.
+    knows_one: bool = false
+    knows_two: bool = false
+    /// Both are told, and the answer to the last one has come.
+    done: bool = false
+    /// The player has said goodbye: when her answer has come and was read, the talk is over.
+    leaving: u32 = 0
+    you: str = ""
+    line: str = GREETING
+    /// How she moves while she says it.
+    clip: str = "Talk"
+    /// The movement that she makes now, and how many quiet ones she has made.
+    does: str = "Idle"
+    quiet: u64 = 0
+    /// For how many steps she has made it.
+    since: u32 = 0
+}
+
+/// What is here and what one can do with it now. The keys, the words on the screen and `orc sense` all go by it.
+fn Play.things(g: Play) -> Vec<kit.Sensed> {
+    // what she does just now comes from the kit: "silent", "listening", "thinking" or "speaking"
+    let doing = g.her.sensed(NAME, HER, TALK).state
+    let her = kit.sensed(NAME, HER, 1.8).broad(0.6).is_now("${g.mood()}, $doing")
+    if !g.her.is_open() { her = her.can("talk", TALK, 8.0) }
+    else if g.may_ask() { for q in questions() { her = her.can(q.verb, q.action, 8.0) } }
+    [her]
+}
+fn Play.mood(g: Play) -> str { if g.done { MOOD_AFTER } else { MOOD } }
+/// One question at a time, and none after goodbye.
+fn Play.may_ask(g: Play) -> bool { g.her.is_open() && !g.her.waiting() && g.leaving == 0 }
+fn Play.leaves(mut g: Play) {
+    g.her.end()
+    g.leaving = 0
+    g.you = ""
+    g.line = ""
+}
+
+impl kit.Game for Play {
+    fn about() -> kit.About {
+        kit.about("Maren's Orchard")
+            .action("talk", ["KeyE", "Space"])
+            .action("how", ["Digit1"])
+            .action("one", ["Digit2"])
+            .action("two", ["Digit3"])
+            .action("bye", ["Digit4"])
+            .action("again", ["KeyR"])
+            .touch()
+            .model("oak.glb")
+            .saves("orchard", 1)
+    }
+    fn meshes(level: u32) -> Vec<kit.Mesh> { [meadow(level)] }
+    fn figures() -> Vec<str> { ["person.glb"] }
+    fn start(seed: u64, detail: u32) -> Self {
+        let body = kit.actor("person.glb", 0.0, HER)
+        body.fade = 0.45
+        body.play_once("Idle")
+        body.step(HER, GATE.minus(HER))
+        Play { her: kit.talk("person"), body, seed, detail }
+    }
+
+    fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {
+        if i.pressed(AGAIN) { g = Play.start(g.seed, g.detail) ; return }
+        g.steps += 1
+
+        // Escape, or the cross beside the line
+        if g.her.left() && g.her.is_open() { g.leaves() }
+        if !g.her.is_open() {
+            if i.pressed(TALK) {
+                g.her.meet()
+                g.line = if g.knows_one || g.knows_two { "Yes?" } else { GREETING }
+                s.play(.Step, kit.How {})
+            }
+        } else if g.may_ask() {
+            // whatever the player types goes to her as it is, and changes nothing else
+            if g.her.typed() is .Some(words) {
+                g.her.ask_free("talk", words, AGAIN_PLEASE)
+                g.you = words
+                g.clip = "Talk"
+            } else {
+                for q in questions() {
+                    if !i.pressed(q.action) { continue }
+                    // what follows from a question is decided here and now, whatever she makes of it
+                    if q.action == ONE { g.knows_one = true }
+                    if q.action == TWO { g.knows_two = true }
+                    if q.action == BYE { g.leaving = 1 }
+                    g.her.ask(q.moment, q.said, q.line)
+                    g.you = q.said.clone()
+                    g.clip = q.clip.clone()
+                    s.play(.Step, kit.How {})
+                    // two keys at once are one question, the first
+                    break
+                }
+            }
+        }
+        g.her.step()
+        if g.her.says() is .Some(line) {
+            g.line = line
+            if g.knows_one && g.knows_two && !g.done { g.done = true ; s.play(.Win, kit.How { loud: 0.6 }) }
+        }
+        // goodbye: her words stay for three seconds, then one walks back to the gate
+        if g.leaving > 0 && !g.her.waiting() {
+            g.leaving += 1
+            if g.leaving > 180 { g.leaves() }
+        }
+
+        g.was_near = g.near
+        if g.her.is_open() { g.near = std.num.min(g.near + 1, WAY) } else if g.near > 0 { g.near -= 1 }
+        // she turns to whoever comes. Only an answer breaks in on what she does: everything else is played to its end, so that no hand drops
+        let next = if g.her.says().is_some() { g.clip.clone() } else if !g.body.done_once(g.does, long(g.does)) { "" } else {
+            g.quiet += 1
+            QUIET[g.quiet % 3].clone()
+        }
+        if next.is_empty() { g.since += 1 ; g.body.play_once(g.does) } else { g.since = 0 ; g.does = next ; g.body.again(g.does) }
+        g.body.step(HER, g.place().minus(HER))
+    }
+    fn told(mut g: Self, text: str) { g.her.told(text) }
+    fn asks(g: Self) -> str { g.her.question() }
+    fn senses(g: Self, mut s: kit.Senses) {
+        s.me(g.place(), kit.yaw_of(HER.minus(g.place())))
+        for t in g.things() { s.thing(t.clone()) }
+        for (name, at) in HIVES { s.thing(kit.sensed(name, at, 1.2).is_now(if name == EMPTY { "empty" } else { "humming" })) }
+    }
+
+    fn state(g: Self) -> kit.State { if g.done { .Won } else { .Playing } }
+    fn numbers(g: Self, mut n: kit.Numbers) {
+        n.word("she", g.her.sensed(NAME, HER, TALK).state)
+        n.flag("talks", g.her.is_open())
+        n.flag("one", g.knows_one)
+        n.flag("two", g.knows_two)
+        n.flag("lost", g.her.lost())
+        n.count("near", g.near.to_i64())
+    }
+    /// Plays by itself: goes to her and asks for both things.
+    fn auto(g: Self) -> Option<kit.Moves> {
+        if g.steps % 60 != 30 || (g.her.is_open() && !g.may_ask()) { return .Some(kit.Moves {}) }
+        let next = if !g.her.is_open() { TALK } else if !g.knows_one { ONE } else { TWO }
+        .Some(kit.Moves { held: kit.holding([next]) })
+    }
+
+    fn save(g: Self, mut s: kit.Save) {
+        g.her.save("her", mut s)
+        s.flag("one", g.knows_one) ; s.flag("two", g.knows_two) ; s.flag("done", g.done)
+        s.count("near", g.near.to_i64())
+        s.count("leaving", g.leaving.to_i64())
+        s.text("you", g.you)
+        s.text("line", g.line)
+    }
+    fn load(mut g: Self, s: kit.Saved) -> bool {
+        g.her.load("her", s)
+        g.knows_one = s.flag("one") ?? false
+        g.knows_two = s.flag("two") ?? false
+        g.done = (s.flag("done") ?? false) && g.knows_one && g.knows_two
+        g.near = (s.count("near", 0, WAY.to_i64()) ?? 0).to_u32()
+        g.was_near = g.near
+        g.leaving = if g.her.is_open() { (s.count("leaving", 0, 181) ?? 0).to_u32() } else { 0 }
+        g.you = s.text("you", 200) ?? ""
+        for q in questions() { if q.said == g.you { g.clip = q.clip.clone() } }
+        g.line = s.text("line", 600) ?? GREETING
+        true
+    }
+    fn draw(g: Self, mut p: kit.Picture) { picture(mut p, g) ; words(mut p.words, g) }
+}
+
+/// Where the player stands, for the rules.
+fn Play.place(g: Play) -> kit.Vec3 { GATE.mix(BESIDE, soft(g.near.to_f32() / WAY.to_f32())) }
+fn soft(k: f32) -> f32 { k * k * (3.0 - 2.0 * k) }

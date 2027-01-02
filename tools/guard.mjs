@@ -14,13 +14,16 @@
 // So list each way to write it on a line of its own: zorb, Zorb and ZORB. From five letters on capitals don't matter.
 // `only in texts: zorb` looks for it in code, guides, messages and names, and not among the bytes of models, pictures and
 // packed files: three letters stand there by chance now and then. Every other line is looked for everywhere.
-// The packed points of a JPEG, a PNG, a WebP that isn't lossless or an .mp4 film (H.264), the samples of a .wav or an .mp3, the packed bytes of a gzip file that is opened and read here, and the corners and triangles of a .glb, are noise, and in some megabytes of noise a short word or
+// The packed points of a JPEG, a PNG, a WebP that isn't lossless or an .mp4 film (H.264), the samples of a .wav or an .mp3, the packed bytes of a gzip file that is opened and read here, and the corners, triangles and turning bones of a .glb, are noise, and in some megabytes of noise a short word or
 // a strange mail address stands by chance. So there, and only there, a word under five letters is passed over, and an address counts when it
 // is written in plain letters. All else in such a file is read as everywhere: names, comments, camera data, colour profiles, gaps, colours
 // and bones of corners, a film's sound and what its maker wrote between the pictures, what stands behind the end. A picture, film or sound that isn't built as it has to be is read whole, and such a .glb is refused.
 // A picture written into a text file as `data:image/webp;base64,...` (or png, or jpeg) is opened and searched like any other. In its letters, which are
 // only its bytes written another way, four of them write a short word by chance: so there, and only there, a private word met with four characters or
 // fewer is passed over. Only when they are a whole picture of the kind they name, with nothing behind its end. Everything else counts there, too.
+// Each file that `orc publish --one-file` writes into its page (<script type="text/plain" data-file="...">) is opened and searched as what its name says.
+// In its letters every word counts, as in any text.
+// A file that stands in a page (.html) in any other way, so that the guard can't open it, is refused. So is a page with a zero byte in it, or with two bytes a letter.
 // A grant is for a page of ours that has to say one of those words, and never for what goes into a repo. It stands in a private file of its own,
 // ORC_BLOOD_GRANTS or ~/.config/orc-blood/grants.json (chmod 600, or it is refused), and nothing uses it that doesn't name it:
 //   { "NAME": { "folder": "/the/one/folder", "texts": { "index.html": { "Zorb Quest": 3, "https://zorb.example/": 1 } }, "names": ["pictures/zorb.webp"] } }
@@ -31,7 +34,9 @@
 //   { "repo": { "first": "the full hash of this repo's first commit", "README.md": ["the whole line, letter for letter"] } }
 // One of these lines, once in each version of README.md: more than one only because older versions stay in the history. A second
 // time, in another file, as a part of a longer line, in a message or a name, it is refused as everywhere.
-// It can't see what is drawn in a picture, spoken in a sound, encrypted, or written in base64 (but for such a picture). A person or an agent looks.
+// It can't see what is drawn in a picture, spoken in a sound, encrypted, or written in base64 (but for such a picture or file). A person or an agent looks.
+// Letters written as their numbers it reads as programs and pages mostly write them, see `opened`. Not the ways of a style sheet (\f6) or of a mail (=C3=B6),
+// not a + for a gap, not a page's `&ouml` without its `;`, not a host written as xn--, and not a word with an invisible sign in it.
 // Exit code: 0 clean, 1 something found, 2 it couldn't look.
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -131,17 +136,45 @@ const say = (where, what, todo) => { hits += 1; found.add(`${covered(where)}: ${
 
 // As a browser reads it: `&#64;`, `&#x40;` and `&commat;` are an @ on the page, whatever stands in the file.
 const NAMED = { commat: '@', period: '.', sol: '/', bsol: '\\', lowbar: '_', hyphen: '-', dash: '-', plus: '+', percnt: '%', colon: ':', nbsp: ' ', amp: '&' };
+// And `&ouml;` is an o with two dots: most of a page's names for letters are the letter and what stands on it.
+const ON_IT = { grave: 0x300, acute: 0x301, circ: 0x302, tilde: 0x303, macr: 0x304, breve: 0x306, dot: 0x307, uml: 0x308, ring: 0x30a, dblac: 0x30b, caron: 0x30c, cedil: 0x327, ogon: 0x328 };
+const WHOLE = { szlig: 0xdf, aelig: 0xe6, oslash: 0xf8, eth: 0xf0, thorn: 0xfe, oelig: 0x153, dstrok: 0x111, hstrok: 0x127, lstrok: 0x142, tstrok: 0x167, inodot: 0x131, imath: 0x131 };
+const namedLetter = (name) => {
+  const small = name.toLowerCase(), one = Object.hasOwn(WHOLE, small) ? String.fromCharCode(WHOLE[small]) : Object.hasOwn(ON_IT, small.slice(1)) ? (name[0] + String.fromCharCode(ON_IT[small.slice(1)])).normalize('NFC') : '';
+  return one.length !== 1 ? undefined : WHOLE[small] && name[0] !== small[0] ? one.toUpperCase() : one;
+};
 // `changed` gets the places where that is something else than the file has: [from, to] each.
 const asShown = (s, changed = []) => {
   let shift = 0;
   return s.replace(/&(?:#0*([1-9]\d{0,6});?|#x0*([1-9a-f][0-9a-f]{0,5});?|([a-z]{2,12});)/gi, (all, ten, sixteen, name, at) => {
     const n = ten ? Number(ten) : sixteen ? parseInt(sixteen, 16) : 0;
-    const out = name ? NAMED[name.toLowerCase()] ?? all : n > 0 && n < 0x110000 ? String.fromCodePoint(n) : all;
+    const out = name ? NAMED[name.toLowerCase()] ?? namedLetter(name) ?? all : n > 0 && n < 0x110000 ? String.fromCodePoint(n) : all;
     if (out !== all) changed.push([at + shift, at + shift + out.length]);
     shift += out.length - all.length;
     return out;
   });
 };
+/** As a program reads it. Many write a letter as its number when they save: `\u00fc` and `\u{fc}` in JSON and code, `\U000000fc`, `\xfc`, or its bytes,
+ *  `\xc3\xbc`, `\303\274` as Git writes a name, `%C3%BC` in an address, and a slash as `\/`. Packed twice, such a text has more backslashes, or %25. With `gaps`, a line
+ *  end or a tab written as `\n` or `\t` is a gap, and no letter of the word behind it. A find begins at the first backslash of a row, or a long row would take ages. */
+const CODED = /(?<!\\)(?:((?:\\+[xX][0-9a-fA-F]{2})+)|((?:\\+[0-3][0-7]{2})+)|\\+(?:[uU]\{0*([0-9a-fA-F]{1,6})\}|U(00(?:0[0-9a-fA-F]|10)[0-9a-fA-F]{4})|[uU]([0-9a-fA-F]{4})|([nrtbfv])|(\/)))|((?:%[0-9a-fA-F]{2})+)/g;
+function opened(s, gaps) {
+  const ofBytes = (b) => { const out = b.toString('utf8'); return out.includes('\ufffd') ? b.toString('latin1') : out; };
+  for (let i = 0; i < 4; i++) {
+    const before = s;
+    s = asShown(s.replace(CODED, (all, sixteen, eight, long, longer, four, gap, slash, percent) => {
+      if (gap) return gaps ? ' ' : all;
+      if (slash) return '/';
+      let out;
+      if (sixteen || percent) out = ofBytes(Buffer.from((sixteen ?? percent).replace(/\\+[xX]|%/g, ''), 'hex'));
+      else if (eight) out = ofBytes(Buffer.from(eight.match(/[0-7]{3}/g).map((n) => parseInt(n, 8))));
+      else { const n = parseInt(long ?? longer ?? four, 16); if (n > 0x10ffff) return all; out = four ? String.fromCharCode(n) : String.fromCodePoint(n); }
+      return out.replace(/[\0\r\n]/g, ' ');      // the lines stay counted as they are in the file
+    }));
+    if (s === before) break;
+  }
+  return s;
+}
 /** Where `s` stands in a text by itself and not as a part of a longer name or path: [from, to] each. */
 function alone(text, s) {
   const out = [];
@@ -157,14 +190,19 @@ function look(where, given, isText = true, allowed = [], list = words, places = 
   granted += lookOnce(where, text, isText, allowed, list, free, inText);
   // All of it once more. What was told already is told once; leaving anything out here would leave a way through.
   // Granted is only what stands in the file letter for letter: those places are carried over, and what looks like them only now is a find.
-  let out = '', at = 0;
-  const still = [];
-  for (const [from, to] of free) if (from >= at) { out += asShown(text.slice(at, from)); still.push([out.length, out.length + to - from]); out += text.slice(from, to); at = to; }
-  out += asShown(text.slice(at));
-  const shown = same(out);
-  if (shown !== text) lookOnce(where, shown, isText, allowed, list, shown === out ? still.filter(([from, to]) => alone(out, out.slice(from, to)).some(([f]) => f === from)) : [], inText);
+  const had = new Set([text]);
+  for (const read of [asShown, (s) => opened(s, false), (s) => opened(s, true)]) {
+    let out = '', at = 0;
+    const still = [];
+    for (const [from, to] of free) if (from >= at) { out += read(text.slice(at, from)); still.push([out.length, out.length + to - from]); out += text.slice(from, to); at = to; }
+    out += read(text.slice(at));
+    const shown = same(out);
+    if (had.has(shown)) continue;
+    had.add(shown);
+    lookOnce(where, shown, isText, allowed, list, shown === out ? still.filter(([from, to]) => alone(out, out.slice(from, to)).some(([f]) => f === from)) : [], inText);
+  }
 }
-/** `free`: the places where a private word may stand. Gives how many did. `inText`: the pictures that stand in this text, see `picturesInText`. */
+/** `free`: the places where a private word may stand. Gives how many did. `inText`: the pictures that stand in this text, see `dataInText`. */
 function lookOnce(where, given, isText, allowed, list, free, inText = []) {
   const text = same(given), place = (i) => (isText ? `${where}:${text.slice(0, i).split('\n').length}` : where);
   for (const [what, re, fine] of PATTERNS) for (const m of text.matchAll(re)) if (!fine?.(m[0]) && !(what === MAIL && allowed.includes(m[0]))) say(place(m.index), what, 'Take it out, or write a made-up one (example.com)');
@@ -173,6 +211,13 @@ function lookOnce(where, given, isText, allowed, list, free, inText = []) {
   const letters = inText.length ? [...text.matchAll(DATA_PICTURE)].filter((m) => inText.some((p) => p.address === m[0])).map((m) => [m.index + m[0].length - m[2].length, m.index + m[0].length]) : [];
   for (const [n, re] of list) for (const m of text.matchAll(re)) { if (free.some(([from, to]) => m.index >= from && m.index + m[0].length <= to)) { fine += 1; continue; } if (m[0].length <= 4 && letters.some(([from, to]) => m.index >= from && m.index + m[0].length <= to)) continue; say(place(m.index), `private word, line ${n} of the list`, 'Say it another way'); break; }
   return fine;
+}
+/** Does anything stand in these bytes that is looked for everywhere, but for a word under five letters, in any way they can be read? */
+function speaks(bytes) {
+  const ways = [bytes.toString('latin1'), bytes.toString('utf8')];
+  for (const from of [0, 1]) { const half = Buffer.from(bytes.subarray(from, from + (bytes.length - from & ~1))); ways.push(half.toString('utf16le'), half.swap16().toString('utf16le')); }
+  return ways.flatMap((t) => [t, pieces(t)]).flatMap((t) => [t, asShown(t), opened(t, false), opened(t, true)]).map(same).some((t) => PATTERNS.some(([, re, fine]) => [...t.matchAll(re)].some((m) => !fine?.(m[0])))
+    || everywhere.some(([, re, short]) => !short && t.search(re) >= 0));
 }
 // Readable pieces only: between them random bytes would look like short words.
 const pieces = (s) => (s.match(/[\p{L}\p{M}\p{N}\p{P}\p{S} ]{4,}/gu) ?? []).join('\n');
@@ -369,12 +414,30 @@ function pointsOfPng(b) {
   return [];
 }
 const DATA_PICTURE = /data:image\/(webp|png|jpeg);base64,([A-Za-z0-9+/]+={0,2})/g;
-/** The pictures written into a text: `address`, all of it as it stands there, and their `bytes`. Only whole ones of the kind they name. */
-function picturesInText(text) {
-  return [...text.matchAll(DATA_PICTURE)].flatMap(([address, kind, letters]) => {
-    const bytes = Buffer.from(letters, 'base64');
-    return bytes.toString('base64') === letters && { webp: wholeWebp, png: wholePng, jpeg: wholeJpeg }[kind](bytes) ? [{ address, bytes }] : [];
-  });
+// A file as `orc publish --one-file` writes it into its page (cli/lib/onefile.mjs).
+const DATA_FILE = /<script type="text\/plain" data-file="([^"]*)"( data-packed)?>([A-Za-z0-9+/]+={0,2})(?=<\/script>)/g;
+/** What is written into a text in base64, pictures and the files of a one-file page: `address`, all of it as it stands there, and its `bytes`.
+ *  Of pictures only whole ones of the kind they name. Of a file also its `name`, and `packed` when it is a whole gzip file with nothing beside it. */
+function dataInText(text) {
+  const inside = (letters) => { const bytes = Buffer.from(letters, 'base64'); return bytes.toString('base64') === letters ? bytes : null; };
+  return [...[...text.matchAll(DATA_PICTURE)].flatMap(([address, kind, letters]) => {
+    const bytes = inside(letters);
+    return bytes && { webp: wholeWebp, png: wholePng, jpeg: wholeJpeg }[kind](bytes) ? [{ address, bytes, what: 'a picture' }] : [];
+  }), ...[...text.matchAll(DATA_FILE)].flatMap(({ 0: address, 1: name, 2: packed, 3: letters, index }) => {
+    const bytes = inside(letters);
+    return bytes ? [{ address, bytes, index, name: name.replace(/&quot;/g, '"').replace(/&amp;/g, '&'), packed: !!packed && packedOf(bytes).length > 0, what: 'a file' }] : [];
+  })];
+}
+/** Where a page has a file that `dataInText` didn't open, written another way than `orc publish` does: a browser may read it all the same. */
+function shutInPage(text, opened) {
+  const open = new Set(opened.map((p) => p.index));
+  return [...text.matchAll(/<script\b/gi)].filter((m) => {
+    if (open.has(m.index)) return false;
+    // To the first > and to the one outside of quotes: whichever a browser takes.
+    const near = text.slice(m.index, (text.indexOf('>', m.index) + 1 || text.length + 1) - 1), quoted = /<script\b(?:[^"'>]|"[^"]*"|'[^']*')*>/iy;
+    quoted.lastIndex = m.index;
+    return /data-file/i.test(near) || /data-file/i.test(quoted.exec(text)?.[0] ?? '');
+  }).map((m) => m.index);
 }
 /** One still picture and what belongs to its points, each part as long as it says, to the last byte. No camera data, notes or colour profile. */
 function wholeWebp(b) {
@@ -419,7 +482,7 @@ function wholeJpeg(b) {
   while (b[at + 1] !== 0xd9) at += b[at + 1] === 0xff ? 1 : 2 + b.readUInt16BE(at + 2);
   return at + 2 === b.length;
 }
-/** What a .glb has in its second part: `pictures`, whole files, and `numbers`, those corners, triangles and shape keys that can be nothing
+/** What a .glb has in its second part: `pictures`, whole files, and `numbers`, those corners, triangles, shape keys and turning bones that can be nothing
  *  else: [from, to] each. All other numbers are read like everything else. Null when the file isn't built as it has to be. */
 function modelOf(b) {
   const need = (ok) => { if (!ok) throw new Error('odd'); }, whole = (...n) => need(n.every((x) => Number.isInteger(x) && x >= 0));
@@ -463,13 +526,13 @@ function modelOf(b) {
       known.set(key, ok);
       return ok;
     };
-    // Who uses a piece of the second part, anywhere in the first one, and which numbers are used for anything else than a shape key.
+    // Who uses a piece of the second part, anywhere in the first one, and which numbers are used for anything else than a shape key. A number given as a text is one, too.
     const users = new Map(), elsewhere = new Set(), tried = new Set(), KEYS = ['POSITION', 'NORMAL'];
     JSON.stringify(j, (k, x) => {
-      if (k === 'bufferView') users.set(x, (users.get(x) ?? 0) + 1);
-      else if (['indices', 'input', 'output', 'inverseBindMatrices'].includes(k)) elsewhere.add(x);
-      else if (k === 'attributes') Object.values(x ?? {}).forEach((n) => elsewhere.add(n));
-      else if (k === 'targets' && Array.isArray(x)) for (const shape of x) for (const [name, n] of Object.entries(shape ?? {})) if (!KEYS.includes(name)) elsewhere.add(n);
+      if (k === 'bufferView') users.set(Number(x), (users.get(Number(x)) ?? 0) + 1);
+      else if (['indices', 'input', 'output', 'inverseBindMatrices'].includes(k)) elsewhere.add(Number(x));
+      else if (k === 'attributes') Object.values(x ?? {}).forEach((n) => elsewhere.add(Number(n)));
+      else if (k === 'targets' && Array.isArray(x)) for (const shape of x) for (const [name, n] of Object.entries(shape ?? {})) if (!KEYS.includes(name)) elsewhere.add(Number(n));
       return x;
     });
     const moved = (n, name, corners) => {
@@ -506,6 +569,36 @@ function modelOf(b) {
       // Three for each triangle, and each one a corner that is really there.
       if (sure && (p.mode ?? 4) === 4 && a.count % 3 === 0) numbers.push([at.from, at.to]);
     }
+    // How the bones turn in a movement: four numbers a step, and together as long as 1. Only those, in
+    // a piece that nobody else reads; how things move from place to place, grow and when they do so is read like everything else.
+    const used = new Map(), count = (n) => used.set(Number(n), (used.get(Number(n)) ?? 0) + 1), turns = new Map(), foreign = new Set();
+    JSON.stringify(j, (k, x) => {
+      if (['indices', 'input', 'output', 'inverseBindMatrices'].includes(k)) count(x);
+      else if (k === 'attributes') Object.values(x ?? {}).forEach(count);
+      else if (k === 'targets' && Array.isArray(x)) for (const shape of x) Object.values(shape ?? {}).forEach(count);
+      // What an extension or a remark means by a number, nobody knows here: it may be the number of these.
+      else if (k === 'extensions' || k === 'extras') JSON.stringify(x, (_, y) => { if (typeof y === 'number' || typeof y === 'string') foreign.add(Number(y)); return y; });
+      return x;
+    });
+    try {
+      for (const m of listOf(j.animations)) if (listOf(m.channels).every((c) => Number.isInteger(c.sampler))) listOf(m.samplers).forEach((s, i) => {
+        const by = listOf(m.channels).filter((c) => c.sampler === i);
+        if (!by.length || !by.every((c) => c.target.path === 'rotation' && c.target.extensions === undefined) || !['LINEAR', 'STEP', undefined].includes(s.interpolation)) return;
+        if (oneOf(j.accessors, s.input).count === oneOf(j.accessors, s.output).count) turns.set(s.output, (turns.get(s.output) ?? 0) + 1);
+      });
+    } catch { turns.clear(); }
+    for (const [n, times] of turns) try {
+      const a = oneOf(j.accessors, n), p = a.type === 'VEC4' && a.componentType === 5126 && used.get(n) === times && !foreign.has(n) && !foreign.has(a.bufferView) ? placeOf(a, 16, null) : null;
+      if (!p || users.get(a.bufferView) !== 1) continue;
+      const own = viewOf(a.bufferView);
+      if (!j.bufferViews.every((_, i) => { if (i === a.bufferView) return true; const v = viewOf(i); return v.to <= own.from || v.from >= own.to; })) continue;
+      let ok = true;
+      for (let i = p.from; ok && i < p.to; i += 16) { const v = [0, 4, 8, 12].map((k) => b.readFloatLE(i + k)); ok = v.every((x) => x === 0 || Math.abs(x) >= 1e-30) && Math.abs(Math.hypot(...v) - 1) < 0.01; }
+      // The shortest address fits into turns, and chance hardly writes one there. So nothing of that kind may stand in them, nor reach into them from beside them.
+      if (speaks(b.subarray(Math.max(0, p.from - 600), p.to + 600))) continue;
+      // Not the first and the last eight bytes: a short word may begin before them or end behind them.
+      if (ok && p.to - p.from > 16) numbers.push([p.from + 8, p.to - 8]);
+    } catch { /* read like everything else */ }
     need(!pictures.some(([a, z]) => spans.some(([from, to]) => from < z && a < to)));
     return { pictures, numbers };
   } catch { return null; }
@@ -543,10 +636,21 @@ function lookForWords(where, bytes) {
 // `name`: what the file is called without the endings of what was unpacked already.
 function lookIn(where, bytes, isText, deep = 0, allowed = [], name = where, places = undefined) {
   const asItCame = bytes;
+  // A browser shows such a page all the same, but here it is no text, and what stands in it wouldn't be opened.
+  if (!isText && /\.html?$/i.test(name) && bytes.includes(0)) say(where, 'a page with a zero byte in it', 'Write it as plain UTF-8');
   if (isText) {
-    const inText = picturesInText(bytes.toString('utf8'));
-    lookText(where, bytes, allowed, places, inText);
-    for (const p of inText) lookIn(`${where} (a picture in it)`, p.bytes, false, deep + 1, [], '');
+    const text = bytes.toString('utf8'), inText = dataInText(text);
+    lookText(where, bytes, allowed, places, inText.filter((p) => p.name === undefined));
+    for (const { what, bytes: b, name: called, packed } of inText) {
+      const inside = `${where} (${what} in it)`;
+      if (called === undefined || packed) lookIn(inside, b, false, deep + 1, [], '');
+      if (called === undefined) continue;
+      // And as the file that it is, by its name: a text as a text.
+      let file = b;
+      if (packed) try { file = zlib.gunzipSync(b, { maxOutputLength: UNPACKED }); } catch { continue; /* said above */ }
+      lookIn(`${inside} (unpacked)`, file, readAsText(called, file), deep + 1, [], called);
+    }
+    if (/\.html?$/i.test(name)) for (const at of shutInPage(text, inText)) say(`${where}:${text.slice(0, at).split('\n').length}`, 'a file in the page that the guard can\'t open', 'Let orc publish write it');
   } else {
     const whole = bytes, model = whole.toString('latin1', 0, 4) === 'glTF' ? modelOf(whole) : { pictures: [], numbers: [] };
     if (!model) say(where, 'a model that isn\'t built as a .glb has to be', 'Make it again');
@@ -594,6 +698,8 @@ function lookIn(where, bytes, isText, deep = 0, allowed = [], name = where, plac
 }
 
 const isText = (name, bytes) => (TEXT.has(path.extname(name)) || BARE.has(name)) && !bytes.includes(0);
+/** What is searched as a text: also a.JSON and a.htm, which `kind` still wants in the list like any file it doesn't know. */
+const readAsText = (name, bytes) => isText(name, bytes) || (/\.htm$/i.test(name) || TEXT.has(path.extname(name).toLowerCase())) && !bytes.includes(0);
 // The notices name a file by its whole path: `banana.png` says nothing about `a.png`.
 const noticed = (tree, name) => alone(tree.notices, name).length > 0;
 // `tree`: the list and the notices that go with this file.
@@ -611,7 +717,7 @@ function kind(name, mode, tree, where, bytes) {
 function file(name, bytes, mode, tree, where = name) {
   look(`name of ${where}`, name, false);
   if (!kind(name, mode, tree, where, bytes)) return;
-  const text = isText(name, bytes), entry = tree.known[name];
+  const text = readAsText(name, bytes), entry = tree.known[name];
   // Addresses that a licence wants kept, one by one in the list.
   const kept = name === LIST ? Object.values(tree.known).flatMap((e) => e?.addresses ?? []) : entry?.addresses;
   lookIn(where, bytes, text, 0, Array.isArray(kept) ? kept : [], where, name === 'README.md' ? oneLineOf(ownLines()) : undefined);
@@ -699,7 +805,7 @@ if (has('--message')) {
     look(`name of ${name}`, name, false, [], words, placesOf(grant.names.includes(name) ? { [name]: 1 } : {}));
     if (!e.isFile()) { say(name, 'a link, or no file at all', 'Put the file itself here'); continue; }
     const bytes = fs.readFileSync(f);
-    lookIn(name, bytes, isText(name, bytes), 0, ofLicences(name) ? kept : [], name, placesOf(Object.hasOwn(grant.texts, name) ? grant.texts[name] : {}));
+    lookIn(name, bytes, readAsText(name, bytes), 0, ofLicences(name) ? kept : [], name, placesOf(Object.hasOwn(grant.texts, name) ? grant.texts[name] : {}));
   }
   what = `${all.length} built files${has('--grant') ? `, ${granted} finds covered by the grant` : ''}`;
 } else if (has('--staged')) {
@@ -755,7 +861,9 @@ if (has('--message')) {
     for (const l of git('ls-tree', '-r', '-z', '--full-tree', c).toString().split('\0').filter(Boolean)) { const [, mode, blob, name] = /^(\d+) \w+ (\w+)\t([\s\S]*)$/.exec(l); seen.set(`${mode} ${blob} ${name} ${c}`, [c, name, blob, mode]); }
   }
   // What was clean before stays clean, as long as the guard, the words, the list and the notices say the same.
-  const memory = path.join(git('rev-parse', '--path-format=absolute', '--git-common-dir').toString().trim(), 'guard-clean'), sum = (...x) => crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex');
+  const memory = path.join(git('rev-parse', '--path-format=absolute', '--git-common-dir').toString().trim(), 'guard-clean');
+  // JSON writes a number that is too large, such as 1e999, as null. In the list that is a yes, and null is a no. With a letter before each text, none looks like such a number.
+  const sum = (...x) => crypto.createHash('sha256').update(JSON.stringify(x, (_, v) => (typeof v === 'string' ? `s${v}` : typeof v === 'number' && !Number.isFinite(v) ? `n${v}` : v))).digest('hex');
   const owner = maybe('rev-parse', '-q', '--verify', `${OWNER_WROTE}^{commit}`)?.toString().trim() === OWNER_WROTE ? git('show', '-s', '--format=%ae', OWNER_WROTE).toString().trim() : '';
   const rules = sum(fs.readFileSync(import.meta.filename, 'utf8'), list, ownLines(), owner), before = new Set((fs.existsSync(memory) ? fs.readFileSync(memory, 'utf8') : '').split('\n')), clean = new Set();
   /** Has GitHub's key signed this commit? Only as GitHub does it: one packet, RSA with SHA-256, and nothing in it that isn't signed, too. */
@@ -775,7 +883,8 @@ if (has('--message')) {
     last.writeUInt32BE(notes - 3, 2);
     return crypto.verify('sha256', Buffer.concat([Buffer.from(all.slice(0, sig.index) + all.slice(sig.index + sig[0].length), 'latin1'), b.subarray(3, notes), last]), crypto.createPublicKey({ key: Buffer.from(GITHUB_KEY, 'base64'), format: 'der', type: 'spki' }), Buffer.concat([Buffer.alloc(512 - number.length), number]));
   };
-  const todo = (key, look1) => { if (!before.has(key)) { const had = hits; look1(); if (hits !== had) return; } clean.add(key); };
+  // And what this run has just found clean isn't searched again for the next branch: the key holds all that a verdict depends on.
+  const todo = (key, look1) => { if (!before.has(key) && !clean.has(key)) { const had = hits; look1(); if (hits !== had) return; } clean.add(key); };
   const news = commits.filter((c) => !before.has(sum(rules, c))), raws = batch(news);
   for (const c of commits) todo(sum(rules, c), () => {
     // As Git keeps it: also a merged tag's words and the names of the authors.

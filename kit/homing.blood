@@ -103,7 +103,12 @@ priv fn towards_turn(from: Vec3, to: Vec3, limit: f32) -> Turn {
 
 /// Fuel and turn rate are seconds and radians per second. A lost target means straight flight.
 pub fn Missile.step(mut m: Missile, target_at: Option<Vec3>, solids: [Solid], radius: f32) -> Option<Hit> {
-    if !m.active { return .None }
+    if !m.active {
+        // one that has hit stands still, also between two steps
+        m.prev_at = m.at
+        m.prev_turn = m.turn
+        return .None
+    }
     m.prev_at = m.at
     m.prev_turn = m.turn
     m.fuel = positive_rate(m.fuel) - STEP

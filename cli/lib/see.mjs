@@ -13,6 +13,7 @@ import { badLines, loadPlay } from './play.mjs';
 import { build, findGame, onPage, short } from './project.mjs';
 import { noLink, options, stopped, tell } from './say.mjs';
 import { Stage } from './stage.mjs';
+import { Nothing, nothingHint, nothingIn, nothingInPictures } from './inview.mjs';
 import { byKind, unseenLines } from './unseen.mjs';
 import { webm } from './webm.mjs';
 import { formatMemoryLine, heaviestModels, weighModels } from './weight.mjs';
@@ -202,7 +203,7 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
     return true;
   };
   const take = async () => {
-    last = await stage.do('draw', wantInspect || target ? { inspect: true } : undefined);
+    last = await stage.do('draw', { inspect: Boolean(wantInspect || target), bare: Boolean(play) });
     if (!last) return null;
     // For --match only the settings of light and air are read; a game without them is told so in the answer.
     settings = target ? lookOf(last.inspect?.look, last.inspect?.lamps) : null;
@@ -311,6 +312,7 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
         }
         const empty = emptiness(last, look);
         if (empty) empties.push({ where: several ? short(game, to) : `the picture after ${step} steps`, ...empty });
+        else if (play && !eye && nothingIn(last.drawn.bare, last.drawn.things, last.numbers.state)) hints.push(nothingInPictures(several ? short(game, to) : `the picture after ${step} steps`, last.drawn.things.total, last.camera));
         looks.push({ file: short(game, to), step, seconds: round(step / STEPS), camera: last.camera, drawn: last.drawn, ...(wantInspect && { inspect: last.inspect ?? null }), ...(debugModes && { debug: debugModes }), look, numbers: last.numbers });
         // The game's numbers are the same for every camera.
         tellOf(to, look, undefined, i === eyes.length - 1);
@@ -435,7 +437,7 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
       [step, over] = [0, false];
     }
     // The first one is the beginning and the last one the very end.
-    const stops = count ? [...new Set(Array.from({ length: count }, (_, i) => Math.round(begin + i * (whole - begin) / (count - 1))))] : null, blank = [];
+    const stops = count ? [...new Set(Array.from({ length: count }, (_, i) => Math.round(begin + i * (whole - begin) / (count - 1))))] : null, blank = [], nothing = new Nothing(), bare = [];
     /** Takes them all. It gives an answer only when something went wrong. Once it is cut off, it writes and says nothing more. */
     const shoot = async () => {
       if (!await go(0)) return finish();      // files come before the first picture too
@@ -447,6 +449,7 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
         if (!png) return finish();
         // A film's pictures are too many to look at each one's colours; whether anything was drawn is known of all.
         if (count || !last.drawn.draws) { const e = emptiness(last, count ? await stage.colours(plain ? png : await stage.bare()) : { colours: 1, most: '' }); if (e) blank.push({ step, ...e }); }
+        if (play && !eye) { const empty = nothingIn(last.drawn.bare, last.drawn.things, last.numbers.state); nothing.at(step, empty, last.drawn.things, () => last.camera); if (empty) bare.push(last); }
         const parts = reel ? await reel.add(png) : [];
         if (halted) return null;
         coded.push(...parts);
@@ -522,6 +525,8 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
     if (early) return early;
     if (expected) judged = expected;
     if (blank.length) empties.push({ where: `${blank.length} of the pictures, first after ${blank[0].step} steps`, what: blank[0].what, fix: blank[0].fix });
+    // a film shows how long it is, and a strip has only single moments
+    else if (film) { const hint = nothingHint(short(game, file), nothing.told()); if (hint) hints.push(hint); } else if (bare.length) hints.push(nothingInPictures(short(game, file), bare[0].drawn.things.total, bare[0].camera, bare.length, taken.length));
     if (reel) taken.length = coded.length;
     else fs.writeFileSync(file, await stage.sheet(taken, { width, height, columns: Math.min(taken.length, Math.ceil(Math.sqrt(taken.length))) }));
   }

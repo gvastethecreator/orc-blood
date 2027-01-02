@@ -1,0 +1,358 @@
+/// Maren: a beekeeper in a straw hat, a linen smock, long gloves and rubber boots. In a talk her veil is thrown back: rolled up over the brim, and hanging
+/// down behind. `orc make person` makes `assets/person.glb` of it.
+namespace models
+
+@derive(Copy)
+pub struct Person {}
+
+/// Half of the outline of the smock, from its hem up: (radius, height). It is flatter from front to back, see `smock`.
+priv const SMOCK: [(f32, f32); 11] = [(0.0, 0.60), (0.242, 0.60), (0.239, 0.66), (0.220, 0.84), (0.203, 1.0), (0.207, 1.06), (0.222, 1.18), (0.232, 1.29), (0.212, 1.38), (0.12, 1.455), (0.0, 1.47)]
+/// Hat and veil: the veil falls from the brim behind her and lies on the shoulders.
+priv const VEIL: [(f32, f32); 9] = [(0.0, 1.405), (0.140, 1.405), (0.174, 1.43), (0.180, 1.48), (0.164, 1.57), (0.158, 1.65), (0.174, 1.712), (0.10, 1.735), (0.0, 1.735)]
+priv const HAT: [(f32, f32); 12] = [(0.0, 1.715), (0.19, 1.706), (0.276, 1.678), (0.283, 1.689), (0.20, 1.726), (0.122, 1.738), (0.116, 1.775), (0.104, 1.822), (0.078, 1.852), (0.045, 1.864), (0.02, 1.866), (0.0, 1.866)]
+
+priv const SHOULDER: carve.V3 = carve.V3 { x: 0.205, y: 1.375, z: 0.0 }
+priv const ELBOW: carve.V3 = carve.V3 { x: 0.300, y: 1.120, z: -0.035 }
+priv const WRIST: carve.V3 = carve.V3 { x: 0.345, y: 0.880, z: 0.045 }
+
+/// The arms are carved 32 degrees out from the body, so that sleeve and smock are never one piece of cloth; `orc make` lets them hang. All of an arm is
+/// measured as if it hung: this takes a place beside the body there.
+priv fn hanging(q: carve.V3) -> carve.V3 {
+    let (x, y) = (q.x - SHOULDER.x, q.y - SHOULDER.y)
+    carve.at3(SHOULDER.x + 0.848 * x + 0.530 * y, SHOULDER.y - 0.530 * x + 0.848 * y, q.z)
+}
+priv fn side_of(p: carve.V3) -> carve.V3 { carve.at3(p.x.abs(), p.y, p.z) }
+
+priv fn smock(p: carve.V3) -> f32 {
+    let around = std.f32.atan2(p.z, p.x)
+    // folds hang from the belt down, and are drawn together above it
+    let hangs = carve.ramp(1.0, 0.72, p.y)
+    let fold = 0.011 * hangs * ((around * 9.0).sin() + 0.5 * (around * 5.0 + 0.7).sin())
+    let blouse = 0.007 * carve.ramp(0.02, 0.09, p.y - 1.0) * carve.ramp(1.25, 1.1, p.y) * (around * 14.0 + 0.4).sin()
+    let d = carve.sdf_lathe(carve.at3(p.x, p.y, p.z * 1.36), SMOCK) * 0.72 - 0.008 - fold - blouse
+    // open below, so that the legs stand in it
+    let inside = carve.sdf_ellipsoid(p.sub(carve.at3(0.0, 0.59, 0.0)), carve.at3(0.206, 0.10, 0.142))
+    let belt = carve.sdf_torus(carve.at3(p.x, (p.y - 1.012) * 0.55, p.z * 1.30), 0.203, 0.0125)
+    let buckle = carve.sdf_round_box(p.sub(carve.at3(0.0, 1.012, 0.166)), carve.at3(0.028, 0.024, 0.011), 0.006)
+    let pocket = carve.sdf_round_box(p.sub(carve.at3(0.105, 1.235, 0.135)), carve.at3(0.052, 0.058, 0.040), 0.010)
+    carve.low(carve.low(carve.sdf_smax_cubic(d, -inside, 0.012), carve.low(belt, buckle)), carve.high(pocket, d - 0.009))
+}
+/// The bare face: skull, jaw and neck, then the nose, the brows' ridge, the cheeks and the hollows in which the eyes lie. Brows, eyes and mouth are painted.
+priv fn face(p: carve.V3) -> f32 {
+    let q = side_of(p)
+    let skull = carve.sdf_ellipsoid(p.sub(carve.at3(0.0, 1.612, 0.004)), carve.at3(0.083, 0.112, 0.098))
+    let jaw = carve.sdf_ellipsoid(p.sub(carve.at3(0.0, 1.546, 0.030)), carve.at3(0.058, 0.074, 0.070))
+    let d = carve.sdf_smin_cubic(skull, jaw, 0.035)
+    d = carve.sdf_smin_cubic(d, carve.sdf_ellipsoid(q.sub(carve.at3(0.038, 1.574, 0.066)), carve.at3(0.024, 0.021, 0.024)), 0.022)
+    d = carve.sdf_smin_cubic(d, carve.sdf_capsule(q, carve.at3(0.012, 1.632, 0.092), carve.at3(0.050, 1.629, 0.070), 0.010), 0.016)
+    d = carve.sdf_smax_cubic(d, -carve.sdf_ellipsoid(q.sub(carve.at3(0.031, 1.607, 0.109)), carve.at3(0.021, 0.013, 0.017)), 0.014)
+    let nose = carve.sdf_smin_cubic(carve.sdf_capsule(p, carve.at3(0.0, 1.618, 0.096), carve.at3(0.0, 1.572, 0.116), 0.0105), carve.sdf_ellipsoid(q.sub(carve.at3(0.010, 1.566, 0.108)), carve.at3(0.011, 0.009, 0.013)), 0.010)
+    d = carve.sdf_smin_cubic(d, nose, 0.012)
+    d = carve.sdf_smin_cubic(d, carve.sdf_ellipsoid(p.sub(carve.at3(0.0, 1.524, 0.089)), carve.at3(0.026, 0.013, 0.014)), 0.014)
+    d = carve.sdf_smin_cubic(d, carve.sdf_ellipsoid(p.sub(carve.at3(0.0, 1.490, 0.076)), carve.at3(0.019, 0.014, 0.014)), 0.020)
+    carve.low(d, carve.sdf_capsule(p, carve.at3(0.0, 1.40, -0.012), carve.at3(0.0, 1.54, 0.0), 0.054))
+}
+/// Grey, drawn back under the hat.
+priv fn hair(p: carve.V3) -> f32 {
+    let cap = carve.sdf_ellipsoid(p.sub(carve.at3(0.0, 1.618, -0.012)), carve.at3(0.094, 0.120, 0.104))
+    let strands = 0.0016 * (p.z * 420.0 + p.y * 130.0).sin()
+    // off the face, and lower before the ear
+    carve.high(cap - strands, p.z - 0.044 - 0.9 * carve.high(p.y - 1.655, 0.0) - 0.10 * (p.y - 1.60))
+}
+priv fn veil(p: carve.V3) -> f32 {
+    let around = std.f32.atan2(p.z, p.x)
+    let gathers = 0.0045 * carve.ramp(1.70, 1.50, p.y) * (around * 15.0).sin()
+    // open in front, and the further out, the further back
+    carve.high(carve.sdf_lathe(p, VEIL) - 0.006 - gathers, 0.8 * (p.z - 0.004 + 0.45 * carve.high(p.x.abs() - 0.085, 0.0)))
+}
+/// The hat is pushed back, so that light falls on her face: a place as it would be with the hat straight on her head.
+priv fn straight(p: carve.V3) -> carve.V3 {
+    let (y, z) = (p.y - 1.72, p.z)
+    carve.at3(p.x, 1.72 + 0.979 * y - 0.204 * z, 0.204 * y + 0.979 * z)
+}
+/// Takes a place as `straight` gives it.
+priv fn rolled(p: carve.V3) -> f32 {
+    let around = std.f32.atan2(p.z, p.x)
+    carve.sdf_torus(carve.at3(p.x, p.y - 1.752, p.z), 0.146, 0.0155) * 0.9 - 0.0025 * (around * 17.0 + p.y * 160.0).sin()
+}
+priv fn head(p: carve.V3) -> f32 {
+    let s = straight(p)
+    let around = std.f32.atan2(s.z, s.x)
+    // the brim dips a little before and behind
+    let dips = 0.018 * carve.ramp(0.14, 0.28, (s.x * s.x + s.z * s.z).sqrt()) * (around * 2.0).cos()
+    let hat = carve.sdf_lathe(carve.at3(s.x, s.y - dips, s.z), HAT) * 0.9 - 0.006
+    let band = carve.sdf_torus(carve.at3(s.x, (s.y - 1.757) * 0.5, s.z), 0.118, 0.0105)
+    carve.low(carve.low(carve.low(hat, band), rolled(s)), carve.low(veil(p), carve.low(face(p), hair(p))))
+}
+/// It is tied over the smock and stays there when she turns her head, so it is no part of `head`.
+priv fn scarf(p: carve.V3) -> f32 {
+    let around = std.f32.atan2(p.z, p.x)
+    let ring = carve.sdf_torus(carve.at3(p.x, p.y - 1.446 + 0.006 * (around * 3.0).sin(), p.z * 1.08), 0.100, 0.026)
+    let knot = carve.sdf_ellipsoid(p.sub(carve.at3(0.040, 1.428, 0.128)), carve.at3(0.032, 0.026, 0.024))
+    let end = carve.sdf_capsule(p, carve.at3(0.046, 1.415, 0.140), carve.at3(0.066, 1.315, 0.180), 0.015)
+    carve.low(ring, carve.sdf_smin_cubic(knot, end, 0.015))
+}
+priv fn arm(beside: carve.V3) -> f32 {
+    let q = hanging(beside)
+    // the sleeve is wide and ends in the glove's long cuff
+    let wrinkle = 0.0045 * ((q.y + q.z * 0.5) * 95.0).sin() * carve.ramp(0.13, 0.05, (q.y - 1.12).abs())
+    let upper = carve.sdf_capsule(q, SHOULDER, ELBOW, 0.068)
+    let lower = carve.sdf_capsule(q, ELBOW, WRIST, 0.055)
+    let sleeve = carve.sdf_smin_cubic(upper, lower, 0.03) - wrinkle
+    let cuff = carve.sdf_cylinder(q, carve.at3(0.318, 1.025, -0.004), carve.at3(0.338, 0.915, 0.034), 0.063) - 0.006
+    carve.low(carve.low(sleeve, cuff), hand(q))
+}
+/// Measured from the middle of the palm, and turned with its back half to the front, as hands hang: from ahead one sees all the fingers.
+priv fn hand(q: carve.V3) -> f32 {
+    let (x, y, z) = (q.x - 0.352, q.y - 0.822, q.z - 0.062)
+    let h = carve.at3(0.68 * x + 0.73 * z, y, -0.73 * x + 0.68 * z)
+    let d = carve.sdf_ellipsoid(h, carve.at3(0.031, 0.056, 0.050))
+    for (k, long) in [(0.0f32, 0.070f32), (1.0, 0.080), (2.0, 0.074), (3.0, 0.058)] {
+        let root = carve.at3(0.004, -0.032 + 0.003 * k, 0.038 - 0.0250 * k)
+        let knuckle = root.add(carve.at3(0.002, -0.55 * long, 0.004 - 0.003 * k))
+        let finger = carve.low(carve.sdf_capsule(h, root, knuckle, 0.0125), carve.sdf_capsule(h, knuckle, knuckle.add(carve.at3(-0.014, -0.45 * long, 0.002 - 0.002 * k)), 0.0115))
+        d = carve.sdf_smin_cubic(d, finger, 0.006)
+    }
+    let thumb = carve.low(carve.sdf_capsule(h, carve.at3(-0.010, 0.018, 0.034), carve.at3(-0.024, -0.018, 0.066), 0.0145), carve.sdf_capsule(h, carve.at3(-0.024, -0.018, 0.066), carve.at3(-0.026, -0.048, 0.074), 0.0125))
+    carve.sdf_smin_cubic(d, thumb, 0.010)
+}
+priv fn leg(q: carve.V3) -> f32 {
+    let trouser = carve.sdf_capsule(q, carve.at3(0.098, 0.80, 0.0), carve.at3(0.105, 0.40, 0.012), 0.078)
+    let shaft = carve.sdf_cylinder(q, carve.at3(0.105, 0.43, 0.010), carve.at3(0.107, 0.10, -0.020), 0.070) - 0.008
+    let rim = carve.sdf_torus(q.sub(carve.at3(0.105, 0.428, 0.010)), 0.074, 0.011)
+    let foot = carve.sdf_ellipsoid(q.sub(carve.at3(0.110, 0.055, 0.052)), carve.at3(0.058, 0.062, 0.135))
+    let sole = carve.sdf_round_box(q.sub(carve.at3(0.110, 0.016, 0.045)), carve.at3(0.056, 0.016, 0.140), 0.014)
+    let boot = carve.low(carve.sdf_smin_cubic(shaft, carve.high(foot, 0.004 - q.y), 0.035), sole)
+    carve.low(trouser, carve.low(boot, rim))
+}
+
+/// How much of a soft spot is here, the same on both sides of the face.
+priv fn spot(p: carve.V3, x: f32, y: f32, wide: f32, high: f32) -> f32 {
+    let (a, b) = ((p.x.abs() - x) / wide, (p.y - y) / high)
+    carve.ramp(1.0, 0.25, (a * a + b * b).sqrt())
+}
+/// How much of a line from one place in the face to another is here.
+priv fn stroke(p: carve.V3, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32) -> f32 {
+    let (x, y, dx, dy) = (p.x.abs() - x0, p.y - y0, x1 - x0, y1 - y0)
+    let k = carve.held((x * dx + y * dy) / (dx * dx + dy * dy), 0.0, 1.0)
+    let (a, b) = (x - k * dx, y - k * dy)
+    carve.ramp(thick, 0.4 * thick, (a * a + b * b).sqrt())
+}
+/// A woman of 58 who is outdoors all day: red on nose and cheeks, folds beside eyes and mouth, grey brows, eyes half in the shade of their lids.
+priv fn complexion(p: carve.V3) -> carve.V3 {
+    let c = carve.blend(carve.V3.srgb(240u8, 190u8, 160u8), carve.V3.srgb(224u8, 136u8, 110u8), 0.5 * spot(p, 0.040, 1.570, 0.030, 0.024) + 0.45 * spot(p, 0.0, 1.570, 0.018, 0.018))
+    let folds = carve.high(carve.high(stroke(p, 0.019, 1.560, 0.033, 1.522, 0.0032), stroke(p, 0.054, 1.606, 0.068, 1.615, 0.0022)), carve.high(stroke(p, 0.054, 1.602, 0.068, 1.599, 0.0022), stroke(p, 0.018, 1.590, 0.040, 1.586, 0.0028)))
+    c = carve.blend(c, carve.V3.srgb(160u8, 98u8, 76u8), 0.55 * folds)
+    // the chin gets the sun under the brim, so it is a little darker, and the throat more so
+    c = c.mul(1.0 - 0.30 * carve.ramp(1.512, 1.492, p.y) - 0.25 * carve.ramp(1.480, 1.465, p.y))
+    // the hollow round the eye
+    c = carve.blend(c, carve.V3.srgb(176u8, 118u8, 98u8), 0.5 * spot(p, 0.031, 1.608, 0.027, 0.018))
+    c = carve.blend(c, carve.V3.srgb(112u8, 98u8, 86u8), 0.9 * carve.high(stroke(p, 0.016, 1.6265, 0.034, 1.6315, 0.0040), stroke(p, 0.034, 1.6315, 0.051, 1.6250, 0.0030)))
+    c = carve.blend(c, carve.V3.srgb(206u8, 100u8, 94u8), 0.85 * carve.high(spot(p, 0.0, 1.5275, 0.027, 0.0065), spot(p, 0.0, 1.5170, 0.023, 0.0070)))
+    c = carve.blend(c, carve.V3.srgb(74u8, 34u8, 30u8), 0.9 * carve.high(stroke(p, 0.0, 1.5225, 0.018, 1.5232, 0.0022), stroke(p, 0.018, 1.5232, 0.025, 1.5255, 0.0020)))
+    let (x, y) = (p.x.abs() - 0.031, p.y - 1.6065)
+    // the lids as two arcs, the upper one higher
+    let (upper, lower) = (0.0068 * (1.0 - (x / 0.0155) * (x / 0.0155)), -0.0046 * (1.0 - (x / 0.0155) * (x / 0.0155)))
+    if x.abs() < 0.0155 && y < upper && y > lower {
+        let iris = (x * x + (y - 0.0010) * (y - 0.0010)).sqrt()
+        c = if iris < 0.0026 { carve.V3.srgb(18u8, 14u8, 12u8) } else if iris < 0.0062 { carve.V3.srgb(88u8, 108u8, 92u8) } else { carve.V3.srgb(246u8, 240u8, 230u8) }
+        // in the shade of the lid
+        c = c.mul(0.55 + 0.45 * carve.ramp(0.0, 0.0045, upper - y))
+    } else if x.abs() < 0.0175 && (y - upper).abs() < 0.0024 { c = carve.V3.srgb(58u8, 38u8, 32u8) }
+    c
+}
+
+/// How she stands when she does nothing: her weight on the left leg, the other foot a little out, hip and shoulders against each other. The arms hang off the
+/// smock, which would swallow her gloves, and not alike: the right one further out and more bent.
+priv fn easy() -> Vec<carve.Do> {
+    [
+        .Body(0.026, -0.010, 0.0), .Turn("hips", 0.0, 4.0, 3.0), .Turn("chest", 1.0, -6.0, -6.0), .Turn("head", 2.0, 2.0, 3.0), .Put("leg.R", (-0.126, 0.02, 0.138)),
+        .Turn("arm.L.upper", 0.0, 0.0, 7.0), .Turn("arm.R.upper", 4.0, 0.0, -13.0), .Turn("arm.L.lower", -10.0, 0.0, 0.0), .Turn("arm.R.lower", -38.0, 0.0, 0.0),
+    ]
+}
+/// The same in the middle or at the end of a movement: first all as at the beginning, then the arms.
+priv fn rests() -> Vec<carve.Do> { joined([.Stand], easy()) }
+priv fn joined(first: Vec<carve.Do>, then: Vec<carve.Do>) -> Vec<carve.Do> {
+    let all = first.clone()
+    for d in then { all.push(d.clone()) }
+    all
+}
+
+impl carve.Shape for Person {
+    fn room(f: Self) -> (carve.V3, carve.V3) { (carve.at3(-0.78, -0.03, -0.34), carve.at3(0.78, 1.93, 0.34)) }
+    fn grain(f: Self) -> f32 { 0.0065 }
+    fn body(f: Self, p: carve.V3) -> f32 {
+        let q = side_of(p)
+        carve.low(carve.low(smock(p), carve.low(head(p), scarf(p))), carve.low(arm(q), leg(q)))
+    }
+    fn zone(f: Self, p: carve.V3) -> u32 {
+        let q = side_of(p)
+        let (s, h, a, l) = (smock(p), head(p), arm(q), leg(q))
+        if scarf(p) < carve.low(s, carve.low(h, a)) { return 0 }
+        if h <= s && h <= a && p.y > 1.27 { return 1 }
+        if a < s && a < l { return 3 }
+        if l < s && p.y < 0.80 { return 2 }
+        0
+    }
+    fn dist(f: Self, p: carve.V3) -> f32 {
+        // the cloth's weave and its small creases, and the straw in rings
+        let creases = carve.Noise { seed: 21 }.perlin3(p.x * 34.0, p.y * 17.0, p.z * 34.0).value
+        let weave = carve.Noise { seed: 22 }.perlin3(p.x * 210.0, p.y * 210.0, p.z * 210.0).value
+        let s = straight(p)
+        let out = (s.x * s.x + s.z * s.z).sqrt()
+        let straw = if s.y > 1.725 || (s.y > 1.655 && out > 0.186) { 0.0011 * ((out + s.y) * 640.0).sin() } else { 0.0 }
+        // the face has neither weave nor creases, only its lids and lips
+        if p.z > 0.03 && p.y > 1.46 && p.y < 1.67 && face(p) < 0.01 {
+            return f.body(p) - 0.0016 * stroke(p, 0.018, 1.6130, 0.045, 1.6125, 0.0050) - 0.0012 * spot(p, 0.0, 1.5175, 0.022, 0.0070) + 0.0014 * stroke(p, 0.0, 1.5225, 0.024, 1.5245, 0.0026) + 0.0010 * stroke(p, 0.019, 1.560, 0.033, 1.522, 0.0040)
+        }
+        f.body(p) + 0.0011 * creases + 0.0003 * weave + straw
+    }
+    fn finer(f: Self, p: carve.V3) -> f32 {
+        let h = hanging(side_of(p))
+        if h.y < 0.90 && h.x > 0.27 && p.y > 0.75 { 1.9 } else if p.y > 1.46 && p.y < 1.66 && p.z > 0.045 && p.x.abs() < 0.08 { 4.0 } else if p.y > 1.42 { 1.4 } else { 1.0 }
+    }
+    fn paint(f: Self, at: carve.Place) -> carve.Paint {
+        let (p, z, q) = (at.p, f.zone(at.p), side_of(at.p))
+        let s = straight(p)
+        let out = (s.x * s.x + s.z * s.z).sqrt()
+        let around = std.f32.atan2(p.z, p.x)
+        let linen = carve.V3.srgb(205u8, 196u8, 172u8)
+        // much darker than the smock, so that a hand before it is seen as a hand
+        let leather = carve.V3.srgb(112u8, 66u8, 34u8)
+        let (c, rough) = (linen, 0.92f32)
+        if z == 1 {
+            let (bare, grey, net, roll) = (face(p), hair(p), veil(p), rolled(s))
+            let gauze = carve.blend(carve.V3.srgb(112u8, 114u8, 102u8), carve.V3.srgb(74u8, 76u8, 69u8), carve.held((around * 150.0).sin() * (p.y * 820.0).sin() * 0.5 + 0.5, 0.0, 1.0))
+            let least = carve.low(carve.low(bare, grey), carve.low(net, roll))
+            if least == bare && bare < 0.008 && s.y < 1.72 {
+                return carve.Paint { color: complexion(p).mul((0.90 + 0.10 * at.open) * (0.94 + 0.12 * carve.layers(p.mul(40.0), 33u32, 3u32))), rough: 0.62 }
+            } else if least == grey && grey < 0.008 && s.y < 1.71 {
+                c = carve.blend(carve.V3.srgb(142u8, 134u8, 124u8), carve.V3.srgb(214u8, 207u8, 196u8), 0.5 + 0.5 * (p.z * 420.0 + p.y * 130.0).sin())
+                rough = 0.7
+            } else if roll < 0.004 && roll <= net {
+                c = gauze
+                rough = 0.95
+            } else if (s.y - 1.757).abs() < 0.024 && out < 0.137 && s.y > 1.735 {
+                c = carve.V3.srgb(74u8, 52u8, 38u8)
+            } else if s.y > 1.725 || (s.y > 1.655 && out > 0.186) {
+                let ring = 0.5 + 0.5 * ((out + s.y) * 640.0).sin()
+                c = carve.blend(carve.V3.srgb(170u8, 128u8, 66u8), carve.V3.srgb(222u8, 186u8, 116u8), ring)
+                rough = 0.8
+            } else {
+                c = gauze
+                rough = 0.95
+            }
+        } else if z == 3 {
+            let h = hanging(q)
+            if h.y < 1.035 && carve.sdf_cylinder(h, carve.at3(0.316, 1.030, -0.006), carve.at3(0.350, 0.70, 0.10), 0.082) < 0.0 { c = leather ; rough = 0.62 }
+        } else if z == 2 {
+            if q.y < 0.446 { c = carve.V3.srgb(46u8, 66u8, 46u8) ; rough = 0.42 } else { c = carve.V3.srgb(92u8, 82u8, 66u8) }
+            if q.y < 0.03 { c = carve.V3.srgb(58u8, 44u8, 32u8) ; rough = 0.8 }
+        } else if scarf(p) < smock(p) {
+            // small white dots on ochre
+            let dots = (around * 22.0).sin() * ((p.y - 1.44) * 260.0).sin()
+            c = if dots > 0.72 { carve.V3.srgb(236u8, 222u8, 190u8) } else { carve.V3.srgb(186u8, 104u8, 34u8) }
+        } else if (p.y - 1.012).abs() < 0.026 {
+            c = if p.x.abs() < 0.03 && p.z > 0.12 { carve.V3.srgb(196u8, 152u8, 78u8) } else { carve.V3.srgb(96u8, 60u8, 34u8) }
+            rough = 0.6
+        } else if p.z > 0.0 && p.x.abs() < 0.004 && p.y > 1.04 && p.y < 1.40 {
+            // the row where it is buttoned
+            c = linen.mul(0.6)
+        }
+        let patches = carve.layers(p.mul(6.0), 31u32, 4u32)
+        let dirt = carve.held((1.0 - at.open) * 0.75 + 0.35 * patches * carve.ramp(1.1, 0.5, p.y) + 0.35 * carve.ramp(0.30, 0.02, p.y), 0.0, 0.8)
+        let worn = carve.held(at.edge * 0.6, 0.0, 0.35)
+        let aged = carve.blend(carve.blend(c, carve.V3.srgb(70u8, 54u8, 36u8), dirt * 0.8), c.mul(1.25), worn)
+        carve.Paint { color: aged.mul(0.92 + 0.16 * patches), rough }
+    }
+    fn figure(f: Self) -> Option<carve.Figure> {
+        .Some(carve.Figure {
+            lines: [
+                carve.Line { name: "back", does: .Back, points: [(0.0, 0.88, 0.0), (0.0, 1.08, 0.0), (0.0, 1.32, 0.0)], thick: 0.15 },
+                carve.Line { name: "neck", does: .Neck, points: [(0.0, 1.43, 0.0), (0.0, 1.53, 0.0), (0.0, 1.78, 0.0)], thick: 0.07, zone: 1 },
+                carve.Line { name: "arm", does: .Arm, both: true, points: [(0.205, 1.375, 0.0), (0.421, 1.209, -0.035), (0.586, 1.029, 0.045), (0.665, 0.913, 0.09)], thick: 0.06, zone: 3 },
+                carve.Line { name: "leg", does: .Leg, both: true, points: [(0.098, 0.84, 0.0), (0.105, 0.46, 0.014), (0.107, 0.075, -0.030), (0.110, 0.02, 0.115)], thick: 0.07, zone: 2 },
+            ]
+            moves: [
+                // a breath: up, held a little, and the shoulders come down
+                .Act("Idle", 3.8, [
+                    carve.Key { at: 0.0, does: easy() },
+                    carve.Key { at: 1.30, does: [.Late("head", 0.10), .Body(0.030, 0.004, -0.008), .Turn("chest", -6.0, -5.0, -5.0), .Turn("head", -3.0, 4.0, 2.0)] },
+                    carve.Key { at: 2.50, does: [.Body(0.038, -0.022, 0.006), .Turn("chest", 5.0, -6.0, -6.0), .Turn("head", 4.0, 0.0, 5.0)] },
+                    carve.Key { at: 3.65, does: rests() },
+                ]),
+                // she leans to one side and opens that hand, then shrugs with both, and the whole body goes along, the head a little late. Each of these
+                // acts begins and ends as she rests, so that no hand jumps and it can go round
+                .Act("Talk", 4.4, [
+                    carve.Key { at: 0.0, does: easy() },
+                    carve.Key { at: 0.70, does: [.Late("head", 0.12), .Body(-0.030, -0.012, 0.015), .Turn("chest", 6.0, -12.0, 3.0), .Turn("head", 9.0, -4.0, 6.0), .Put("arm.R", (-0.31, 1.09, 0.30))] },
+                    carve.Key { at: 1.45, does: [.Body(-0.020, -0.004, 0.0), .Turn("chest", 1.0, -5.0, 1.0), .Turn("head", -4.0, 6.0, 2.0), .Put("arm.R", (-0.40, 1.15, 0.25))] },
+                    carve.Key { at: 2.30, does: [.Body(0.028, -0.012, 0.010), .Turn("chest", 5.0, 9.0, -3.0), .Turn("head", 8.0, 2.0, -7.0), .Put("arm.R", (-0.28, 1.05, 0.31)), .Put("arm.L", (0.30, 1.07, 0.31))] },
+                    carve.Key { at: 3.10, does: [.Body(0.012, 0.0, -0.008), .Turn("chest", -3.0, 3.0, 0.0), .Turn("head", 2.0, -5.0, -3.0), .Put("arm.R", (-0.40, 1.10, 0.24)), .Put("arm.L", (0.41, 1.12, 0.24))] },
+                    carve.Key { at: 4.25, does: rests() },
+                ]),
+                // she stops, looks up into the tree, and a hand opens towards it. It stays below the shoulder: higher, the sleeve tears from the smock
+                .Act("Point", 5.2, [
+                    carve.Key { at: 0.0, does: easy() },
+                    carve.Key { at: 0.60, does: [.Late("head", 0.05), .Body(-0.020, -0.006, 0.0), .Turn("chest", -2.0, 6.0, 0.0), .Turn("head", -9.0, 18.0, 4.0)] },
+                    carve.Key { at: 1.40, does: [.Body(-0.048, 0.004, -0.012), .Turn("chest", -6.0, 10.0, 4.0), .Turn("head", -22.0, 24.0, 6.0), .Put("arm.L", (0.29, 1.17, 0.33))] },
+                    carve.Key { at: 2.60, does: [.Body(-0.042, 0.0, -0.010), .Put("arm.L", (0.32, 1.21, 0.32)), .Turn("head", -19.0, 20.0, 4.0)] },
+                    carve.Key { at: 3.60, does: [.Body(0.012, -0.010, 0.012), .Turn("chest", 5.0, -3.0, 0.0), .Turn("head", 8.0, -4.0, 0.0), .Put("arm.L", (0.36, 1.10, 0.27))] },
+                    carve.Key { at: 5.05, does: rests() },
+                ]),
+                // the loss: head and shoulders go down, she shakes her head over it, and only then looks up again. The arms hang
+                .Act("Grieve", 5.2, [
+                    carve.Key { at: 0.0, does: easy() },
+                    carve.Key { at: 1.00, does: [.Late("head", 0.12), .Body(0.022, -0.022, 0.006), .Turn("chest", 10.0, -3.0, -4.0), .Turn("head", 15.0, -6.0, 7.0)] },
+                    carve.Key { at: 1.80, does: [.Turn("head", 16.0, 10.0, 8.0)] },
+                    carve.Key { at: 2.60, does: [.Body(0.018, -0.026, 0.006), .Turn("head", 17.0, -12.0, 8.0)] },
+                    carve.Key { at: 3.70, does: [.Body(0.026, -0.016, 0.006), .Turn("chest", 4.0, -4.0, -5.0), .Turn("head", 2.0, 2.0, 4.0)] },
+                    carve.Key { at: 5.05, does: rests() },
+                ]),
+                // the bees: the boots stay where they are. She sees them high up on her right, and head, a little of the chest and a low hand follow them down
+                // towards their hive. Then she looks at the player again, the shoulders come down and the worry goes
+                .Act("Ease", 7.0, [
+                    carve.Key { at: 0.0, does: easy() },
+                    carve.Key { at: 0.70, does: [.Late("chest", 0.15), .Body(0.018, -0.008, 0.0), .Turn("chest", -3.0, -12.0, -3.0), .Turn("head", -16.0, -38.0, 2.0)] },
+                    carve.Key { at: 1.50, does: [.Body(0.010, -0.008, 0.0), .Turn("chest", -2.0, -15.0, -2.0), .Turn("head", -13.0, -44.0, 2.0), .Put("arm.R", (-0.48, 1.13, 0.20))] },
+                    carve.Key { at: 2.90, does: [.Body(0.006, -0.012, 0.0), .Turn("chest", 2.0, -18.0, -1.0), .Turn("head", 3.0, -50.0, 2.0), .Put("arm.R", (-0.50, 1.05, 0.14))], comes: .Even },
+                    carve.Key { at: 3.40, does: [.Turn("head", 5.0, -48.0, 2.0)] },
+                    carve.Key { at: 4.30, does: [.Body(0.022, -0.010, 0.0), .Turn("chest", 0.0, -6.0, -5.0), .Turn("head", 1.0, 0.0, 3.0), .Free("arm.R")] },
+                    carve.Key { at: 5.05, does: [.Body(0.030, 0.006, -0.010), .Turn("chest", -8.0, -4.0, -4.0), .Turn("head", -7.0, 2.0, 2.0)] },
+                    carve.Key { at: 5.90, does: [.Body(0.042, -0.030, 0.012), .Turn("chest", 7.0, -6.0, -6.0), .Turn("head", 4.0, 0.0, 7.0)] },
+                    carve.Key { at: 6.85, does: rests() },
+                ]),
+                // goodbye: she looks at the player, nods, and looks a moment longer
+                .Act("Nod", 3.0, [
+                    carve.Key { at: 0.0, does: easy() },
+                    carve.Key { at: 0.55, does: [.Body(0.022, -0.004, 0.0), .Turn("chest", -2.0, 2.0, -4.0), .Turn("head", -6.0, 6.0, 3.0)] },
+                    carve.Key { at: 1.00, does: [.Late("head", 0.05), .Body(0.024, -0.012, 0.008), .Turn("chest", 5.0, 2.0, -4.0), .Turn("head", 15.0, 6.0, 3.0)] },
+                    carve.Key { at: 1.50, does: [.Body(0.022, -0.006, 0.0), .Turn("chest", 0.0, 2.0, -4.0), .Turn("head", -4.0, 6.0, 4.0)] },
+                    carve.Key { at: 2.15, does: [.Turn("head", -3.0, 6.0, 5.0)] },
+                    carve.Key { at: 2.90, does: rests() },
+                ]),
+                // the quiet ones, without a hand: she looks up into the branches, where the swarm could hang, and back
+                .Act("Think", 4.2, [
+                    carve.Key { at: 0.0, does: easy() },
+                    carve.Key { at: 1.00, does: [.Late("head", 0.05), .Body(0.022, -0.006, 0.0), .Turn("chest", -3.0, 8.0, -3.0), .Turn("head", -12.0, 24.0, 3.0)] },
+                    carve.Key { at: 2.20, does: [.Body(0.016, -0.008, 0.0), .Turn("chest", -2.0, 10.0, -2.0), .Turn("head", -9.0, 32.0, 5.0)] },
+                    carve.Key { at: 3.20, does: [.Body(0.030, -0.012, 0.0), .Turn("chest", 2.0, -4.0, -5.0), .Turn("head", 4.0, -2.0, 2.0)] },
+                    carve.Key { at: 4.05, does: rests() },
+                ]),
+                // and her weight goes over to the other leg, a foot is lifted and set anew, and back
+                .Act("Sway", 4.8, [
+                    carve.Key { at: 0.0, does: easy() },
+                    carve.Key { at: 0.45, does: [.Put("leg.R", (-0.120, 0.045, 0.125))] },
+                    carve.Key { at: 0.90, does: [.Late("head", 0.10), .Body(-0.010, -0.010, 0.0), .Put("leg.R", (-0.115, 0.02, 0.115)), .Turn("hips", 0.0, 0.0, 0.0), .Turn("chest", 2.0, 0.0, 0.0)] },
+                    carve.Key { at: 1.30, does: [.Put("leg.L", (0.118, 0.038, 0.122))] },
+                    carve.Key { at: 1.70, does: [.Body(-0.036, -0.012, 0.0), .Put("leg.L", (0.126, 0.02, 0.130)), .Turn("hips", 0.0, -5.0, -4.0), .Turn("chest", 1.0, 6.0, 6.0), .Turn("head", 3.0, -5.0, -4.0), .Turn("arm.L.lower", -20.0, 0.0, 0.0), .Turn("arm.R.lower", -28.0, 0.0, 0.0)] },
+                    carve.Key { at: 2.80, does: [.Body(-0.038, -0.006, -0.004), .Turn("chest", -3.0, 5.0, 6.0), .Turn("head", -2.0, -8.0, -4.0)] },
+                    carve.Key { at: 3.25, does: [.Put("leg.L", (0.118, 0.038, 0.122))] },
+                    carve.Key { at: 3.70, does: [.Body(0.006, -0.012, 0.0), .Put("leg.L", (0.110, 0.02, 0.115)), .Turn("hips", 0.0, 0.0, 0.0), .Turn("chest", 2.0, 0.0, 0.0), .Turn("head", 4.0, 2.0, 0.0)] },
+                    carve.Key { at: 4.20, does: [.Put("leg.R", (-0.118, 0.045, 0.126))] },
+                    carve.Key { at: 4.65, does: rests() },
+                ]),
+            ]
+        })
+    }
+}

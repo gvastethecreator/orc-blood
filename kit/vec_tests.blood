@@ -241,3 +241,30 @@ test "snapping distinguishes half a step from the float just below it" {
     assert snap_yaw(0.5, 1.0) == 1.0
     assert vec3(below, 0.5, -0.5).snapped(vec3(1.0, 1.0, 1.0)) == UP
 }
+
+test "a length below nothing makes no place out of no numbers" {
+    for most in [-0.5f32, 0.0, std.f32.NAN] {
+        assert Vec3 {}.at_most(most) == Vec3 {}
+        assert AHEAD.towards(AHEAD, most) == AHEAD
+    }
+}
+
+test "turning by nothing, less than nothing or no number neither stops the game nor jumps" {
+    assert turn_towards(1.0, 2.0, 0.0) == 1.0
+    for to in [2.0f32, 0.0, 1.0] {
+        for most in [-0.1f32, std.f32.NEG_INFINITY, std.f32.NAN] { assert turn_towards(1.0, to, most) == 1.0 }
+    }
+}
+
+test "a yaw that was counted up for an hour still turns the short way" {
+    for rounds in [-900i32, -1, 0, 1, 900] {
+        let far = rounds.to_f32() * std.f32.TAU
+        for d in [-3.0f32, -0.5, 0.0, 0.5, 3.0] { assert (turn_between(0.5, 0.5 + far + d) - d).abs() < 0.002 }
+    }
+    // just to the other side of nothing: no whole turn by rounding
+    for d in [1.0e-9f32, -1.0e-9, 1.0e-30, -1.0e-30] { assert turn_between(0.0, d).abs() < 0.0001 }
+}
+
+test "a size stretched by a size takes each side by its own" {
+    assert vec3(2.0, -3.0, 4.0).stretched(vec3(0.5, 2.0, 0.0)) == vec3(1.0, -6.0, 0.0)
+}

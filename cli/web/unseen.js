@@ -6,6 +6,21 @@ const MOST = 4096;              // queries in one set, as WebGPU has it
 const FINER = 4;                // so many times finer is a second look at what met no point: is it too small, or outside?
 const USE = { sampled: 4, target: 16 };
 
+/** Whether the main picture shows nothing but its background: no shape, only what fills it whole, and smoke and sparks (plain.blood), which fly anywhere.
+ *  It ends at the first shape, so it costs a picture that shows something next to nothing. False where there is no such picture. */
+export function onlyBackground(stream) {
+  const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2), { PASS, PIPELINE, DRAW, INDEXED, LIGHT, OWN_LIGHT, AIR } = MAIN;
+  let light = false, met = false, pipeline = 0;
+  for (let p = 0; p < w.length;) {
+    const op = w[p], a = p + 2;
+    p = a + w[p + 1];
+    if (op === PASS) { light = false; for (let i = 0; i < w[a]; i++) if (w[a + 2 + i * 8] === LIGHT) light = met = true; } else if (op === PIPELINE) pipeline = w[a];
+    else if (light && (op === INDEXED || op === DRAW && !(w[a] === 3 && w[a + 1] === 1) && !AIR.includes(pipeline % OWN_LIGHT))) return false;
+  }
+  return met;
+}
+const MAIN = { PASS: 12, PIPELINE: 13, DRAW: 17, INDEXED: 18, LIGHT: 51, OWN_LIGHT: 90000, AIR: [38, 39] };
+
 /** The draws of every pass that has a depth picture, each with all that was set when it came. */
 export function drawsOf(stream) {
   const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2), passes = [];
