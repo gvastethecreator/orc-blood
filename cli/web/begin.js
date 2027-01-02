@@ -8,9 +8,23 @@ addEventListener('error', ({ target }) => {
   // A page that was loaded anew knows that itself, so nothing has to be written down. Where a browser doesn't tell, it isn't loaded again, or it could go round for ever.
   const how = performance.getEntriesByType('navigation')[0]?.type;
   if (!how || how === 'reload') { say(); return; }
-  setTimeout(() => fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout?.(9000) }).then((r) => (r.ok ? location.reload() : say()), say), 500);
+  // An answer may take a while, or never come: after a second and a half there are words for it, and after nine and a half it's given up.
+  const end = new AbortController();
+  setTimeout(() => fetch(location.href, { cache: 'no-store', signal: end.signal }).then((r) => (r.ok ? location.reload() : say()), say), 500);
+  setTimeout(wait, 1500);
+  setTimeout(() => end.abort(), 9500);
 }, true);
+function wait() {
+  if (!document.querySelector('#stop').hidden) return;
+  const page = document.createElement('div');
+  page.id = 'loading';
+  page.setAttribute('role', 'status');
+  page.textContent = 'A part of this page didn’t come. Trying again …';
+  page.style.cssText = 'position:fixed;inset:0;display:grid;place-content:center;padding:16px;text-align:center;background:#07080c;color:#c9ced8;font-size:22px';
+  document.querySelector('#stop').before(page);
+}
 function say() {
+  document.querySelector('#loading')?.remove();
   const stop = document.querySelector('#stop'), again = document.createElement('button');
   stop.querySelector('h1').textContent = 'This page didn’t load completely';
   stop.querySelector('p').textContent = 'The connection broke off before all of it was here. Check your internet connection, then load the page again.';

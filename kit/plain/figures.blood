@@ -866,6 +866,22 @@ impl Others for Cast {
         o.bind_part(g, part, 5, mut p)
         p.out.draw_indexed(part.count, d.count, part.first_index, 0, d.first)
     }
+    fn inspect_limbs(o: Self, picture: kit.Picture, view: View) -> Vec<InspectedLimb> {
+        let out: Vec<InspectedLimb> = []
+        let whole = picture.actors.len() + picture.actors_on.len()
+        for r in o.roles {
+            if r.guest.is_empty() { continue }
+            let g = r.guest[0]
+            for i in 0..g.actors.len() {
+                if g.actors[i].1 < whole { continue }
+                let l = picture.limbs[g.actors[i].1 - whole]
+                let b = g.boxes[i] ?? body_round(l.at, l.limb.size.length())
+                let (lo, hi) = block_aabb(b)
+                out.push(InspectedLimb { file: r.file.clone(), joint: l.limb.joint.clone(), at: l.at, lo, hi, seen: view.sees(b) && g.shown_triangles(o.crew.parts(), i) > 0 })
+            }
+        }
+        out
+    }
     fn inspect_actors(o: Self, picture: kit.Picture, view: View) -> Vec<InspectedActor> {
         let out: Vec<InspectedActor> = []
         let parts = o.crew.parts()

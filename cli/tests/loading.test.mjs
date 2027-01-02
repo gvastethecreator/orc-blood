@@ -105,6 +105,16 @@ test('a part of the page itself that doesn\'t come: the page is loaded once more
     one(['link.js'], 1, async (page, pages) => { assert.ok(await runs(page), 'no network is needed for this computer itself'); assert.equal(pages(), 2); }, (page) => page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: false }))),
     // an older browser that can't give a request an end by itself
     one(['link.js'], 1, async (page, pages) => { assert.ok(await runs(page), 'it comes without that'); assert.equal(pages(), 2); }, (page) => page.addInitScript(() => { delete AbortSignal.timeout; })),
+    one(['link.js'], 1, async (page, pages) => { assert.ok(await stops(page), 'it says so without that, too'); assert.equal(pages(), 1); }, async (page) => { await page.addInitScript(() => { delete AbortSignal.timeout; }); await page.route(itself, (r) => (r.request().isNavigationRequest() ? r.continue() : r.abort('internetdisconnected'))); }),
+    // Its own address never answers: soon there are words for the wait, and after some ten seconds it's given up. One that answers with a fault is no page to go to.
+    one(['link.js'], 1, async (page, pages) => {
+      assert.ok(await until(() => page.getByText('A part of this page didn’t come. Trying again …').isVisible().catch(() => false), 5000), 'the page is not black while it waits');
+      assert.equal(await page.locator('#stop').isVisible(), false, 'and it has not given up yet');
+      assert.ok(await stops(page), 'it gives up');
+      assert.equal(await page.locator('#loading').count(), 0, 'one of the two at a time');
+      assert.equal(pages(), 1);
+    }, (page) => page.route(itself, (r) => (r.request().isNavigationRequest() ? r.continue() : undefined))),
+    one(['link.js'], 1, async (page, pages) => { assert.ok(await stops(page), 'a fault in place of the page'); assert.equal(pages(), 1); }, (page) => page.route(itself, (r) => (r.request().isNavigationRequest() ? r.continue() : r.fulfill({ status: 503, body: 'busy' })))),
     // The line is gone, and the browser still says there is one: a page that is loaded anew would be gone altogether.
     one(['link.js'], 1, async (page, pages) => {
       assert.ok(await stops(page), 'it says so');

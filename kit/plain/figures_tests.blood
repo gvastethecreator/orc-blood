@@ -1180,7 +1180,7 @@ test "hidden and tinted materials change the light on their joint alone" {
     assert lights.len() == 1 && lights[0].light.x > 0.0 && lights[0].light.y == 0.0
 }
 
-test "inspect with a lost limb on the ground tells of the figure alone" {
+test "inspect with a lost limb on the ground counts the figure alone, and has the limb in a list of its own" {
     let s = a_stage(1)
     s.p.want_inspect = true
     let a = post(2.0, kit.Vec3 {})
@@ -1195,6 +1195,7 @@ test "inspect with a lost limb on the ground tells of the figure alone" {
     s.cast.pose_with_limbs(mut q, mut s.p)
     s.p.paint_with(mut s.cast, q, 640, 360)
     assert s.p.inspect_json.contains("\"actorCount\":1") && s.p.wrong.is_empty()
+    assert s.p.inspect_json.contains("\"limbs\":[{\"file\":\"post.glb\",\"joint\":\"arm\",")
 }
 test "inspect includes the passenger at the carrier's hand" {
     let s = a_stage(1)

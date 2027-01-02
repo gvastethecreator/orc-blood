@@ -37,6 +37,7 @@ impl Others for Cast {
     fn panes(_o: Self, _view: View, _camera: kit.Camera, _base: u64) -> Vec<Pane> { [] }
     fn glass(_o: Self, _role: u64, _d: Draw, mut _p: Painter) {}
     fn inspect_actors(_o: Self, _picture: kit.Picture, _view: View) -> Vec<InspectedActor> { [] }
+    fn inspect_limbs(_o: Self, _picture: kit.Picture, _view: View) -> Vec<InspectedLimb> { [] }
     fn pipelines(_o: Self, mut _p: Painter) {}
 }
 `;

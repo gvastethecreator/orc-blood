@@ -169,15 +169,19 @@ export function posed(reader, nameOf, people = reader.people) {
   return out;
 }
 /** Everybody who is there, as placed shapes: bent by their joints where the drawing shows them, and as a slim box where it doesn't. `actors`: { file, at, bounds }.
- *  Each has its place where the game put it, like any other thing, and not in the middle of an arm that is stretched out. */
+ *  Each has its place where the game put it, like any other thing, and not in the middle of an arm that is stretched out. `limb`: one that came off a figure, which
+ *  is a thing of its own, however near to its figure it lies. */
 export function people(reader, nameOf, actors, eye) {
-  const boxes = actors.map((a) => boxed(a.file, a.bounds, eye)), parts = new Map();
-  for (const p of posed(reader, nameOf)) {
+  const boxes = actors.map((a) => boxed(a.file, a.bounds, eye)), parts = new Map(), all = posed(reader, nameOf), round = new Map();
+  // all parts of one figure are bent by the same joints, and go together: a boot is not the leg that lies beside it
+  for (const p of all) { const b = round.get(p.draw.crew.first); round.set(p.draw.crew.first, { lo: p.lo.map((x, i) => Math.min(x, b?.lo[i] ?? x)), hi: p.hi.map((x, i) => Math.max(x, b?.hi[i] ?? x)) }); }
+  for (const p of all) {
+    const { lo, hi } = round.get(p.draw.crew.first);
     // whose it is: the one of this file whose own box has its middle nearest to this one's
     let best = -1, near = 1;
     for (const [n, a] of actors.entries()) {
       if (a.file !== p.name) continue;
-      const far = Math.hypot(...[0, 1, 2].map((i) => Math.max(a.bounds[0][i] - eye[i] - (p.lo[i] + p.hi[i]) / 2, (p.lo[i] + p.hi[i]) / 2 - a.bounds[1][i] + eye[i], 0))), mid = Math.hypot(...[0, 2].map((i) => (a.bounds[0][i] + a.bounds[1][i]) / 2 - eye[i] - (p.lo[i] + p.hi[i]) / 2));
+      const far = Math.hypot(...[0, 1, 2].map((i) => Math.max(a.bounds[0][i] - eye[i] - (lo[i] + hi[i]) / 2, (lo[i] + hi[i]) / 2 - a.bounds[1][i] + eye[i], 0))), mid = Math.hypot(...[0, 2].map((i) => (a.bounds[0][i] + a.bounds[1][i]) / 2 - eye[i] - (lo[i] + hi[i]) / 2));
       if (far + mid / 100 < near) { near = far + mid / 100; best = n; }
     }
     if (best >= 0) parts.set(best, [...parts.get(best) ?? [], p]);
@@ -185,7 +189,7 @@ export function people(reader, nameOf, actors, eye) {
   return boxes.flatMap((b, n) => {
     if (!b) return [];
     const from = actors[n].at?.map((x, i) => x - eye[i]) ?? b.from;
-    return parts.has(n) ? parts.get(n).map((p) => ({ name: b.name, from, rows: STILL, look: p.look, draw: p.draw })) : [{ ...b, from }];
+    return parts.has(n) ? parts.get(n).map((p) => ({ name: b.name, from, rows: STILL, look: p.look, draw: p.draw, limb: actors[n].joint })) : [{ ...b, from, limb: actors[n].joint }];
   });
 }
 const STILL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
@@ -278,17 +282,17 @@ export function picture(reader, camera, nameOf, { boxes = [], wide = WIDE, high 
   const opening = reader.opening?.() ?? null, v = { ...view(camera, wide, high), opening }, near = new Float32Array(wide * high), who = new Int32Array(wide * high).fill(-1), part = new Int32Array(wide * high).fill(-1), from = new Int32Array(wide * high), parts = [], called = new Int32Array(wide * high).fill(-1), names = new Map(), back = { near: new Float32Array(wide * high), part: new Int32Array(wide * high).fill(-1), from: new Int32Array(wide * high) }, placed = [...reader.placed(nameOf), ...boxes];
   const things = [], byPlace = new Map();
   for (const one of placed) {
-    const at = one.from.map((x, i) => x + camera.eye[i]), key = `${one.name} ${at.map((x) => x.toFixed(2)).join(' ')}`;
+    const at = one.from.map((x, i) => x + camera.eye[i]), kind = `${one.name}${one.limb === undefined ? '' : ` ${one.limb}`}`, key = `${kind} ${at.map((x) => x.toFixed(2)).join(' ')}`;
     let k = byPlace.get(key);
-    if (k === undefined) { k = things.length; byPlace.set(key, k); things.push({ k, name: one.name, at, parts: [], points: 0, unsure: false }); }
+    if (k === undefined) { k = things.length; byPlace.set(key, k); things.push({ k, name: one.name, at, parts: [], points: 0, unsure: false, ...(one.limb !== undefined && { limb: one.limb }) }); }
     one.holes = one.draw.loose ? holesOf(one.name) : null;
     things[k].parts.push(one);
     one.k = k;
     // leaves whose holes nobody knows, a wall that may open for the camera, and a figure that is only a box
     if (one.draw.loose && !one.holes || one.opens && (!opening || one.draw.loose) || one.draw.mesh && !one.draw.body) things[k].unsure = true;
     const n = parts.push(one) - 1;
-    const name = names.get(one.name) ?? names.size;
-    names.set(one.name, name);
+    const name = names.get(kind) ?? names.size;
+    names.set(kind, name);
     // and behind it the nearest thing of another name: that is what one would see without all of this name
     paint(reader, one, v, (p, d, piece) => {
       if (d > near[p]) {

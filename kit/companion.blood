@@ -60,7 +60,7 @@ pub fn Companion.step(mut c: Companion, at: Vec3, hero: Vec3, view: Camera, soli
 
 /// As step, with hills or a mesh of triangles to walk on.
 pub fn Companion.step_on<G: Ground>(mut c: Companion, at: Vec3, hero: Vec3, view: Camera, solids: [Solid], land: G) -> Vec3 {
-    if !at.is_finite() || !hero.is_finite() { return Vec3 {} }
+    if !at.is_finite() || !hero.is_finite() || !view.ahead.is_finite() || !view.up.is_finite() { return Vec3 {} }
     c.remember(hero, solids, land)
     if c.was is .Some(p) { if at.far_from(p) > LEAP { c.begin_here(at, solids, land) } }
     c.was = .Some(at)
@@ -90,9 +90,9 @@ pub fn Companion.step_on<G: Ground>(mut c: Companion, at: Vec3, hero: Vec3, view
     if c.trail.len() > 1 && (c.walks_to(at, c.trail[1], solids, land) || at.far_from(c.trail[0]) < 0.3) { c.forget(1) }
     let to = c.trail[0].minus(at).level()
     // behind the hero where there is no room beside them: near enough
-    if c.trail.len() <= 2 && at.far_from(foot) < beside { c.tries = 0 ; return Vec3 {} }
+    if c.trail.len() <= 2 && at.far_from(foot) < beside && has_floor(at, foot, c.own_radius() * ROLLS_OVER, solids, land) { c.tries = 0 ; return Vec3 {} }
     // before a gap that the hero jumped over: it waits, and is lost after a time
-    if !has_floor(at, c.trail[0], solids, land) { return Vec3 {} }
+    if !has_floor(at, c.trail[0], c.own_radius() * ROLLS_OVER, solids, land) { return Vec3 {} }
     c.round_hero(at, foot, to, solids, land).times(2.0).at_most(1.0)
 }
 
@@ -137,33 +137,34 @@ priv fn Companion.forget(mut c: Companion, many: u64) {
     c.trail.truncate(left)
 }
 
-/// Its place beside the hero: the one it had while that will do, or the first that does. Best one that it needn't go through the hero for.
+/// Its place beside the hero: the one it had while that will do, or the best that does: out of the view first, and not through the hero.
 priv fn Companion.place_by<G: Ground>(mut c: Companion, at: Vec3, hero: Vec3, view: Camera, solids: [Solid], land: G) -> Option<Vec3> {
     let ahead = yaw_of(view.ahead.level().unit_or(view.up.level().unit_or(AHEAD)))
-    let behind: Option<(u32, Vec3)> = .None
+    let best: Option<(u32, u32, Vec3)> = .None
     for n in 0..5u32 {
         let k = if n == 0 { c.spot } else { n - 1 }
-        if n > 0 && (k == c.spot || (c.held < KEEPS_SPOT && behind.is_none())) { continue }
+        if n > 0 && k == c.spot { continue }
         let way = way_of(ahead + SPOTS[k.to_u64()], 0.0)
         let place = hero.plus(way.times(c.own_beside()))
-        if floor_at(hero, place, solids, land) is .Some(y) {
+        if floor_at(hero, place, c.own_radius() * ROLLS_OVER, solids, land) is .Some(y) {
             let there = vec3(place.x, y, place.z)
             if c.walks_to(hero, there, solids, land) {
-                if c.meets(at, there, hero) { if behind.is_none() { behind = .Some((k, there)) } ; continue }
-                if k != c.spot { c.spot = k ; c.held = 0 }
-                return .Some(there)
+                let rank = (if c.in_the_way(there, hero, view) { 2u32 } else { 0 }) + if c.meets(at, there, hero) { 1u32 } else { 0 }
+                if best is .Some(b) { if rank < b.0 { best = .Some((rank, k, there)) } } else { best = .Some((rank, k, there)) }
+                if rank == 0 || (n == 0 && c.held < KEEPS_SPOT) { break }
             }
         }
     }
-    let .Some(far) = behind else { return .None }
-    if far.0 != c.spot { c.spot = far.0 ; c.held = 0 }
-    .Some(far.1)
+    let .Some((_, k, there)) = best else { return .None }
+    if k != c.spot { c.spot = k ; c.held = 0 }
+    .Some(there)
 }
 
 /// So near the hero's middle it doesn't go.
 priv fn Companion.berth(c: Companion) -> f32 { (c.own_radius() + 0.45).min(c.own_beside() * 0.7) }
 /// Whether the hero stands in the way from here to there. Who is too near already may go away from them.
 priv fn Companion.meets(c: Companion, at: Vec3, to: Vec3, hero: Vec3) -> bool {
+    if (at.y - hero.y).abs() >= 2.0 && (to.y - hero.y).abs() >= 2.0 { return false }
     from_line(hero.level(), at.level(), to.level()) < c.berth().min(at.minus(hero).level().length() * 0.9)
 }
 /// The way `to`, led round the hero when they stand in it.
@@ -178,7 +179,7 @@ priv fn Companion.round_hero<G: Ground>(c: Companion, at: Vec3, hero: Vec3, to: 
     for side in [first, -first] {
         let past = off.plus(right.times(side * c.berth() * 1.3))
         // on a slope the ground there is higher or lower
-        let .Some(y) = floor_at(at, at.plus(past), solids, land) else { continue }
+        let .Some(y) = floor_at(at, at.plus(past), c.own_radius() * ROLLS_OVER, solids, land) else { continue }
         if c.walks_to(at, vec3(at.x + past.x, y, at.z + past.z), solids, land) { return past }
     }
     // no room on either side: as near as its place would be, and no further
@@ -220,21 +221,31 @@ priv fn Companion.walks_to<G: Ground>(c: Companion, from: Vec3, to: Vec3, solids
     let radius = c.own_radius()
     // over a slope the ball lies higher above the feet than on the flat
     let lift = radius * (ROLLS_OVER + 1.0 / (way.level().length() / far).max(GROUND_NORMAL))
-    meet_land(land, from.plus(UP.times(lift)), radius, way.times(1.0 / far), far, solids, .None).is_none() && has_floor(from, to, solids, land)
+    meet_land(land, from.plus(UP.times(lift)), radius, way.times(1.0 / far), far, solids, .None).is_none() && has_floor(from, to, radius * ROLLS_OVER, solids, land)
 }
 /// Whether the ground goes on all the way there, without a gap or a ledge.
-priv fn has_floor<G: Ground>(from: Vec3, to: Vec3, solids: [Solid], land: G) -> bool {
-    match floor_at(from, to, solids, land) { .Some(y) => (y - to.y).abs() < 0.6, .None => false }
+priv fn has_floor<G: Ground>(from: Vec3, to: Vec3, step_up: f32, solids: [Solid], land: G) -> bool {
+    match floor_at(from, to, step_up, solids, land) { .Some(y) => (y - to.y).abs() < 0.6, .None => false }
 }
 /// The height of the ground there, followed from here, and none where it doesn't go on all the way.
-priv fn floor_at<G: Ground>(from: Vec3, to: Vec3, solids: [Solid], land: G) -> Option<f32> {
+priv fn floor_at<G: Ground>(from: Vec3, to: Vec3, step_up: f32, solids: [Solid], land: G) -> Option<f32> {
     let many = (to.minus(from).level().length() / FOOTSTEP).ceil().clamp(1.0, 60.0).to_u32()
-    let y = from.y
+    let (prev, y) = (from, from.y)
     for k in 1..many + 1 {
-        let .Some(next) = floor_by(from.mix(to, k.to_f32() / many.to_f32()), y, solids, land) else { return .None }
-        y = next
+        let here = from.mix(to, k.to_f32() / many.to_f32())
+        let .Some(next) = floor_by(here, y, solids, land) else { return .None }
+        if !can_climb(prev, y, here, next, step_up, 5, solids, land) { return .None }
+        prev = here ; y = next
     }
     .Some(y)
+}
+/// Whether a rise above `step_up` between `a` and `b` is a slope or low stairs, not a step the walker can't roll over.
+priv fn can_climb<G: Ground>(a: Vec3, ya: f32, b: Vec3, yb: f32, step_up: f32, depth: u32, solids: [Solid], land: G) -> bool {
+    if yb - ya <= step_up { return true }
+    if depth == 0 { return false }
+    let mid = a.mix(b, 0.5)
+    let .Some(ym) = floor_by(mid, ya, solids, land) else { return false }
+    can_climb(a, ya, mid, ym, step_up, depth - 1, solids, land) && can_climb(mid, ym, b, yb, step_up, depth - 1, solids, land)
 }
 /// The height of the ground at this place, next to ground of height `y`.
 priv fn floor_by<G: Ground>(at: Vec3, y: f32, solids: [Solid], land: G) -> Option<f32> {

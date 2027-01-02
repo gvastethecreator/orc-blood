@@ -33,6 +33,7 @@ impl kit.Game for Play {
     fn harms() -> bool { true }
     fn decals() -> bool { true }
     fn cones() -> bool { true }
+    fn lit_smoke() -> bool { true }
     fn soft_shadows() -> bool { true }
     fn pools() -> bool { true }
     fn rooms() -> bool { true }

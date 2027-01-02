@@ -114,7 +114,7 @@ Runs full `orc check`, bundles the game + built-in WebGPU browser runner + `lice
   ```
 
 ### `orc upgrade [--yes [--keep]] [--anyway] [--back] [--json]`
-Updates a game's vendored `engine/`, pinned Blood version, and `AGENTS.md` from the local `orc-blood` checkout (run `git -C orc-blood pull` first). Without `--yes`, previews changes and breaking notes from `CHANGELOG.md`. With `--yes`, upgrades, runs `orc check`, and automatically rolls back on failure (use `--keep` to fix breaking changes in `game/`).
+Updates a game's vendored `engine/`, pinned Blood version, and `AGENTS.md` from the local `orc-blood` checkout (run `git -C orc-blood pull` first). Without `--yes`, previews changes and breaking notes from `CHANGELOG.md`, and after `LOOK` the place in `game/` where it can tell that a line is missing. It never writes into your own files there. With `--yes`, upgrades, runs `orc check`, and automatically rolls back on failure (use `--keep` to fix breaking changes in `game/`).
 
 ### `orc blood guide|show|map ...`
 Read-only access to Blood's built-in docs and live symbol tables inside a game folder (`orc blood guide list`, `orc blood guide std`, `orc blood map --sig 'kit.*'`, `orc blood show NAME`).

@@ -54,6 +54,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     // shaders take seconds on a first visit: only those of the light that the game opens with
     painter.own_light.first = run.preview(1.0).painted_light
     if G.cones() { painter.has_cones() }
+    if G.lit_smoke() { painter.has_lit_smoke() }
     if G.rooms() { painter.room_text = ROOM_WGSL.clone() }
     if G.pools() { painter.caustics = CAUSTIC_WGSL.clone() ; painter.below = BELOW_WGSL.clone() }
     if G.soft_shadows() { painter.soft = SOFT_WGSL.clone() }

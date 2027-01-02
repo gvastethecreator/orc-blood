@@ -665,6 +665,7 @@ p.camera = g.eye.seen(p.between, p.calm)                                // in `d
 - Walk by `g.eye.yaw`. Breath and kicks are only in the picture, so the way one really looks is `g.eye.seen(1.0, true)`: take its `ray_through(0.0, 0.0, 1.0)` for a shot at the middle of the picture.
 - With `kit.Impact`, which stops time, draw `g.eye.seen(g.hit.between(p), p.calm)`. Use either its shake or this kick for one blow, not both.
 - `p.calm` leaves out breath and kicks.
+- A hint at what the hero can use (`kit.focus`) trembles if it follows this camera. Take `kit.focus().from_outside()` and the hero's own way, `kit.ray(g.hero.at.plus(kit.UP.times(1.5)), kit.way_of(g.hero_yaw, 0.0))`.
 
 ## On the water
 
@@ -1995,6 +1996,8 @@ For a broad lamp say `fn soft_shadows() -> bool { true }` in `impl kit.Game` and
 **Electric arcs.** `p.arc(g.seed, "wire", a, b, kit.Arc { forks: 2 })` joins two places with sparks. Set `rate` to zero to keep one shape. With `p.calm` there are at most two shapes a second. If bolts fill a large part of the picture, set `rate` to 3 or less. The game decides what gets a shock.
 
 **Sparks, smoke, dust, trails:** `p.burst`, `p.stream`, `p.trail`, `p.ring`, `p.motes`, and `p.debris` for thousands of tumbling pieces of one shape, all in `effects.blood`. They are worked out from an age or from `p.time` and a named seed, so there is nothing to keep, and the rules can't depend on them.
+
+**Smoke that takes light.** Say `fn lit_smoke() -> bool { true }` in `impl kit.Game`, and every `.Smoke` takes the colour of the lamps near it, most on the side towards them, and glows where it is thin before the sun or the moon. Give a fire its `p.lamp`; without one there is nothing to take. Walls don't keep a lamp's light from smoke.
 
 **Wall mirrors.** With `fn wall_mirrors() -> bool { true }` in `impl kit.Game`, `p.mirror(kit.WallMirror { at: kit.vec3(0.0, 1.4, -3.95), crack: 0.7, crack_at: (0.3, 0.6) })` faces +z like a sign. Set `turn`, `wide` and `high` to fit the wall. `crack_at` runs from (0, 0) at the top left to (1, 1) at the bottom right. Set `tint`, `bright` and `rough` for dusty glass. Up to two visible mirrors within `reach` (18 m) reflect opaque things, figures and sky at half size, nearest first. Low detail shows the surroundings from the sky map. Mirrors leave out other mirrors, monitors, glass, water, pools, beams of light, signs, sparks and marks from `p.decal`. Only the members of a crowd nearest the player appear. Wet floors look dry. Edges can look stepped at half size. In first person the player needs a body in the picture to have a reflection. A part hidden with `hide_camera` is missing in the mirror, too. Surfaces look smoother in it. To prepare the shader before play, put a mirror in the first picture, even out of view.
 

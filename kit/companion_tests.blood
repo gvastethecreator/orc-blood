@@ -221,3 +221,99 @@ test "companion: odd numbers do no harm, and the same walk gives the same to the
     let _ = stroll(mut d, mut b, way, 0.5, 60, [wide_floor()], no_look)
     assert a.at == b.at
 }
+
+test "companion: non-finite camera ahead or up stops at the door" {
+    let (none, endless) = (std.f32.NAN, std.f32.INFINITY)
+    for bad in [endless, -endless, none] {
+        let (a, b) = (companion(), companion())
+        assert a.step(Vec3 {}, vec3(3.0, 0.0, 0.0), Camera { at: vec3(0.0, 2.0, 5.0), ahead: vec3(bad, 0.0, 0.0) }, [wide_floor()]).is_finite()
+        assert b.step(Vec3 {}, vec3(3.0, 0.0, 0.0), Camera { at: vec3(0.0, 2.0, 5.0), ahead: DOWN, up: vec3(bad, 0.0, 0.0) }, [wide_floor()]).is_finite()
+    }
+    for bad in [endless, -endless, none] {
+        let (a, b) = (companion(), companion())
+        assert a.step(Vec3 {}, vec3(3.0, 0.0, 0.0), Camera { at: vec3(0.0, 2.0, 5.0), ahead: vec3(bad, 0.0, 0.0) }, [wide_floor()]) == Vec3 {}
+        assert b.step(Vec3 {}, vec3(3.0, 0.0, 0.0), Camera { at: vec3(0.0, 2.0, 5.0), ahead: DOWN, up: vec3(bad, 0.0, 0.0) }, [wide_floor()]) == Vec3 {}
+    }
+}
+
+test "companion: a newly blocked spot switches at once instead of waiting 30 steps" {
+    let right_wall = [wide_floor(), block(vec3(1.1, 1.5, 0.0), vec3(0.2, 3.0, 10.0))]
+    let left_wall = [wide_floor(), block(vec3(-1.1, 1.5, 0.0), vec3(0.2, 3.0, 10.0))]
+    let c = companion()
+    let view = eye_behind(Vec3 {}, 0.0)
+    let g1 = c.step(vec3(0.0, 0.0, 2.8), Vec3 {}, view, right_wall)
+    assert g1.x < -0.3
+    let g2 = c.step(vec3(0.0, 0.0, 2.8), Vec3 {}, view, left_wall)
+    assert g2.x > 0.3
+}
+
+test "companion: the hero on a floor above does not block a narrow hallway below" {
+    let level = [
+        wide_floor(),
+        block(vec3(-1.1, 1.5, -5.0), vec3(0.6, 3.0, 14.0)),
+        block(vec3(1.1, 1.5, -5.0), vec3(0.6, 3.0, 14.0)),
+        block(vec3(0.0, 3.75, -4.5), vec3(12.0, 0.5, 9.0)),
+    ]
+    let (c, dog) = (companion(), walker(vec3(0.0, 0.0, 0.0)))
+    c.stays = true
+    let hero = stroll(mut c, mut dog, [Vec3 {}, vec3(0.0, 0.0, -10.0), vec3(0.0, 4.0, -10.0), vec3(0.0, 4.0, -4.0)], 0.0, 1, level, no_look)
+    c.stays = false
+    let _ = stroll(mut c, mut dog, [hero], 0.0, 240, level, no_look)
+    assert dog.at.z < -6.0
+}
+
+test "companion: near the hero but below an unclimbable ledge still becomes lost" {
+    let level = [wide_floor(), block(vec3(0.0, 0.5, -5.25), vec3(20.0, 1.0, 10.0))]
+    let (c, dog) = (companion(), walker(vec3(0.0, 0.0, 0.2)))
+    let _ = stroll(mut c, mut dog, [vec3(0.0, 0.0, 0.2), vec3(0.0, 1.0, -0.4)], 0.0, 300, level, no_look)
+    assert c.lost() && near(dog.at.y, 0.0)
+}
+
+test "companion: a 40 cm vertical step close by is a wall and takes the ramp round it" {
+    let level = [
+        wide_floor(),
+        block(vec3(0.0, 0.2, -5.65), vec3(20.0, 0.4, 10.0)),
+        ramp(vec3(-4.0, 0.0, 1.1), vec3(-4.0, 0.4, -0.65), 2.0, 0.3),
+    ]
+    let (c, dog) = (companion(), walker(vec3(0.0, 0.0, -0.24)))
+    c.stays = true
+    let hero = stroll(mut c, mut dog, [vec3(0.0, 0.0, 0.2), vec3(-4.0, 0.0, 1.1), vec3(-4.0, 0.4, -0.65), vec3(3.0, 0.4, -1.0)], std.f32.PI, 1, level, no_look)
+    c.stays = false
+    let _ = stroll(mut c, mut dog, [hero, vec3(1.5, 0.4, -1.0)], std.f32.PI, 450, level, no_look)
+    assert near(dog.at.y, 0.4) && !c.lost()
+}
+
+test "companion: with a shoulder camera it takes a spot out of the view and stays still" {
+    let (c, dog, level) = (companion(), walker(vec3(0.0, 0.0, 4.0)), [wide_floor()])
+    let view = camera(vec3(1.5, 2.0, 4.0), vec3(1.5, 1.4, -1.0), 60.0)
+    for _ in 0..240u32 { dog.step(c.step(dog.at, Vec3 {}, view, level), false, false, level) }
+    assert dog.at.x < -0.5 && !c.lost()
+    let on = view.at.plus(view.ahead.times(view.at.far_from(UP.times(1.2)) + 2.0))
+    for high in [0.0f32, 0.9, 1.8] { assert from_line(dog.at.plus(UP.times(high)), view.at, on) > 0.75 }
+    let was = dog.at
+    for _ in 0..120u32 { dog.step(c.step(dog.at, Vec3 {}, view, level), false, false, level) }
+    assert dog.at.far_from(was) < 0.05
+}
+
+test "companion: near the hero in a dead end or narrow nook does not press into them or get lost" {
+    for gap in [0.30f32, 0.39] {
+        let level = [
+            wide_floor(),
+            block(vec3(-1.0, 1.5, -5.0), vec3(0.6, 3.0, 12.0)),
+            block(vec3(1.0, 1.5, -5.0), vec3(0.6, 3.0, 12.0)),
+            block(vec3(0.0, 1.5, -10.3), vec3(3.0, 3.0, 0.6)),
+        ]
+        let (c, dog) = (companion(), walker(vec3(0.0, 0.0, 2.0)))
+        let hero = stroll(mut c, mut dog, [Vec3 {}, vec3(0.0, 0.0, -10.0 + gap)], 0.0, 500, level, no_look)
+        assert !c.lost() && dog.at.far_from(hero) > 0.6
+    }
+    let nook = [
+        wide_floor(),
+        block(vec3(-0.65, 1.5, -8.0), vec3(0.6, 3.0, 6.0)),
+        block(vec3(0.65, 1.5, -8.0), vec3(0.6, 3.0, 6.0)),
+        block(vec3(0.0, 1.5, -11.3), vec3(2.0, 3.0, 0.6)),
+    ]
+    let (c, dog) = (companion(), walker(vec3(0.0, 0.0, 2.0)))
+    let hero = stroll(mut c, mut dog, [Vec3 {}, vec3(0.0, 0.0, -5.35)], 0.0, 500, nook, no_look)
+    assert !c.lost() && dog.at.far_from(hero) > 0.6
+}
