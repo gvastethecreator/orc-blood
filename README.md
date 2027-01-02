@@ -127,7 +127,7 @@ For sound, the kit builds tones by numbers, live procedural recipes (`.recipe`) 
 - **Speed is barely measured across hardware.** Our tests draw in software and say nothing about frame rate on a real graphics card. Real-GPU runs so far are from a few machines (including an Apple M4); weaker chips, dense scenes and Safari are not measured. `orc speed` and `orc speed --prices` tell you about yours.
 - **Platform and phone coverage is thin.** We have tried it on one Mac (Apple M4, macOS 26) and one Windows 11 PC (where `orc doctor`, the tests and starters run in software, and Slipstream ran smoothly in Brave without speed numbers). The Windows trial was with version 0.1.1; what came after it, and Windows 10, we have not tried. Firefox is untried in a real game; on phones, only the `.thumbs` stick and a button have run on a real device, and silent-switch audio has not been tried on a real iPhone.
 - **A program can measure sounds, but whether they are beautiful takes ears.**
-- There is no endless landscape. Boxes fall and stack (`kit.heap`), but hinges or ropes don't join them, and only some hundred move at once.
+- There is no endless landscape. Some hundred boxes can fall and stack at once (`kit.heap`). Use `step_joined()` for ball joints and hinges. Ropes cannot join the boxes.
 - Everything may still change, and Blood itself is young.
 
 ## Where to read on

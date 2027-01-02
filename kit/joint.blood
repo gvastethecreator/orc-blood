@@ -22,8 +22,7 @@ priv fn Heap.join_at(mut h: Heap, a: u32, b: u32, at: Vec3, axis: Vec3, swing: f
     if !(swing >= 0.0 && swing <= pi && low >= -pi && low <= 0.0 && high >= 0.0 && high <= pi && rubs >= 0.0 && rubs.is_finite()) { return .None }
     let (x, y) = (h.bodies[a], h.bodies[b])
     let (u, v) = (x.turn.back(), y.turn.back())
-    // Very long arms overflow the determinant of the effective mass.
-    if !(at.far_from(y.at) <= 10000.0) || (a != HEAP_WORLD && !(at.far_from(x.at) <= 10000.0)) { return .None }
+    if !safe_arm(y, at) || (a != HEAP_WORLD && !safe_arm(x, at)) { return .None }
     let id = h.next_link
     h.next_link += 1
     h.links.push(HeapLink { id, a, b, u, v, axis, swing, low, high, rubs, left: u.apply(at.minus(x.at)), right: v.apply(at.minus(y.at)) })
@@ -31,6 +30,15 @@ priv fn Heap.join_at(mut h: Heap, a: u32, b: u32, at: Vec3, axis: Vec3, swing: f
     h.wake(b)
     .Some(id)
 }
+// The trace of inverse inertia bounds the response to turning in any pose.
+// Keep it within 12 bits of the response to translation, or adding 1/m can
+// lose the whole term. The mass range keeps the cubic determinant in f32.
+priv fn safe_arm(body: HeapBody, at: Vec3) -> bool {
+    let r = at.minus(body.at)
+    let trace = body.light.xx + body.light.yy + body.light.zz
+    body.mass >= 1.0e-7 && body.mass <= 1.0e12 && trace > 0.0 && r.dot(r) * trace * body.mass <= 4096.0
+}
+
 /// Joint numbers are never given out twice.
 pub fn Heap.cut(mut h: Heap, id: u64) -> bool {
     for i in 0..h.links.len() {

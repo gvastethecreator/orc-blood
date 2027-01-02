@@ -1571,7 +1571,7 @@ if knee is .Some(id) { let _ = h.cut(id) }
 
 Angles are radians from the pose at joining. A ball swings in a cone and twists either way about the line from the joint to the second body's centre (up if they coincide). A hinge turns the second body about the axis as `turn_about` does. `rubs` is friction in newton metres. Give the first body as `kit.HEAP_WORLD` to pin the second in place.
 
-Both give `.None` for a bad body, the same body twice, an anchor over 10 km from a moving centre, a missing hinge axis, negative friction or limits outside −π to π or excluding zero. Friction falls towards four fifths of `rubs` as the joint slips. Direct neighbours ignore each other but meet all other bodies. They wake and sleep together. Taking a body apart or settling it ends its joints. `cut` returns false for a joint already gone.
+Both give `.None` for a bad body, the same body twice, an anchor too far from a body for its size and inertia, a mass outside 0.0000001 to 10¹² kg, a missing hinge axis, negative friction or limits outside −π to π or excluding zero. Friction falls towards four fifths of `rubs` as the joint slips. Direct neighbours ignore each other but meet all other bodies. They wake and sleep together. Taking a body apart or settling it ends its joints. `cut` returns false for a joint already gone.
 
 ## Things that break
 
