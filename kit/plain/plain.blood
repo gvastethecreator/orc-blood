@@ -90,7 +90,7 @@ priv const OPEN_BOTH: u32 = 124
 fn open_form() -> str {
     FORM_WGSL.replace("// opening varying", "@location(1) sight: vec4f,")
         .replace("// opening corner", "out.sight = vec4f(place, f32(u32(surface.w) & 64u));")
-        .replace("// opening test", "if (p.sight.w > 0.0 && opens_here(p.sight.xyz, p.at.xy)) { discard; }")
+        .replace("// opening test", "if (p.sight.w != 0.0 && opens_here(p.sight.xyz, p.at.xy, p.sight.w < 0.0)) { discard; }")
 }
 
 priv const FRAME_BYTES: u64 = 2272

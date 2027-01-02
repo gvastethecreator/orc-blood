@@ -12,6 +12,8 @@ priv const LOOKS: u32 = 632
 /// Shaders and pipelines: light, form, shadow, shadow of a lamp.
 priv const FIGURE_SHADERS: u32 = 633
 priv const FIGURE_PIPELINES: u32 = 640
+/// The depth of figures that open: four shaders and four pipelines, for the four kinds of surfaces in the crew.
+priv const OPEN_FIGURES: u32 = 392
 /// The first of the five numbers that a corner on joints has beside a thing's.
 priv const SKIN_AT: u32 = 10
 priv const LOOK_BYTES: u32 = 16
@@ -48,6 +50,8 @@ struct Guest {
     /// One entry per instance only for a group with hidden or translucent parts.
     covers: Vec<Cover> = []
     cloaked: bool = false
+    /// Whether one of them opens in this picture.
+    opens: bool = false
     /// Poses of this picture that small figures share: the clip, its sixtieth of a second, whether it stays at its end.
     shared: Vec<(u64, u64, bool, figure.Stance)> = []
     /// The one that the figure stands in now.
@@ -97,6 +101,9 @@ struct Cast {
     target_groups: u64 = 0
     targets: Vec<HandTarget> = []
     marches: Vec<March> = []
+    /// Whether this picture has a place that is to stay in sight, and whether what figures need for that is made.
+    opening: bool = false
+    can_open: bool = false
     aspect: f32 = 1.7777778
     crew: figure.Crew
     roles: Vec<Role>
@@ -135,8 +142,7 @@ priv fn Cast.figure_pipelines(c: Cast, mut p: Painter) {
     p.shader(FIGURE_SHADERS + 1, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${other(FORM_WGSL)}${figure.POSED_WGSL}$FIGURE_FORM_WGSL")
     p.shader(FIGURE_SHADERS + 2, "${sun.CAST_WGSL}${figure.POSED_WGSL}$FIGURE_SHADE_WGSL")
     p.shader(FIGURE_SHADERS + 3, "$LAMP_CAST_WGSL${figure.POSED_WGSL}$FIGURE_SHADE_WGSL")
-    let slots: Vec<render.VertexSlot> = [render.VertexSlot { stride: CORNER_BYTES, per_instance: false, attrs: [(0, 0, .F32x3), (1, 12, .F32x3), (2, 24, .F32x2), (3, 32, .F32x4), (4, 48, .F32x4)] }]
-    for s in c.crew.skin_slots(SKIN_AT) { slots.push(s.clone()) }
+    let slots = c.skin_slots()
     figure_passes(mut p, slots)
     p.pipeline(FIGURE_PIPELINES + 5, render.Pipeline { shader: FIGURE_SHADERS, layouts: [FIGURE_LAYOUT, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT], slots: slots.clone(), targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, blend: 1, cull: 0 })
     // both sides: a mirrored limb has its triangles the other way round
@@ -147,6 +153,36 @@ priv fn Cast.figure_pipelines(c: Cast, mut p: Painter) {
     p.pipeline(FIGURE_PIPELINES + 4, render.Pipeline { shader: FIGURE_SHADERS, layouts: [FIGURE_LAYOUT, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT], slots: slots.clone(), targets: [.Rgba16Float], depth: .Some(.Greater), cull: 0 })
     p.pipeline(FIGURE_PIPELINES + 3, render.Pipeline { shader: FIGURE_SHADERS + 3, layouts: [FIGURE_LAYOUT, FRAME_LAYOUT], slots, depth: .Some(.Less), depth_bias: 2, cull: 0, has_fragment: false })
 }
+/// Makes what figures that open need, when a picture first has one: mostly at the opening. All others keep a shader without a discard, which would
+/// slow down whatever reads the depth after it.
+fn Cast.ready_to_open(mut c: Cast, picture: kit.Picture, mut p: Painter) {
+    if c.can_open || !(picture.actors.any { a => a.opens } || picture.actors_on.any { h => h.carried.opens } || picture.limbs.any { l => l.limb.figure.opens }) { return }
+    c.can_open = true
+    let form = open_form().replace("@vertex fn vs(", "@vertex fn stiff(")
+    let posed = FIGURE_FORM_WGSL.replace("// opening looks", "@group(0) @binding(2) var<storage, read> figure_looks: array<vec4f>;")
+        .replace("// opening input", "@location(13) number: u32,")
+        .replace("// opening corner", "out.sight = vec4f(place, 0.0); if (number > 0x7fffffffu && figure_looks[(number & 0x7fffffffu) + 1u].z > 0.0) { out.sight.w = -1.0; }")
+    for k in 0..4u32 {
+        let (both, mask) = (k % 2 == 1, k > 1)
+        let code = form_kind("$form${figure.POSED_WGSL}$posed", both, mask)
+        p.shader(OPEN_FIGURES + k, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}$code")
+        let slots = c.skin_slots()
+        if mask { slots.push(cut_slot()) }
+        p.pipeline(OPEN_FIGURES + 4 + k, render.Pipeline { shader: OPEN_FIGURES + k, layouts: if mask { [FIGURE_LAYOUT, SURFACE_LAYOUT] } else { [FIGURE_LAYOUT] }, slots, targets: p.form_targets(), depth: .Some(.Greater), cull: 0 })
+    }
+}
+priv fn Cast.skin_slots(c: Cast) -> Vec<render.VertexSlot> {
+    let slots: Vec<render.VertexSlot> = [render.VertexSlot { stride: CORNER_BYTES, per_instance: false, attrs: [(0, 0, .F32x3), (1, 12, .F32x3), (2, 24, .F32x2), (3, 32, .F32x4), (4, 48, .F32x4)] }]
+    for s in c.crew.skin_slots(SKIN_AT) { slots.push(s.clone()) }
+    slots
+}
+/// The depth of one kind of surface in the crew: one seen from both sides, where a joint may mirror the winding and its outside is then the back of the
+/// triangle, and a cutout.
+priv fn form_kind(form: str, both: bool, mask: bool) -> str {
+    let out = if mask { cut_shader(form, true).replace("@builtin(vertex_index) vertex: u32, @location(0) corner: vec3f, @location(1) normal: vec3f,", "@location(2) uv: vec2f, @builtin(vertex_index) vertex: u32, @location(0) corner: vec3f, @location(1) normal: vec3f,") } else { form.clone() }
+    if both { out.replace("out.face = 2u;", WINDING) } else { out }
+}
+priv const WINDING: str = "out.face = select(0u, 1u, dot(r.a.xyz, cross(r.b.xyz, r.c.xyz)) < 0.0);"
 priv fn Cast.widen(mut c: Cast, room: u32, mut p: Painter) {
     if c.room > 0 { p.out.free(LOOKS) }
     c.room = room
@@ -295,7 +331,9 @@ priv fn Cast.gather<G: kit.Game>(mut c: Cast, mut picture: kit.Picture, mut p: P
     c.ahead = picture.camera.ahead
     c.alone = false
     c.high = 2.0 * (picture.camera.lens * 0.5).tan()
-    for r in 0..c.roles.len() { if !c.roles[r].guest.is_empty() { c.roles[r].guest[0].casting = 0 ; c.roles[r].guest[0].boxes.clear() ; c.roles[r].guest[0].round.clear() ; c.roles[r].guest[0].actors.clear() ; c.roles[r].guest[0].covers.clear() ; c.roles[r].guest[0].cloaked = false ; c.roles[r].guest[0].shared.clear() } }
+    c.ready_to_open(picture, mut p)
+    c.opening = opening(picture)[3] > 0.0
+    for r in 0..c.roles.len() { if !c.roles[r].guest.is_empty() { c.roles[r].guest[0].casting = 0 ; c.roles[r].guest[0].boxes.clear() ; c.roles[r].guest[0].round.clear() ; c.roles[r].guest[0].actors.clear() ; c.roles[r].guest[0].covers.clear() ; c.roles[r].guest[0].cloaked = false ; c.roles[r].guest[0].opens = false ; c.roles[r].guest[0].shared.clear() } }
     if !c.marches.is_empty() || !picture.crowds.is_empty() { c.march(mut picture, mut p) }
     c.marching = c.standing.len()
     c.mounts.clear()
@@ -666,9 +704,9 @@ priv fn Guest.cover(mut g: Guest, a: kit.Actor, cloak: bool) {
 }
 /// The high bit of the seat number marks an extra row and pairs of rows for the tinted
 /// corner ranges. The ranges follow figure_buffers, so even tinted neighbours share a draw.
-priv fn extra_look(mut rows: Vec<f32>, a: kit.Actor, m: model.Model) {
+priv fn extra_look(mut rows: Vec<f32>, a: kit.Actor, opens: bool, m: model.Model) {
     let start = rows.len()
-    for x in [a.opacity.clamp(0.0, 1.0), 0.0, 0.0, 0.0] { rows.push(x) }
+    for x in [a.opacity.clamp(0.0, 1.0), 0.0, if opens { 1.0 } else { 0.0 }, 0.0] { rows.push(x) }
     if a.part_tints().is_empty() { return }
     let base = 0u64
     for node in m.nodes {
@@ -716,14 +754,16 @@ priv fn Cast.put_limb<G: kit.Game>(mut c: Cast, l: kit.LostLimbSeen, index: u64,
 }
 priv fn Cast.put_posed<G: kit.Game>(mut c: Cast, r: u64, a: kit.Actor, index: u64, place: kit.Vec3, middle: kit.Vec3, tall: f32, thermal: f32, mut p: Painter) {
     let cloak = a.opacity < 0.999
-    let extra = cloak || !a.part_tints().is_empty()
+    let opens = a.opens && c.opening
+    let extra = cloak || opens || !a.part_tints().is_empty()
     let number = (c.looks.len() / 4).to_u32() + if extra { 2147483648u32 } else { 0u32 }
+    if opens { c.roles[r].guest[0].opens = true }
     let g = c.roles[r].guest[0]
     if !c.crew.put(g.kind, g.body, g.figure, number) { p.says("There are more figures in the picture than a graphics card can hold.") ; return }
     let (tint, glow) = (a.color.light(), a.glow.clamp(-1.0, 1000.0))
     let red = if thermal > 0.0 { warm_red(tint.x, a.heat) } else { tint.x }
     for x in [red, tint.y, tint.z, glow] { c.looks.push(x) }
-    if extra { extra_look(mut c.looks, a, g.body.model) }
+    if extra { extra_look(mut c.looks, a, opens, g.body.model) }
     let size = g.figure.size
     if a.casts { c.standing.push((middle, tall)) }
     // with `lights: false` it glows all the same, by its looks
@@ -938,7 +978,8 @@ priv fn Cast.bind_part(c: Cast, g: Guest, part: figure.Part, pass: u32, mut p: P
     let base = if mask { if both { CUT_SHEETS } else { CUT_FIGURES } } else if both { SHEETS } else { FIGURE_PIPELINES }
     let set: Option<u64> = if part.material is .Some(i) { g.sets[i] } else { .None }
     let painted = pass == 0 && base == FIGURE_PIPELINES && p.has_normal(set)
-    p.out.use_pipeline(p.lit_by(if painted { PAINTED_FIGURE } else { base + pass }))
+    let open = OPEN_FIGURES + 4 + (if both { 1u32 } else { 0u32 }) + (if mask { 2u32 } else { 0u32 })
+    p.out.use_pipeline(p.lit_by(if painted { PAINTED_FIGURE } else if pass == 1 && g.opens { open } else { base + pass }))
     if mask && g.cuts is .Some(id) { p.out.vertices(3, id, 0) }
     if mask || (!shadow && pass != 1) {
         p.out.use_group(if pass == 1 { 1 } else { 2 }, if set is .Some(s) { p.sets[s].group } else { NO_PICTURES })
@@ -1021,13 +1062,8 @@ priv fn figure_passes(mut p: Painter, slots: Vec<render.VertexSlot>) {
         let mask = base != SHEETS
         let shader = SHEET_SHADERS + i
         let colour = if mask { cut_shader(light, false) } else { light.clone() }
-        let depth = if mask { cut_shader(form, true).replace("@builtin(vertex_index) vertex: u32, @location(0) corner: vec3f, @location(1) normal: vec3f,", "@location(2) uv: vec2f, @builtin(vertex_index) vertex: u32, @location(0) corner: vec3f, @location(1) normal: vec3f,") } else { form.clone() }
-        if base != CUT_FIGURES {
-            // A joint may mirror the winding. Its outside is then the back of the triangle.
-            let side = "out.face = select(0u, 1u, dot(r.a.xyz, cross(r.b.xyz, r.c.xyz)) < 0.0);"
-            colour = colour.replace("out.face = 2u;", side)
-            depth = depth.replace("out.face = 2u;", side)
-        }
+        let depth = form_kind(form, base != CUT_FIGURES, mask)
+        if base != CUT_FIGURES { colour = colour.replace("out.face = 2u;", WINDING) }
         p.shader(shader, "$FRAME_WGSL$WIND_WGSL${sun.WGSL}$AIR_WGSL$STUFF_WGSL$LAID_WGSL$colour")
         p.shader(shader + 1, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}$depth")
         for pass in [0u32, 1, 4, 5] {
