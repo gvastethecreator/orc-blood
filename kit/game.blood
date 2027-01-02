@@ -44,6 +44,8 @@ pub trait Game {
     fn refracts() -> bool { false }
     /// ... for coloured shapes behind walls and for thermal vision (`highlight` and `heat` on a thing or an actor, `Picture.thermal`), ...
     fn highlights() -> bool { false }
+    /// ... for what falls off a figure, an arm, a leg or its head (`Actor.sever` and `Picture.limb`), ...
+    fn severs() -> bool { false }
     /// ... and for colours and drops over the whole picture (`Picture.filter`).
     fn filters() -> bool { false }
     /// A new game. `level` is only for the picture: 0 low, 1 medium, 2 high.
@@ -519,12 +521,13 @@ pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32) -> Picture {
     r.note(p.mend(r.camera))
     if !G.breaks() && p.broken { r.note("The picture has a thing that breaks, and the game doesn't say so. Write fn breaks() -> bool { true } into its impl kit.Game.") }
     // asked like this the compiler leaves all of it out where there are none
-    if !G.figures().is_empty() { r.note(p.mend_figures()) } else if p.crowds.len() + p.actors.len() + p.actors_on.len() + p.held.len() + p.borne.len() + p.sprites_on.len() + p.signs_on.len() + p.sweeps.len() + p.lines.len() > 0 {
+    if !G.figures().is_empty() { r.note(p.mend_figures()) } else if p.crowds.len() + p.actors.len() + p.actors_on.len() + p.limbs.len() + p.held.len() + p.borne.len() + p.sprites_on.len() + p.signs_on.len() + p.sweeps.len() + p.lines.len() > 0 {
         r.note("The picture has a figure, and the game's `figures` names none. Name its file there: fn figures() -> Vec<str> { [\"fox.glb\"] }.")
         p.actors.clear()
         p.crowds.clear()
         p.held.clear()
         p.actors_on.clear()
+        p.limbs.clear()
         p.borne.clear()
         p.sprites_on.clear()
         p.signs_on.clear()
@@ -556,6 +559,7 @@ pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32) -> Picture {
         for h in mut p.held { h.thing.highlight = .None }
     }
     if !G.harms() && (p.things.any { t => t.harm.shows() }) { r.note(unsaid("has a thing with `harm`", "harms")) ; for t in mut p.things { t.harm = Harm {} } }
+    if G.severs() { r.note(p.mend_limbs()) } else if !p.limbs.is_empty() { r.note(unsaid("has a part that came off a figure", "severs")) ; p.limbs.clear() }
     // nothing has to be taken out: the painter doesn't look at it then, and draws plaster as paint
     if !G.wears() && p.has_wear() { r.note(unsaid("has something old or of .Plaster", "wears")) }
     if G.filters() { r.note(p.mend_filter()) } else if p.filter.is_some() { r.note(unsaid("has a filter", "filters")) ; p.filter = .None }

@@ -1,4 +1,4 @@
-// The numbers that carve (carve/make.blood) wrote for one model, as a .glb with its pictures: colour, relief, and light with roughness and metal in one.
+// The numbers that carve (carve/make.blood) wrote for one model, as a .glb with its pictures: colour, relief, light with roughness and metal in one, and what glows if anything does.
 // A model with joints becomes a figure, with its movements.
 import fs from 'node:fs';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
@@ -89,6 +89,35 @@ function figureOf(b, at, bones) {
   return { joints: all.map((j, i) => ({ name: names[i], ...j })), clips, arms };
 }
 
+/** The colour times how much of it glows, as light adds up: so half a glow is half the light. */
+function lit(rgb, glow) {
+  const light = Float32Array.from({ length: 256 }, (_, i) => (i <= 10 ? i / 255 / 12.92 : ((i / 255 + 0.055) / 1.055) ** 2.4)), shown = (x) => Math.round(255 * (x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055));
+  const out = Buffer.alloc(rgb.length);
+  for (let i = 0; i < glow.length; i++) if (glow[i]) for (let c = 0; c < 3; c++) out[i * 3 + c] = shown(light[rgb[i * 3 + c]] * glow[i] / 255);
+  return out;
+}
+
+/** How much each point glows, and where no triangle covers one, as much as what is beside it: or the glow would fade along every seam. */
+function around(glow, has, size) {
+  const nine = Buffer.alloc(glow.length * 9);
+  for (let i = 0; i < glow.length; i++) nine[i * 9] = glow[i];
+  const whole = filled(nine, has, size);
+  return Uint8Array.from(glow, (_, i) => Math.round(whole[i * 9]));
+}
+
+/** One of its sheets after the other: a shape that lies on several has a word in front that no single one begins with, how many they are, and before each how long it is. */
+function sheetsIn(b, file) {
+  if (b.length < 8 || b.readUInt32LE(0) !== 0xffffffff) return [b];
+  const out = [];
+  let at = 8;
+  for (let left = b.readUInt32LE(4); left > 0; left--) {
+    if (at + 4 > b.length || at + 4 + b.readUInt32LE(at) > b.length) throw Error(`${file} is not whole`);
+    out.push(b.subarray(at + 4, at += 4 + b.readUInt32LE(at)));
+  }
+  if (!out.length || at !== b.length) throw Error(`${file} is not whole`);
+  return out;
+}
+
 /** `parts`: [[name, file]]. Gives the bytes, what to say, the joints that each clip moves, and of those that go somewhere the metres a second that they are made for and the line for the game. `clips`: what moves-check.mjs has to know of each. */
 export async function packed(parts) {
   const told = [], moved = Object.create(null), speeds = Object.create(null), strides = Object.create(null);
@@ -96,18 +125,17 @@ export async function packed(parts) {
   const doc = { asset: { version: '2.0', generator: GENERATOR }, scene: 0, scenes: [{ nodes: [] }], nodes: [], meshes: [], materials: [], accessors: [], bufferViews: [], buffers: [], images: [], textures: [], samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 33071 }] };
   const data = []; let at = 0;
   const view = (b, target) => { const i = doc.bufferViews.push({ buffer: 0, byteOffset: at, byteLength: b.length, ...(target ? { target } : {}) }) - 1; const pad = Buffer.alloc(-b.length & 3); data.push(b, pad); at += b.length + pad.length; return i; };
-  const loaded = await Promise.all(parts.map(async (p) => {
-    const [name, file] = p, b = fs.readFileSync(file);
-    const [n, k, size, bones] = [0, 4, 8, 12].map((o) => b.readUInt32LE(o));
-    const corners = b.subarray(16, 16 + n * 32), order = b.subarray(16 + n * 32, 16 + n * 32 + k * 4), end = 16 + n * 32 + k * 4 + size * size * 9, art = b.subarray(16 + n * 32 + k * 4, end);
-    if (art.length !== size * size * 9) throw Error(`${file} is not whole`);
+  const loaded = await Promise.all(parts.flatMap(([name, file]) => sheetsIn(fs.readFileSync(file), file).map((b) => [name, b, file])).map(async ([name, b, file]) => {
+    const [n, k, word, bones] = [0, 4, 8, 12].map((o) => b.readUInt32LE(o)), size = word & 0xffff, glows = word >= 65536;
+    const corners = b.subarray(16, 16 + n * 32), order = b.subarray(16 + n * 32, 16 + n * 32 + k * 4), flat = 16 + n * 32 + k * 4 + size * size * 9, end = flat + (glows ? size * size : 0), art = b.subarray(16 + n * 32 + k * 4, flat), glow = b.subarray(flat, end);
+    if (art.length !== size * size * 9 || (glows && glow.length !== size * size)) throw Error(`${file} is not whole`);
     const worn = bones ? b.subarray(end, end + n * 20) : null, rest = end + n * 20;
     const { joints, clips, arms } = bones ? figureOf(b, rest, bones) : { joints: null, clips: [], arms: [] };
     // points that no triangle covers take what is beside them
     let bare = 0; const px = size * size, has = new Uint8Array(px);
     for (let i = 0; i < px; i++) if (art[i * 9 + 5]) has[i] = 1; else bare++;
     const whole = filled(art, has, size), layer = (o) => { const r = Buffer.alloc(px * 3); for (let i = 0; i < px * 3; i++) r[i] = Math.round(whole[((i / 3) | 0) * 9 + o + i % 3]); return r; };
-    const pictures = await Promise.all([pack(layer(0), size, 'color'), pack(layer(3), size, 'relief'), pack(layer(6), size, 'surface')]);
+    const pictures = await Promise.all([pack(layer(0), size, 'color'), pack(layer(3), size, 'relief'), pack(layer(6), size, 'surface'), ...(glows ? [pack(lit(layer(0), around(glow, has, size)), size, 'color')] : [])]);
     return { name, n, k, size, corners, order, pictures, bare, worn, joints, clips, arms };
   }));
   const { joints, clips, arms } = loaded[0], prims = [];
@@ -127,7 +155,7 @@ export async function packed(parts) {
     const order = few ? Buffer.from(Uint16Array.from({ length: m.k }, (_, i) => m.order.readUInt32LE(i * 4)).buffer) : m.order;
     const indices = doc.accessors.push({ bufferView: view(order, 34963), componentType: few ? 5123 : 5125, count: m.k, type: 'SCALAR' }) - 1;
     const tex = m.pictures.map((b) => ({ index: doc.textures.push({ sampler: 0, source: doc.images.push({ mimeType: 'image/jpeg', bufferView: view(b) }) - 1 }) - 1 }));
-    const material = doc.materials.push({ name: m.name, pbrMetallicRoughness: { baseColorTexture: tex[0], metallicRoughnessTexture: tex[2], roughnessFactor: 1, metallicFactor: 1 }, normalTexture: tex[1], occlusionTexture: tex[2] }) - 1;
+    const material = doc.materials.push({ name: m.name, pbrMetallicRoughness: { baseColorTexture: tex[0], metallicRoughnessTexture: tex[2], roughnessFactor: 1, metallicFactor: 1 }, normalTexture: tex[1], occlusionTexture: tex[2], ...(tex[3] ? { emissiveTexture: tex[3], emissiveFactor: [1, 1, 1] } : {}) }) - 1;
     if (m.worn) {
       // which joints, and how much of each in a byte: together always 255
       const worn = Buffer.alloc(m.n * 8);
@@ -143,8 +171,10 @@ export async function packed(parts) {
       told.push(`${m.name}: ${m.k / 3} triangles, ${m.n} corners, pictures ${m.size}, ${(m.pictures.reduce((a, b) => a + b.length, 0) / 1e6).toFixed(2)} MB, ${(100 - m.bare / m.size / m.size * 100).toFixed(0)}% of them used`);
       continue;
     }
-    const mesh = doc.meshes.push({ name: m.name, primitives: [{ attributes, indices, material }] }) - 1;
-    doc.scenes[0].nodes.push(doc.nodes.push({ name: m.name, mesh }) - 1);
+    // the sheets of one thing are one thing
+    const same = doc.meshes.at(-1)?.name === m.name ? doc.meshes.at(-1) : null;
+    if (same) same.primitives.push({ attributes, indices, material });
+    else doc.scenes[0].nodes.push(doc.nodes.push({ name: m.name, mesh: doc.meshes.push({ name: m.name, primitives: [{ attributes, indices, material }] }) - 1 }) - 1);
     told.push(`${m.name}: ${m.k / 3} triangles, pictures ${m.size}, ${(m.pictures.reduce((a, b) => a + b.length, 0) / 1e6).toFixed(2)} MB, ${m.bare} points without a triangle`);
   }
   if (joints) {

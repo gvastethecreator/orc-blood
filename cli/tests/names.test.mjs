@@ -21,6 +21,7 @@ test('a plain name in a call is found', () => {
   assert.deepEqual(names('a.shape("Smile", 1.0) ; a.clear_shape("Blink")\nif a.passes_on("arm.R", "Reload", 1.2, [1.2]) || a.done_once("Jump", 0.6) || a.done_on_once("arm.R", "Wave", 0.5) {}'),
     ['shape Smile 1', 'shape Blink 1', 'clip Jump 2', 'joint arm.R 2', 'clip Reload 2', 'joint arm.R 2', 'clip Wave 2']);
   assert.deepEqual(names('a.stride("Walk", 1.5, 0.8, 0.3)\na.point("shoulder.R", "hand.R", g.at)\na.stop_point("shoulder.R")'), ['clip Walk 1', 'joint shoulder.R 2', 'joint hand.R 2', 'joint shoulder.R 3']);
+  assert.deepEqual(asked('if g.orc.sever(mut g.h, "arm.R", at, size, fly) is .Some(arm) {}\nif a.has_lost("arm.L") { a.regrow("arm.L") }').map((a) => [a.name, a.line, a.stops]), [['arm.R', 1, true], ['arm.L', 2, true], ['arm.L', 2, false]]);
 });
 
 test('names in actor calls and picture sweeps are looked at', () => {

@@ -59,6 +59,14 @@ priv fn odd_carry(h: ActorOn) -> str {
     if !by.is_empty() { return "has a carrier that $by" }
     odd_actor(h.carried)
 }
+priv fn odd_limb(l: LostLimbSeen) -> str {
+    let t = l.turn
+    if !whole3(l.at) { return "lies at ${say(l.at)}" }
+    if !(whole(t.x) && whole(t.y) && whole(t.z) && whole(t.w) && whole(l.fit)) { return "has a bad turn" }
+    if !whole3(l.limb.size) { return "has a size of ${say(l.limb.size)}" }
+    let odd = odd_actor(l.limb.figure)
+    if odd.is_empty() { "" } else { "is of a figure that $odd" }
+}
 priv fn odd_held(h: Held) -> str {
     let odd = odd_thing(h.thing)
     if !odd.is_empty() { return odd }
@@ -234,6 +242,15 @@ fn Picture.mend_pools(mut p: Picture) -> str {
     }
     p.pools.retain { s => !odd_pool(s) }
     if p.sea is .Some(s) && !(whole(s.caustics) && whole(s.surf)) { complain(mut why, "The picture's `sea` has `caustics` ${s.caustics} and `surf` ${s.surf}. $WHY") ; p.sea = .None }
+    why
+}
+fn Picture.mend_limbs(mut p: Picture) -> str {
+    let why = ""
+    for l in p.limbs {
+        let odd = odd_limb(l)
+        if !odd.is_empty() { complain(mut why, "The limb \"${l.limb.joint}\" $odd. $WHY") }
+    }
+    p.limbs.retain { l => odd_limb(l).is_empty() }
     why
 }
 fn Picture.mend_mirrors(mut p: Picture) -> str {

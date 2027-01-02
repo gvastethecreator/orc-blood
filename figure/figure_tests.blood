@@ -397,3 +397,32 @@ test "the same steps give the same bits" {
     assert sums[0] == sums[1] && sums[0] == BITS
 }
 priv const BITS: u64 = 52668708
+test "what is cut off shrinks to its joint, alone only that is left, and the next cut forgets it" {
+    let b = of(heron(crooked()))?
+    let f = Figure.new(b)
+    f.at = model.Vec3 { x: 3.0, y: 1.0, z: -2.0 }
+    f.size = 2.0
+    f.turn = about_y(0.4)
+    let whole = f.places.clone()
+    f.cut(b, b.model.nodes[2].name, false)
+    // the boom and what hangs on it, and nothing else
+    for n in 0..5u64 {
+        assert f.lacks(j(n)) == (b.model.branch(2)[n])
+        if !f.lacks(j(n)) { assert f.places[n].m == whole[n].m }
+        if f.lacks(j(n)) { assert spot_of(f.places[n]).minus(spot_of(whole[2])).length() < 0.01 }
+    }
+    f.places = whole.clone()
+    f.whole()
+    f.cut(b, b.model.nodes[2].name, true)
+    for n in 0..5u64 { assert f.lacks(j(n)) != b.model.branch(2)[n] }
+    let .Some((_, way)) = f.part_at(b, j(2)) else { assert false ; return }
+    assert way.length() > 0.1
+    f.places = whole.clone()
+    f.whole()
+    assert !f.lacks(j(2))
+    for n in 0..5u64 { assert f.places[n].m == whole[n].m }
+    // a name that isn't there takes nothing
+    f.cut(b, "nobody", false)
+    f.cut(b, "nobody", true)
+    for n in 0..5u64 { assert f.places[n].m == whole[n].m }
+}

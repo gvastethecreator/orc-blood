@@ -489,6 +489,8 @@ pub struct Picture {
     pub crowds: Vec<Crowd> = []
     pub held: Vec<Held>
     pub actors_on: Vec<ActorOn> = []
+    /// What came off figures: `p.limb(arm, g.h)`.
+    pub limbs: Vec<LostLimbSeen> = []
     pub borne: Vec<Borne>
     /// Sprites and lines that go with figures' joints. Only the picture knows where a joint is.
     pub signs_on: Vec<SignOn> = []

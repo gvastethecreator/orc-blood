@@ -42,6 +42,7 @@ impl kit.Game for Play {
     fn filters() -> bool { true }
     fn depth_of_field() -> bool { true }
     fn highlights() -> bool { true }
+    fn severs() -> bool { true }
     fn meshes(_level: u32) -> Vec<kit.Mesh> { [] }
     fn figures() -> Vec<str> { ["strider.glb", "holes.glb"] }
     fn crowds() -> Vec<(str, str)> { [("strider.glb", "Walk")] }

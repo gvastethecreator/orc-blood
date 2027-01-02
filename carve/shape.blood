@@ -3,8 +3,9 @@
 /// simple bodies and join and cut them. orc make turns it into triangles and pictures. See models.md.
 namespace carve
 
+/// `glow`: how much of its colour it gives off by itself, from 0 to 1: embers, lamps, burning signs, eyes.
 @derive(Copy)
-pub struct Paint { pub color: V3, pub rough: f32 = 0.7, pub metal: f32 = 0.0 }
+pub struct Paint { pub color: V3, pub rough: f32 = 0.7, pub metal: f32 = 0.0, pub glow: f32 = 0.0 }
 
 /// What is known about a place when it is painted: where, which way its surface looks, `open` 1 where all light comes in to 0 deep in a corner,
 /// `edge` above 0 on what stands out and below 0 in a groove. So dirt is `1.0 - at.open`, and wear is `at.edge`.
@@ -25,6 +26,8 @@ pub trait Shape {
     fn finer(f: Self, p: V3) -> f32 { 1.0 }
     /// Pieces of the picture never reach from one zone into another: number what lies close to something else, such as an arm beside a body.
     fn zone(f: Self, p: V3) -> u32 { 0 }
+    /// For something large: which of its pictures a place belongs to, each as large as `--size`. Without it there is one for all.
+    fn sheet(f: Self, p: V3) -> u32 { 0 }
     /// For a figure: its skeleton, joint after joint, each after the one it hangs on. And their names with a space between.
     fn bones(f: Self) -> Vec<Bone> { [] }
     fn names(f: Self) -> str { "" }

@@ -71,6 +71,7 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `arrow_to.blood` | An arrow at the edge towards a place that isn't in the picture | `p.arrow_to(kit.ArrowTo { at: lighthouse })`. Nothing shows while the place itself is in the picture. Behind the camera it still points the right way. |
 | `panel3d.blood` | Buttons on a sign | `kit.Panel3d`, `kit.PanelHit`, `kit.PanelButton`, `kit.panel3d(at, turn, wide, high)`, `panel.button`, `panel.set_label`, `panel.set_enabled`, `panel.hit`, `panel.step`, `panel.draw` |
 | `reach.blood` | Hold a joint on another figure | `actor.reach_to(root, tip, id, joint, offset)`, `actor.bend(root, way)`, `actor.stop_reach(root)`, `kit.pair(at, way, contact, release)` |
+| `limb.blood` | A figure loses an arm, a leg or its head, and that falls as a thing of its own | `if g.orc.sever(mut g.h, "shoulder.R", middle, size, fly) is .Some(arm) { g.arms.push(arm) }`, `p.limb(arm, g.h)`, `a.lose(joint)`, `a.has_lost(joint)`, `a.regrow(joint)` |
 | `actor.blood` | A figure with a skeleton, a person or a fox: what it does in every step | `g.fox.play("Walk")`, `g.fox.step(at, way)`, `p.actor(g.fox)` |
 | `daylight.blood` | Sun, moon, sky, horizon and shade by hour of the day | `p.daylight(g.hour, kit.Day {})`, `kit.daylight(hour, shape)` |
 | `weather.blood` | Rain, snow, wind and storms | `kit.WeatherKind`, `kit.Weather`, `kit.weather(seed)`, `sky.set(kind, steps)`, `sky.step()`, `sky.apply(mut p, focus)` |
@@ -1642,6 +1643,21 @@ A game fills `kit.Picture` and never paints. What it gets without asking: sunlig
 - Glass (`BLEND`) is painted with other panes, ordered by the middle of the pose. Use it for visors and lenses. Figures also show holes with `MASK`. Both sides of every triangle are drawn, and `doubleSided` turns the normal towards the side you see.
 - For a blow from the front, call `a.jolt("chest", kit.RIGHT, 0.35, 14)` before `step`. The chest and its children lean back. A negative angle about `kit.RIGHT` bows them forward. A positive angle about `kit.AHEAD` tips them to the actor's right. The hit peaks on that step and fades over the next 14. Use up to 16 joints, ±1.4 radians and 1 to 180 steps. Another hit on a joint replaces its turn. A seventeenth joint waits for a new hit after one of the first 16 has settled.
 - In `draw`, `p.sign_on(a, "hand.R", kit.Sign { at: kit.UP.times(0.08), text: "12" })` puts the sign on the hand, with the axes of `held`. Joint signs wholly outside the picture do not count towards the limit. It faces the actor. To face out, set `turn: kit.turn_about(kit.UP, std.f32.PI)` on the sign.
+- **What a figure loses:** `sever` takes everything off that hangs on a joint and lets it fall into a `kit.heap`. To draw what fell with `p.limb`, say `fn severs() -> bool { true }` in `impl kit.Game`. Any file with a skeleton will do. Where it was joined the skin closes to a point.
+
+  ```blood
+  // in the struct `h: kit.Heap`, `arms: Vec<kit.LostLimb>`. In `step`, when the blow strikes:
+  // the middle of the arm from the feet (right +x, ahead -z), a box round it as it hangs, and how fast it flies
+  let (middle, size) = (kit.vec3(0.25, 1.05, 0.0), kit.vec3(0.14, 0.72, 0.14))
+  if g.orc.sever(mut g.h, "shoulder.R", middle, size, way.times(2.0)) is .Some(arm) { g.arms.push(arm) }
+  g.h.step()
+
+  // in `draw`
+  p.actor(g.orc)
+  for arm in g.arms { p.limb(arm, g.h) }
+  ```
+
+  It is `.None` when that joint was lost before. The limb begins where the figure had it, in the pose of that step, and comes to lie along its box. Walls and steps that it should meet go into the heap with `h.add`. What the lost hand held isn't drawn any more: let it fall yourself. The figure goes on as before, so give it another walk, and ask `a.has_lost("shoulder.R")` before a blow with that arm. `a.lose("hand.R")` takes a part away with nothing that falls, and `a.regrow("hand.R")` brings it back: these two need no word. The kit doesn't know what hangs on what. A hand that went with its arm can be taken off once more, and then a box falls that nobody sees, so ask `a.has_lost("shoulder.R")` first. Somebody carried with `p.actor_on` has their true place only in the picture: their arm falls from where the actor itself stands.
 - `a.hide("Hat")` hides every part using that material. `a.hide_camera("Head")` keeps its shadow. `a.show_part("Head")` restores it. `a.tint_part("Coat", kit.rgb(0xff8040))` multiplies the figure's colour on that material until `a.clear_tint("Coat")`. Each list holds 16 names. When full, it ignores new names until you clear one. `a.opacity = 0.25` draws a translucent cloak with the glass. Like glass, a translucent figure stays out of live monitors, wall mirrors and wet floor reflections, even at `opacity = 0.99`. Inner and back faces show through it. The shadow stays solid until the figure disappears at 0.001. Set `a.casts = false` to drop it sooner. What the figure holds stays visible. Hiding a material also turns off its light. Tinting it colours the light it gives. Hidden parts do not count towards the triangles in `orc see --inspect`.
 - A figure gives off less light as its opacity falls. Set `a.lights = false` to keep the figure glowing without lighting its surroundings.
 - `color` tints the whole figure, `glow` is for its glowing parts as in a model, and what glows lights what is near it.

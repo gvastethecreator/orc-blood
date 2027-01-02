@@ -459,6 +459,7 @@ impl Game for Reading {
 /// One part of the picture in each run, by its seed, as a game keeps only its first complaint.
 struct Shining { part: u64 }
 impl Game for Shining {
+    fn figures() -> Vec<str> { ["fox.glb"] }
     fn about() -> About { about("shining").reflection("hall.png") }
     fn meshes(level: u32) -> Vec<Mesh> { [] }
     fn start(seed: u64, level: u32) -> Self { Shining { part: seed } }
@@ -468,6 +469,7 @@ impl Game for Shining {
         if g.part == 2 { p.pool(Liquid { at: UP }) }
         if g.part == 4 { p.add(Thing { shape: .Ball, at: UP, highlight: .Some(rgb(0xFFA060)) }) }
         if g.part == 5 { p.thermal = 0.5 }
+        if g.part == 7 { let (a, h) = (actor("fox.glb", 1.0, Vec3 {}), heap(2)) ; if a.sever(mut h, "tail", UP, UP, UP) is .Some(l) { p.limb(l, h) } }
         if g.part == 3 { p.reflect = .Some(Reflect { room: .Some(ReflectionRoom { low: vec3(-1.0, -1.0, -1.0), high: vec3(1.0, 1.0, 1.0), at: Vec3 {} }) }) }
     }
     fn state(g: Self) -> State { .Playing }
@@ -512,6 +514,7 @@ impl Game for Saying {
     fn wall_mirrors() -> bool { true }
     fn depth_of_field() -> bool { true }
     fn refracts() -> bool { true }
+    fn severs() -> bool { true }
     fn highlights() -> bool { true }
     fn filters() -> bool { true }
     fn start(seed: u64, level: u32) -> Self { Saying {} }
@@ -521,12 +524,12 @@ impl Game for Saying {
     fn numbers(g: Self, mut n: Numbers) {}
     fn auto(g: Self) -> Option<Moves> { .None }
 }
-test "soft shadows, pools, rooms, shapes behind walls and thermal vision each tell the line to write" {
-    for (part, word) in [(1u64, "soft_shadows"), (2, "pools"), (3, "rooms"), (4, "highlights"), (5, "highlights")] {
+test "soft shadows, pools, rooms, shapes behind walls, thermal vision and lost parts each tell the line to write" {
+    for (part, word) in [(1u64, "soft_shadows"), (2, "pools"), (3, "rooms"), (4, "highlights"), (5, "highlights"), (7, "severs")] {
         let r = run<Shining>(part, 1)
         let p = r.picture(1.0)
         assert r.problem().contains("fn $word() -> bool { true }") && p.pools.is_empty() && !p.has_room()
-        assert p.thermal == 0.0 && !(p.things.any { t => t.highlight.is_some() })
+        assert p.thermal == 0.0 && p.limbs.is_empty() && !(p.things.any { t => t.highlight.is_some() })
     }
     // and nothing is said where nothing of it is used
     let r = run<Shining>(6, 1)

@@ -1,0 +1,73 @@
+/// A figure loses an arm, a leg or its head, and that falls as a thing of its own. Any file with a skeleton will do: nothing has to be cut in it.
+///
+///     // in `step`, when the blow strikes. The middle of the arm from the feet, its size, and how fast it flies
+///     if g.orc.sever(mut g.h, "shoulder.R", kit.vec3(0.3, 1.1, 0.0), kit.vec3(0.14, 0.7, 0.14), way.times(3.0)) is .Some(arm) { g.arms.push(arm) }
+///     g.h.step()
+///     // in `draw`: the figure without it, and the arm where it lies
+///     p.actor(g.orc)
+///     for arm in g.arms { p.limb(arm, g.h) }
+///     // and in `impl kit.Game`, for `p.limb`: a game without the word can't draw what fell, and doesn't carry that part of the painter
+///     fn severs() -> bool { true }
+///
+/// Where it was joined the skin closes to a point. What the figure does then is the game's: another walk, no more blows with that arm.
+namespace kit
+
+/// What came off: the figure as it stood then, of which only this part shows, and the box that falls for it.
+@derive(Copy)
+priv struct Came { at: Vec3, turn: Turn, step: u64 }
+pub struct LostLimb {
+    pub joint: str
+    /// Its tint, glow and opacity are still the game's.
+    pub figure: Actor
+    /// Its number in the heap, for `h.pose`, `h.push` and `h.take`.
+    pub part: u32
+    pub size: Vec3
+    priv came: Came
+}
+/// A limb at one moment, for the painter.
+pub struct LostLimbSeen { pub limb: LostLimb, pub at: Vec3, pub turn: Turn, pub fit: f32 = 1.0 }
+
+/// It comes to lie in its box within so many steps. At first it is where the figure had it.
+priv const LIMB_FITS: f32 = 14.0
+
+/// Everything on this joint comes off and falls into the heap. `at`: its middle from the feet, in the figure's own axes, its right +x, ahead -z.
+/// `size`: a box round it, in the same axes, as it hangs. None if it was gone already, or the figure knows 64 other joints. With no room in the heap it is gone and nothing falls.
+/// The kit doesn't know what hangs on what. A hand that went with its arm can be taken off once more, and then a box falls that nobody sees: ask
+/// `a.has_lost` for the arm first.
+pub fn Actor.sever(mut a: Actor, mut h: Heap, joint: str, at: Vec3, size: Vec3, fly: Vec3, dense: f32 = 900.0) -> Option<LostLimb> {
+    if joint.is_empty() || a.has_lost(joint) { return .None }
+    let figure = a.only(joint)
+    a.lose(joint)
+    if !a.has_lost(joint) { return .None }
+    let s = figure.seen(1.0)
+    let turn = turn_about(UP, s.yaw)
+    let place = s.at.plus(turn.apply(at))
+    if !place.is_finite() || !size.is_finite() || h.room() == 0 { return .None }
+    // with a side of some 10^11 metres its mass would be no number any more
+    let size = vec3(size.x.abs().clamp(0.02, 100.0), size.y.abs().clamp(0.02, 100.0), size.z.abs().clamp(0.02, 100.0))
+    let part = h.add(place, turn, size, if dense > 0.0 { dense.min(20000.0) } else { 900.0 })
+    let .Some(body) = h.free([part]) else { h.take(part) ; return .None }
+    let fly = if fly.is_finite() { fly } else { Vec3 {} }
+    h.launch(body, fly, UP.cross(fly).times(1.5))
+    .Some(LostLimb { joint: joint.clone(), figure, part, size, came: Came { at: place, turn, step: h.steps } })
+}
+
+/// A limb that came off, where the heap has it. One that was taken out of the heap isn't drawn.
+pub fn Picture.limb(mut p: Picture, l: LostLimb, h: Heap) {
+    if !h.knows(l.part) { return }
+    let (at, turn) = h.pose(l.part, p.between)
+    let steps = (if h.steps > l.came.step { h.steps - l.came.step } else { 0 }).to_f32() - 1.0 + p.between
+    p.limbs.push(LostLimbSeen { limb: l.clone(), at, turn, fit: soft(0.0, LIMB_FITS, steps) })
+}
+
+/// How the figure has to be turned and where its part's middle comes to lie. `middle` and `way`: of the part as the figure had it, in the world.
+pub fn LostLimbSeen.lies(l: LostLimbSeen, middle: Vec3, way: Vec3) -> (Turn, Vec3) {
+    let c = l.limb.came
+    let s = l.limb.size
+    // its longer side, on the end that is nearer to where the part points
+    let long = if s.y >= s.x && s.y >= s.z { UP } else if s.x >= s.z { RIGHT } else { AHEAD }
+    let side = c.turn.apply(long)
+    let into = turn_from_to(way, if side.dot(way) < 0.0 { side.times(-1.0) } else { side })
+    let turned = c.turn.back().then(l.turn)
+    ((Turn {}).mix(into, l.fit).then(turned).tidy(), l.at.plus(turned.apply(middle.minus(c.at).times(1.0 - l.fit))))
+}

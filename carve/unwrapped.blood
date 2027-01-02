@@ -254,7 +254,7 @@ pub fn apart_of(p: V3, gap: f32) -> f32 { if p.x == 0.0 { 0.0 } else { ramp(0.0,
 /// A part with its skeleton, for pack.mjs: as `in_bytes`, then who wears each corner, then the joints, their names and the clips.
 pub fn in_bytes_worn(m: Mesh3D, size: u64, art: Vec<u8>, bones: [Bone], zones: [u32], names: str, clips: std.bytes.Bytes, apart: Vec<f32> = []) -> std.bytes.Bytes {
     let b = std.bytes.Bytes.with_capacity(16 + m.positions.len() * 52 + m.indices.len() * 4 + art.len())
-    for x in [m.positions.len().to_u32(), m.indices.len().to_u32(), size.to_u32(), bones.len().to_u32()] { b.push_u32_le(x) }
+    for x in [m.positions.len().to_u32(), m.indices.len().to_u32(), size_told(size, art.len()), bones.len().to_u32()] { b.push_u32_le(x) }
     for i in 0..m.positions.len() {
         let (p, n, u) = (m.positions[i], m.normals[i], m.uvs[i])
         for x in [p.x, p.y, p.z, n.x, n.y, n.z, u.u, u.v] { b.push_u32_le(x.to_bits()) }

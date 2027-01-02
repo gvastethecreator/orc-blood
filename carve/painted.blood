@@ -87,8 +87,9 @@ fn byte(x: f32) -> u8 { (held(x, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
 fn shown(x: f32) -> u8 { byte(if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f32.pow(x, 1.0 / 2.4) - 0.055 }) }
 
 /// Nine bytes for each point of the picture: colour, relief, and light with roughness and metal. A point that no triangle covers stays 0.
+/// Where anything glows, one byte more for each point comes after all of them: how much.
 pub fn painted<F: Shape + std.Copy>(f: F, m: Mesh3D, size: u64) -> Vec<u8> needs { std.tasks.Tasks } {
-    let out = Vec.filled<u8>(size * size * 9, 0u8)
+    let out = Vec.filled<u8>(size * size * 10, 0u8)
     let rows: u64 = 16
     let bins: Vec<Vec<u32>> = [[] for _ in 0..(size + rows - 1) / rows]
     let s = size.to_f32()
@@ -99,7 +100,7 @@ pub fn painted<F: Shape + std.Copy>(f: F, m: Mesh3D, size: u64) -> Vec<u8> needs
         for r in a..std.num.min<u64>(b, bins.len() - 1) + 1 { bins[r].push(k.to_u32()) }
         k += 3
     }
-    std.tasks.par_for_chunks_mut(mut out.slice_mut(0, size * size * 9), size * rows * 9) { ci, mut chunk =>
+    std.tasks.par_for_chunks_mut(mut out.slice_mut(0, size * size * 10), size * rows * 10) { ci, mut chunk =>
         for first in bins[ci] {
             let t = first.to_u64()
             let (i0, i1, i2) = (m.indices[t].to_u64(), m.indices[t + 1].to_u64(), m.indices[t + 2].to_u64())
@@ -113,7 +114,7 @@ pub fn painted<F: Shape + std.Copy>(f: F, m: Mesh3D, size: u64) -> Vec<u8> needs
             let right = e1.mul((cy - ay) / area).sub(e2.mul((by - ay) / area))
             let down = e2.mul((bx - ax) / area).sub(e1.mul((cx - ax) / area))
             let y0 = high(low(ay, low(by, cy)).floor(), (ci * rows).to_f32()).to_u64()
-            let y1 = std.num.min<u64>(high(high(ay, high(by, cy)).ceil(), 0.0).to_u64() + 1, ci * rows + chunk.len / (size * 9))
+            let y1 = std.num.min<u64>(high(high(ay, high(by, cy)).ceil(), 0.0).to_u64() + 1, ci * rows + chunk.len / (size * 10))
             let x0 = high(low(ax, low(bx, cx)).floor(), 0.0).to_u64()
             let x1 = std.num.min<u64>(high(high(ax, high(bx, cx)).ceil(), 0.0).to_u64() + 1, size)
             for y in y0..y1 { for x in x0..x1 {
@@ -136,20 +137,28 @@ pub fn painted<F: Shape + std.Copy>(f: F, m: Mesh3D, size: u64) -> Vec<u8> needs
                 let top = n.cross(tangent)
                 if top.dot(down) > 0.0 { top = top.mul(-1.0) }
                 let told = at3(fine.dot(tangent), fine.dot(top), high(fine.dot(n), 0.12)).unit()
-                let o = ((y - ci * rows) * size + x) * 9
+                let o = ((y - ci * rows) * size + x) * 10
                 chunk[o] = shown(c.color.x) ; chunk[o + 1] = shown(c.color.y) ; chunk[o + 2] = shown(c.color.z)
                 chunk[o + 3] = byte(told.x * 0.5 + 0.5) ; chunk[o + 4] = byte(told.y * 0.5 + 0.5) ; chunk[o + 5] = byte(told.z * 0.5 + 0.5)
-                chunk[o + 6] = byte(open) ; chunk[o + 7] = byte(c.rough) ; chunk[o + 8] = byte(c.metal)
+                chunk[o + 6] = byte(open) ; chunk[o + 7] = byte(c.rough) ; chunk[o + 8] = byte(c.metal) ; chunk[o + 9] = byte(c.glow)
             } }
         }
     }
-    out
+    let (art, glow, any) = (Vec.with_capacity<u8>(size * size * 10), Vec.with_capacity<u8>(size * size), false)
+    for i in 0..size * size {
+        for j in 0..9u64 { art.push(out[i * 10 + j]) }
+        glow.push(out[i * 10 + 9]) ; any = any || out[i * 10 + 9] != 0u8
+    }
+    if any { for g in glow { art.push(g) } }
+    art
 }
+/// The size of its pictures as pack.mjs reads it: 65536 more says that how much it glows comes after them.
+fn size_told(size: u64, art: u64) -> u32 { size.to_u32() + (if art > size * size * 9 { 65536u32 } else { 0u32 }) }
 
 /// One part as numbers, for pack.mjs: corners, triangles, and the pictures.
 pub fn in_bytes(m: Mesh3D, size: u64, art: Vec<u8>) -> std.bytes.Bytes {
     let b = std.bytes.Bytes.with_capacity(16 + m.positions.len() * 32 + m.indices.len() * 4 + art.len())
-    for x in [m.positions.len().to_u32(), m.indices.len().to_u32(), size.to_u32(), 0u32] { b.push_u32_le(x) }
+    for x in [m.positions.len().to_u32(), m.indices.len().to_u32(), size_told(size, art.len()), 0u32] { b.push_u32_le(x) }
     for i in 0..m.positions.len() {
         let (p, n, u) = (m.positions[i], m.normals[i], m.uvs[i])
         for x in [p.x, p.y, p.z, n.x, n.y, n.z, u.u, u.v] { b.push_u32_le(x.to_bits()) }
