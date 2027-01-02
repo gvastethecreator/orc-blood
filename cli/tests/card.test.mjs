@@ -235,15 +235,19 @@ test('Chrome is only taken from where programs lie, and a window only opens wher
 });
 
 /** A card that needs `ms` for a picture, or `ms(now)`, does one after the other and says so `late` ms afterwards, behind a screen that asks for `hz` pictures a second.
- *  `drawn`: when; `most`: so many were on their way at once; `waits`: how long each one took from handing over until it was done. */
-function played({ ms, hz, late = 0, seconds = 10, ahead = (now) => new Ahead(now) }) {
-  let now = 0, free = 0, most = 0;
+ *  `drawn`: when; `most`: so many were on their way at once; `waits`: how long each one took from handing over until it was done.
+ *  With `looks` the browser hears of it only every so many ms and when something is handed over; `kick`: a turn that draws nothing hands over an empty list. */
+function played({ ms, hz, late = 0, seconds = 10, looks = 0, kick = true, ahead = (now) => new Ahead(now) }) {
+  let now = 0, free = 0, most = 0, timer = 37;
   const a = ahead(() => now), ends = [], drawn = [], waits = [];
   for (let k = 0; k < seconds * hz; k++) {
     const turn = k * 1000 / hz;
-    while (ends.length && ends[0].at <= turn) { const e = ends.shift(); now = e.at; e.done(); }
+    const hear = (until, at) => { while (ends.length && ends[0].at <= until) { const e = ends.shift(); now = at ?? e.at; e.done(); } };
+    if (looks) for (; timer <= turn; timer += looks) hear(timer, timer); else hear(turn);
     now = turn;
-    if (a.full()) continue;
+    const full = a.full();
+    if (looks && (!full || kick)) hear(turn, turn);
+    if (full) continue;
     free = Math.max(free, now) + (typeof ms === 'function' ? ms(now) : ms);
     drawn.push(now);
     waits.push(free - now);
@@ -274,6 +278,19 @@ test('a quick card misses no turn, on a quick screen and with a browser that ans
     // at the very beginning, before the card has answered twice, nothing is known of it yet
     assert.ok(missed.every((at) => at < 100), `${ms} ms at ${hz} a second, told ${late} ms late: missed at ${missed.slice(0, 9).map(Math.round)}`);
   }
+});
+
+test('a browser that looks for finished pictures only now and then shows as many, because a turn that draws nothing hands over an empty list', () => {
+  let lost = 0;
+  for (const [hz, ms] of [[60, 12], [60, 20], [60, 24], [60, 31], [60, 42], [144, 8], [144, 15], [144, 31]]) {
+    const p = played({ ms, hz, looks: 100 }), most = Math.min(hz, 1000 / ms), what = `${ms} ms at ${hz} a second: ${p.each.toFixed(1)} of ${most.toFixed(1)}`;
+    assert.ok(p.each > most * 0.97, what);
+    const gaps = p.drawn.slice(31).map((at, k) => at - p.drawn[30 + k]);
+    // one turn more than with a browser that hears at once: it hears only when the next turn hands something over
+    assert.ok(Math.max(...gaps) <= ms + 3 * 1000 / hz + 1, `${what}, up to ${Math.max(...gaps).toFixed(0)} ms apart`);
+    lost = Math.max(lost, 1 - played({ ms, hz, looks: 100, kick: false }).each / most);
+  }
+  assert.ok(lost > 0.2, 'and without it some are lost, or this test would say nothing');
 });
 
 test('a quick card that is suddenly slow is noticed at once, not when a long line has come together', () => {

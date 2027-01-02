@@ -334,6 +334,8 @@ impl kit.Game for Play {
       if (!wait) return route.continue();
       held.push(route);
     });
+    // A card that keeps up, so that every step has its picture and the game stops at exactly the step that lacks a file. What a slow one does stands in the test above.
+    await page.addInitScript(() => { GPUQueue.prototype.onSubmittedWorkDone = () => Promise.resolve(); });
     await page.clock.install({ time: 1000 });
     await page.clock.pauseAt(60000);
     await page.goto(at);
@@ -347,11 +349,9 @@ impl kit.Game for Play {
     assert.deepEqual(asked, later.slice(0, 3));
     assert.ok(await go(() => sign.isVisible()), 'the second room has to wait');
     assert.equal(await sign.innerText(), 'Loading');
-    // it notices with its first picture of that room, and no more than six steps lie between two pictures while files are on their way
-    const stood = await words();
-    assert.match(stood, /room 1 steps 6[0-5]\b/);
+    assert.match(await words(), /room 1 steps 60\b/);
     await page.clock.runFor(1500);
-    assert.equal(await words(), stood);
+    assert.match(await words(), /room 1 steps 60\b/);
     assert.equal(held.length, 3);
     wait = false;
     await held[0].fulfill({ status: 503, body: '' });

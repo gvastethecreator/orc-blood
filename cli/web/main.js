@@ -795,6 +795,8 @@ function live(o, cover, again = false) {
       // The card has enough before it: this turn draws nothing, the game and its sound go on. It counts neither as late nor as quick, for the time is taken
       // from one drawn picture to the next.
       if (ahead.full()) {
+        // Firefox looks for finished pictures only every 100 ms and when something is handed over: without this it would hear too late that the card is free.
+        host.device.queue.submit([]);
         keeper?.keep(game, now);
         keeper?.leave();
         sound?.look(() => game.camera());
