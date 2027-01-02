@@ -1,0 +1,90 @@
+namespace carve
+
+/// The animal of the joint tests, on hooves, `by` times as large.
+priv fn hoofed_lines(stride: f32) -> Vec<Line> { let (_, _, lines) = standing_beast(true, 0.16, stride) ; [Line { thick: 0.05, ..l.clone() } for l in lines] }
+priv fn on_hooves(like: Like, by: f32, stride: f32) -> Rig fails { Error } { rig(Figure { lines: larger(hoofed_lines(stride), by), moves: [], like })? }
+priv fn degrees(x: f32) -> f32 { x * 57.29578 }
+/// How far a wrist is bent from straight, to the back.
+priv fn wrist_bend(l: [V3]) -> f32 { degrees(leans(l[1], l[2]) - leans(l[2], l[3])) }
+/// The four joints of a leg at the moment `k`.
+priv fn leg_at(r: Rig, t: Track, k: u64, leg: str) -> Vec<V3> { let all = put_together(r, t, k) ; [all[at_name(r, "$leg.$n")].p for n in ["upper", "lower", "heel", "foot"]] }
+
+test "on hooves the hock folds only backwards, in every moment of a step, and always with the stifle" {
+    for (by, speed, stride) in [(1.0f32, 1.41f32, 0.05f32), (1.0, 0.9, 0.05), (1.0, 1.8, 0.05), (2.0, 2.0, 0.05), (1.0, 1.41, 0.12)] {
+        let r = on_hooves(.Hoofed, by, stride)?
+        let t = tracked(r, "Walk", .Walk, speed)?
+        for leg in ["hind.L", "hind.R"] {
+            let rest: Vec<V3> = [v(r.bones[at_name(r, "$leg.$n")].at) for n in ["upper", "lower", "heel", "foot"]]
+            let (least, most): (f32, f32) = (1000.0, 0.0)
+            for k in 0..t.moments {
+                let l = leg_at(r, t, k, leg)
+                let (hock, stifle) = (degrees(hock_angle(l.view_of())), degrees(stifle_of(l.view_of())))
+                if !(hock < 171.0 && hock > 60.0) { fail beyond("$leg at moment $k: its hock stands at $hock degrees, and 180 is straight") }
+                let apart_by = hock - degrees(hock_angle(rest.view_of())) - stifle + degrees(stifle_of(rest.view_of()))
+                if apart_by.abs() > 3.0 { fail beyond("$leg at moment $k: hock and stifle bend $apart_by degrees apart") }
+                least = low(least, hock)
+                most = high(most, hock)
+            }
+            // it does fold as the foot swings ahead: 37 and 49 degrees were measured in sheep and horses
+            assert most - least > 20.0
+        }
+    }
+}
+
+test "on hooves the front wrist stays as at rest until the hoof leaves the ground, and bends most in the swing" {
+    let r = on_hooves(.Hoofed, 1.0, 0.05)?
+    let t = tracked(r, "Walk", .Walk, 1.41)?
+    let round = t.moments - 1
+    for leg in ["front.L", "front.R"] {
+        let rest: Vec<V3> = [v(r.bones[at_name(r, "$leg.$n")].at) for n in ["upper", "lower", "heel", "foot"]]
+        let (folded, when): (f32, f32) = (0.0, 0.0)
+        for h in t.held {
+            if r.names[h.joint] != "$leg.foot" { continue }
+            for k in 0..round {
+                let a = part(k.to_f32() / round.to_f32() - h.from)
+                let more = wrist_bend(leg_at(r, t, k, leg).view_of()) - wrist_bend(rest.view_of())
+                if a > 0.04 && a < 0.6 && more.abs() > 6.0 { fail beyond("$leg at $a of its step: its wrist is bent by $more degrees and the hoof still stands") }
+                if more > folded { folded = more ; when = a }
+            }
+        }
+        assert folded > 40.0
+        assert (when - 0.76).abs() < 0.08
+    }
+}
+
+test "a hoof stays where it stands, none goes into the ground, and the round closes" {
+    for (by, speed) in [(1.0f32, 0.8f32), (1.0, 1.41), (1.0, 1.9), (0.5, 1.0)] {
+        let r = on_hooves(.Hoofed, by, 0.05)?
+        let t = tracked(r, "Walk", .Walk, speed)?
+        let (worst, on, deep) = slid(r, t)
+        assert worst < 0.0005 * r.tall
+        assert deep < 0.0005 * r.tall
+        assert on > t.moments / 2
+        let (first, last) = (put_together(r, t, 0), put_together(r, t, t.moments - 1))
+        for j in 0..first.len() { assert first[j].p.distance(last[j].p) < 0.00001 }
+    }
+}
+
+test "on hooves only the walk is another, and who can't go so is told why" {
+    let (plain, hoofed) = (on_hooves(.Plain, 1.0, 0.05)?, on_hooves(.Hoofed, 1.0, 0.05)?)
+    for (gait, speed) in [(Gait.Trot, 3.2f32), (Gait.Gallop, 6.0)] {
+        let (a, b) = (tracked(plain, "Go", gait, speed)?, tracked(hoofed, "Go", gait, speed)?)
+        assert a.turns.len() == b.turns.len()
+        for i in 0..a.turns.len() { let (p, q) = (a.turns[i], b.turns[i]) ; assert p.x == q.x && p.y == q.y && p.z == q.z && p.w == q.w }
+    }
+    assert std.text.contains(refused(Figure { lines: person(), moves: [], like: .Hoofed }, .Walk), "four legs")
+    let lines = hoofed_lines(0.05)
+    let three = lines.clone()
+    for i in 0..three.len() { if three[i].name == "hind.L" { three[i].points = [three[i].points[0], three[i].points[1], three[i].points[3]] } }
+    assert std.text.contains(refused(Figure { lines: three, moves: [], like: .Hoofed }, .Walk), "has 3 points")
+    let wrong = lines.clone()
+    for i in 0..wrong.len() { if wrong[i].name == "hind.L" { let p = wrong[i].points[2] ; wrong[i].points[2] = (p.0, p.1, p.2 + 0.5) } }
+    assert std.text.contains(refused(Figure { lines: wrong, moves: [], like: .Hoofed }, .Walk), "hind.L doesn't bend like one")
+}
+
+test "orc says of an animal on hooves that it is one, and of one with paws that it isn't" {
+    for hoofed in [false, true] {
+        let (places, corners, _) = standing_beast(hoofed, 0.16, 0.05)
+        assert stood(places.view_of(), corners.view_of())?.hoofed == hoofed
+    }
+}

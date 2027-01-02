@@ -1,0 +1,179 @@
+namespace carve
+
+/// A closed round piece from `a` to `b`, `ra` and `rb` thick, rounded at both ends.
+priv fn round(mut places: Vec<V3>, mut corners: Vec<u32>, a: V3, b: V3, ra: f32, rb: f32) {
+    let along = b.sub(a).unit()
+    let side = (if along.x.abs() < 0.9 { at3(1.0, 0.0, 0.0) } else { at3(0.0, 1.0, 0.0) }).cross(along).unit()
+    let up = along.cross(side)
+    let first = places.len()
+    for (t, out, wide) in [(0.0f32, -0.95f32, 0.3f32), (0.0f32, -0.6f32, 0.8f32), (0.0f32, 0.0f32, 1.0f32), (1.0f32, 0.0f32, 1.0f32), (1.0f32, 0.6f32, 0.8f32), (1.0f32, 0.95f32, 0.3f32)] {
+        let r = mix(ra, rb, t)
+        let mid = a.lerp(b, t).add(along.mul(out * r))
+        for k in 0..12u64 { let w = k.to_f32() * 0.5235988 ; places.push(mid.add(side.mul(wide * r * w.cos())).add(up.mul(wide * r * w.sin()))) }
+    }
+    closed(mut corners, first, 6)
+}
+/// The triangles of `rings` rings with twelve corners each, and of both ends.
+priv fn closed(mut corners: Vec<u32>, first: u64, rings: u64) {
+    for i in 0..rings - 1 { for k in 0..12u64 { let (p, q) = (first + i * 12 + k, first + i * 12 + (k + 1) % 12) ; for c in [p, p + 12, q, q, p + 12, q + 12] { corners.push(c.to_u32()) } } }
+    for k in 1..11u64 { for c in [first, first + k, first + k + 1, first + (rings - 1) * 12, first + (rings - 1) * 12 + k + 1, first + (rings - 1) * 12 + k] { corners.push(c.to_u32()) } }
+}
+/// An animal of round pieces whose joints are known: its hips stand 1 m high. `apart`: how far its legs stand beside the middle. `stride`: how far the left hind foot and the right front
+/// foot stand ahead, and the others behind. Its hoofed legs are those of a measured deer.
+priv fn standing_beast(hoofed: bool, apart: f32, stride: f32) -> (Vec<V3>, Vec<u32>, Vec<Line>) {
+    let (places, corners): (Vec<V3>, Vec<u32>) = ([], [])
+    // the trunk, deeper than wide and round at both ends
+    for i in 0..21u64 {
+        let z = -0.9 + 1.8 * i.to_f32() / 20.0
+        let past = high(high(-0.66 - z, z - 0.66), 0.0) / 0.25
+        let much = high(1.0 - past * past, 0.01).sqrt()
+        for k in 0..12u64 { let w = k.to_f32() * 0.5235988 ; places.push(at3(0.26 * much * w.cos(), 0.945 + 0.325 * much * w.sin(), z)) }
+    }
+    closed(mut corners, 0, 21)
+    let (neck, head, nose) = (at3(0.0, 1.07, 0.71), at3(0.0, 1.55, 1.0), at3(0.0, 1.50, 1.26))
+    round(mut places, mut corners, neck, head, 0.2, 0.13)
+    round(mut places, mut corners, head, nose, 0.13, 0.08)
+    let (tail, end) = (at3(0.0, 1.06, -0.77), at3(0.0, 0.62, -1.0))
+    round(mut places, mut corners, tail, end, 0.05, 0.03)
+    let lines: Vec<Line> = [Line { name: "back", does: .Back, points: [(0.0, 1.0, -0.55), (0.0, 1.02, -0.18), (0.0, 1.01, 0.18), (0.0, 0.97, 0.55)] }, Line { name: "neck", does: .Neck, points: [point_of(neck), point_of(head), point_of(nose)] }]
+    for (name, z, front) in [("hind", -0.55f32, false), ("front", 0.55f32, true)] {
+        for (side, x, ahead) in [("L", apart, stride), ("R", -apart, -stride)] {
+            let step = if front { -ahead } else { ahead }
+            let line = if front && hoofed { [at3(x, 0.85, z + 0.13), at3(x, 0.62, z - 0.03), at3(x, 0.36, z + 0.04 + 0.7 * step), at3(x, 0.05, z + 0.11 + step)] } else if front {
+                [at3(x, 0.85, z + 0.09), at3(x, 0.62, z - 0.01), at3(x, 0.18, z + 0.04 + 0.7 * step), at3(x, 0.05, z + 0.11 + step)] } else if hoofed {
+                [at3(x, 0.98, z), at3(x, 0.72, z + 0.085 + 0.2 * step), at3(x, 0.47, z - 0.25 + 0.5 * step), at3(x, 0.05, z - 0.18 + step)] } else {
+                [at3(x, 0.95, z), at3(x, 0.63, z + 0.09 + 0.5 * step), at3(x, 0.28, z - 0.17 + step), at3(x, 0.05, z - 0.05 + step)] }
+            let (thin, toe) = if hoofed { (0.035f32, 0.05f32) } else { (0.055f32, 0.08f32) }
+            round(mut places, mut corners, line[0], line[1], 0.15, 0.10)
+            round(mut places, mut corners, line[1], line[2], 0.10, 0.07)
+            // a hoofed hind leg widens bit by bit up to its hock: a sudden step there would look like the body
+            round(mut places, mut corners, line[2], line[3], if hoofed && !front { 0.06 } else { thin }, thin)
+            round(mut places, mut corners, line[3], line[3].add(at3(0.0, 0.0, if hoofed { 0.0 } else { 0.06 })), toe, toe)
+            lines.push(Line { name: "$name.$side", does: .Leg, points: [point_of(p) for p in line] })
+        }
+    }
+    lines.push(Line { name: "tail", does: .Follow, points: [point_of(tail), point_of(end)] })
+    (places, corners, lines)
+}
+
+test "the joints of an animal with paws and of one with hooves are found from their shape" {
+    for hoofed in [false, true] {
+        let (places, corners, lines) = standing_beast(hoofed, 0.16, 0.05)
+        let s = stood(places.view_of(), corners.view_of())?
+        assert s.legs == 4
+        assert s.lines.len() == lines.len()
+        let (sum, many): (f32, f32) = (0.0, 0.0)
+        for i in 0..lines.len() {
+            let (known, found) = (lines[i].clone(), s.lines[i].clone())
+            assert known.name == found.name
+            // a tail has as many joints as it is long, and what counts is where it begins and ends
+            if known.name == "tail" { assert v(found.points[0]).distance(v(known.points[0])) < 0.1 ; assert v(found.points[found.points.len() - 1]).distance(v(known.points[1])) < 0.2 ; continue }
+            for j in 0..known.points.len() {
+                let far = v(found.points[j]).distance(v(known.points[j]))
+                // hips are 1 m high: so many metres are so many shares of that
+                if far > (if known.does == .Leg && j > 1 { 0.07 } else { 0.14 }) { fail beyond("${known.name}, joint $j lies $far off, hoofed: $hoofed") }
+                sum += far
+                many += 1.0
+            }
+        }
+        assert sum / many < 0.07
+        // the lines are such as a figure is made of
+        assert rig(Figure { lines: [Line { thick: 0.04, ..l.clone() } for l in s.lines], moves: [.Go("Walk", .Walk, 1.0)] })?.rows.len() == lines.len()
+    }
+}
+
+test "a hoofed hind leg keeps its length, also where one foot stands far behind the other" {
+    let (places, corners, _) = standing_beast(true, 0.16, 0.12)
+    let s = stood(places.view_of(), corners.view_of())?
+    // both hocks were seen, and not only put where they mostly are
+    for side in ["hind.L", "hind.R"] { assert s.seen.any { x => x.0 == side && x.1 == 2 } }
+    let long: Vec<(f32, f32)> = []
+    for l in s.lines { if l.name.starts_with("hind") { long.push((v(l.points[0]).distance(v(l.points[1])), v(l.points[1]).distance(v(l.points[2])))) } }
+    assert long.len() == 2
+    // a knee too low over a heel too high made a shin half as long as the thigh, and in the walk the whole leg folded up under the rump
+    for (thigh, shin) in long { if !(shin > 1.1 * thigh && shin < 1.8 * thigh) { fail beyond("thigh $thigh, shin $shin") } }
+    assert (long[0].0 - long[1].0).abs() < 0.03 && (long[0].1 - long[1].1).abs() < 0.09
+}
+
+test "the upper arm of a hoofed front leg is long and lies aslant" {
+    for stride in [0.05f32, 0.12] {
+        let (places, corners, _) = standing_beast(true, 0.16, stride)
+        let shoulders: Vec<f32> = []
+        for l in stood(places.view_of(), corners.view_of())?.lines {
+            if !l.name.starts_with("front") { continue }
+            let (arm, fore) = (v(l.points[0]).distance(v(l.points[1])), v(l.points[1]).distance(v(l.points[2])))
+            // at two thirds and less the leg stood nearly straight, and the animal tripped along in steps a quarter too short
+            if !(arm > 0.72 * fore && arm < 1.3 * fore) { fail beyond("${l.name}: upper arm $arm, forearm $fore") }
+            assert l.points[0].2 > l.points[1].2
+            shoulders.push(l.points[0].2)
+        }
+        // also where one foot stands far ahead, both shoulders stay in the breast side by side
+        assert shoulders.len() == 2 && (shoulders[0] - shoulders[1]).abs() < 0.03
+    }
+}
+
+test "under a deep body on short hoofed legs hip and knee lie lower" {
+    let (places, corners, lines) = standing_beast(true, 0.16, 0.05)
+    // built like a cow: the legs shorter, and what is over them deeper
+    let s = stood([at3(p.x, as_a_cow(p.y), p.z) for p in places].view_of(), corners.view_of())?
+    assert s.lines.len() == lines.len()
+    // both hocks were seen, and not only put where they mostly are
+    for side in ["hind.L", "hind.R"] { assert s.seen.any { x => x.0 == side && x.1 == 2 } }
+    for i in 0..lines.len() {
+        if !lines[i].name.starts_with("hind") { continue }
+        for j in 0..2u64 { let (found, known) = (s.lines[i].points[j].1, as_a_cow(lines[i].points[j].1)) ; if (found - known).abs() > 0.1 { fail beyond("${lines[i].name}, joint $j is $found high instead of $known") } }
+    }
+}
+/// Measured on a cow: hip, knee and hock lie at 0.72, 0.50 and 0.31 of the back's height, and on a deer at 0.89, 0.66 and 0.47.
+priv fn as_a_cow(y: f32) -> f32 { if y < 0.6 { 0.9 * y } else { 0.54 + 1.25 * (y - 0.6) } }
+
+test "an animal is found whichever way it looks, and how often it has to be turned" {
+    let (places, corners, _) = standing_beast(false, 0.16, 0.05)
+    let ahead = stood(places.view_of(), corners.view_of())?
+    assert ahead.turn == 0 && ahead.sure
+    for turn in 1..4u64 {
+        // turned back by as much, it has to be turned ahead again
+        let aside: Vec<V3> = [quartered(p, 4 - turn) for p in places]
+        let s = stood(aside.view_of(), corners.view_of())?
+        assert s.turn == turn && s.sure && s.lines.len() == ahead.lines.len()
+        for i in 0..6u64 { for j in 0..s.lines[i].points.len() { assert v(s.lines[i].points[j]).distance(v(ahead.lines[i].points[j])) < 0.05 } }
+    }
+}
+
+test "where the head is no higher than the back, the front is a guess and is called one" {
+    let (places, corners, _) = standing_beast(false, 0.16, 0.05)
+    let grazing: Vec<V3> = [if p.z > 0.6 && p.y > 0.9 { at3(p.x, p.y - 2.0 * (p.z - 0.6), p.z) } else { p } for p in places]
+    let s = stood(grazing.view_of(), corners.view_of())?
+    assert s.turn == 0 && !s.sure
+}
+
+test "lines that lie across the body are told from those that lie along it" {
+    let (places, corners, lines) = standing_beast(false, 0.16, 0.05)
+    let r = rig(Figure { lines: [Line { thick: 0.04, ..l.clone() } for l in lines], moves: [.Go("Walk", .Walk, 1.0)] })?
+    for (turn, said) in [(0u64, 0u64), (2, 2)] { assert askew(r, [quartered(p, turn) for p in places].view_of(), corners.view_of())? == said }
+    // what comes out when a body that looks to the side is taken for one that looks ahead: its feet stand wide apart and nearly in one line
+    let across = rig(Figure { lines: [Line { thick: 0.04, points: [(if l.does == .Leg { 3.0 * p.0 } else { p.0 }, p.1, 0.2 * p.2) for p in l.points], ..l.clone() } for l in lines], moves: [.Go("Walk", .Walk, 1.0)] })?
+    for turn in [1u64, 3] { assert askew(across, [quartered(p, turn) for p in places].view_of(), corners.view_of())? == 1 }
+    // a body that is built wide, as a crab is, has nothing of that
+    assert askew(across, [at3(6.0 * p.x, p.y, 0.4 * p.z) for p in places].view_of(), corners.view_of())? == 0
+}
+
+test "two paws that touch are two legs" {
+    let (places, corners, _) = standing_beast(false, 0.075, 0.05)
+    let s = stood(places.view_of(), corners.view_of())?
+    assert s.legs == 4
+    assert s.lines.len() == 7
+}
+
+test "what doesn't stand on four legs is counted and gets no lines" {
+    let (places, corners): (Vec<V3>, Vec<u32>) = ([], [])
+    round(mut places, mut corners, at3(0.0, 0.3, 0.0), at3(0.0, 2.0, 0.0), 0.3, 0.2)
+    let post = stood(places.view_of(), corners.view_of())?
+    assert post.legs == 1
+    assert post.lines.len() == 0
+    // three feet are neither two nor four
+    for x in [-0.8f32, 0.8] { round(mut places, mut corners, at3(x, 0.1, 0.0), at3(0.0, 1.6, 0.0), 0.1, 0.1) }
+    let stool = stood(places.view_of(), corners.view_of())?
+    assert stool.legs == 3
+    assert stool.lines.len() == 0
+}

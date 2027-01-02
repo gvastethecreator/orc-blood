@@ -204,6 +204,43 @@ test('the page tells the game how long its pictures take, unless the address nam
   } finally { await browser.close(); await o.end(); g.end(); }
 });
 
+test('the page draws less for a slow card, and the game goes on at its own pace', async () => {
+  const g = game(({ swap }) => swap('game/web.blood', 'place ${g.x}', 'steps ${g.steps}')), browser = await launch(), o = await start(g);
+  try {
+    const page = await browser.newPage({ viewport: { width: 320, height: 180 } }), steps = async () => Number(/steps (\d+)/.exec(await page.locator('#words').innerText().catch(() => ''))?.[1] ?? -1);
+    // a card that answers 300 ms after it was asked, one picture after the other, and one that never answers
+    await page.addInitScript(() => {
+      window.card = 'quick'; window.handed = 0;
+      const ask = GPUQueue.prototype.onSubmittedWorkDone, take = GPUCanvasContext.prototype.getCurrentTexture; let free = 0;
+      GPUCanvasContext.prototype.getCurrentTexture = function () { window.handed += 1; return take.call(this); };
+      GPUQueue.prototype.onSubmittedWorkDone = function () {
+        if (window.card === 'silent') return new Promise(() => {});
+        if (window.card === 'quick') return ask.call(this);
+        free = Math.max(free, performance.now()) + 300;
+        return new Promise((done) => { setTimeout(done, free - performance.now()); });
+      };
+    });
+    await page.goto(o.url);
+    assert.ok(await until(async () => await steps() > 10), await page.locator('body').innerText());
+    const over = async (card, ms) => page.evaluate(async ([kind, wait]) => {
+      const now = () => ({ at: performance.now(), steps: Number(/steps (\d+)/.exec(document.querySelector('#words').innerText)[1]), handed: window.handed });
+      window.card = kind;
+      const a = now();
+      await new Promise((done) => { setTimeout(done, wait); });
+      const b = now();
+      return { seconds: (b.at - a.at) / 1000, steps: b.steps - a.steps, handed: b.handed - a.handed };
+    }, [card, ms]);
+    const slow = await over('slow', 4000);
+    // three a second are all it can do, and two more may be on their way
+    assert.ok(slow.handed >= 5 && slow.handed <= slow.seconds / 0.3 + 4, JSON.stringify(slow));
+    assert.ok(slow.steps > slow.seconds * 30, `the game stands still: ${JSON.stringify(slow)}`);
+    const silent = await over('silent', 9500);
+    assert.ok(silent.handed >= 3 && silent.handed < 12, `a card that says nothing: ${JSON.stringify(silent)}`);
+    const from = await page.evaluate(() => { window.card = 'quick'; return window.handed; });
+    assert.ok(await until(() => page.evaluate((n) => window.handed > n + 20, from)), 'and it draws on when the card speaks again');
+  } finally { await browser.close(); await o.end(); g.end(); }
+});
+
 test('on a phone it says that the game needs a keyboard, and a tap goes on', async () => {
   const g = game(), browser = await launch(), o = await start(g);
   try {

@@ -334,6 +334,8 @@ impl kit.Game for Play {
       if (!wait) return route.continue();
       held.push(route);
     });
+    // A card that keeps up, so that every step has its picture and the game stops at exactly the step that lacks a file. What a slow one does stands in the test above.
+    await page.addInitScript(() => { GPUQueue.prototype.onSubmittedWorkDone = () => Promise.resolve(); });
     await page.clock.install({ time: 1000 });
     await page.clock.pauseAt(60000);
     await page.goto(at);
