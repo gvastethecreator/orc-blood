@@ -30,6 +30,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc see`, `orc check`, `orc speed` and `orc publish` stopped with "orc itself broke: Cannot read properties of undefined (reading 'then')" when that happened to them. They ask once more, and then name the files that didn't come and why.
 - The line of 0.14.0 about a game that opens sooner says that it begins once more when the graphics card is lost or has no room "before the first picture". It does so until the game's first step, which comes a moment later. Nothing has changed in that.
 - `kit.Surround`: far-off foes and those unable to go for a second no longer hold inner rings against nearer active ones, and huge `away` or `room` values stay finite.
+- `kit.follow`: keeps a falling figure inside the picture (head to feet, wide and upright) in deep falls of 2 to 40 metres by following the drop and tilting down smoothly, braking softly to rest after landing without changing jumps or steps under 2 metres.
 
 ## 0.14.0 (2027-01-02)
 

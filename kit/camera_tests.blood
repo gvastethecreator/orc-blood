@@ -172,3 +172,149 @@ test "four kilometres from the middle of the world the camera follows as in the 
     }
     assert places[0].far_from(places[1]) < 0.02
 }
+/// Whole figure (feet, head, shoulders) stays at least 5 % inside every edge of the picture.
+fn in_frame(c: Camera, feet: Vec3, tall: f32, aspect: f32) -> bool {
+    let head = feet.plus(UP.times(tall))
+    let mid = feet.plus(UP.times(tall * 0.5))
+    let side = c.right().times(0.35)
+    for p in [feet, head, mid.plus(side), mid.minus(side)] {
+        let .Some((x, y)) = c.shows(p, aspect) else { return false }
+        if x.abs() > 0.90 || y.abs() > 0.90 { return false }
+    }
+    true
+}
+
+test "a falling figure stays whole inside wide and upright pictures, from 2 to 40 metres" {
+    for high in [2.0f32, 5.0, 10.0, 20.0, 40.0] {
+        for speed in [1.5f32, 3.0, 6.0, 9.0] {
+            for jumps in [false, true] {
+                for away in [5.5f32, 8.2] {
+                    let level = [ground(), block(vec3(0.0, high * 0.5, 15.0), vec3(40.0, high, 30.0))]
+                    let w = walker(vec3(0.0, high, speed * 0.5))
+                    w.steer.speed = speed
+                    let f = follow(w.at, level)
+                    f.away = away
+                    f.jump_to(w.at, level)
+                    let prev_at = f.seen(1.0).at
+                    let prev_v = Vec3 {}
+                    let prev_ahead = f.seen(1.0).ahead
+                    let prev_turn: f32 = 0.0
+                    let steps: u64 = if high > 15.0 { 260 } else { 180 }
+                    let landed = false
+                    for i in 0..steps {
+                        w.step(AHEAD, jumps && w.at.z < speed * 0.05, true, level)
+                        f.step(w.at, 0.0, 0.0, level)
+                        let mid = f.seen(0.5)
+                        let now = f.seen(1.0)
+                        assert free_of(mid, level) && free_of(now, level) && can_see(f.aim, now.at, level) && can_see(w.body().middle, f.aim, level)
+                        if !landed {
+                            assert in_frame(mid, w.at, 1.8, 16.0 / 9.0) && in_frame(now, w.at, 1.8, 16.0 / 9.0)
+                            assert in_frame(mid, w.at, 1.8, 9.0 / 16.0) && in_frame(now, w.at, 1.8, 9.0 / 16.0)
+                        }
+                        if w.at.y < 0.05 && w.on_ground() { landed = true }
+                        let v = now.at.minus(prev_at)
+                        let turn = now.ahead.minus(prev_ahead).length()
+                        if i > 1 && (!landed || f.fall.settling) {
+                            assert v.far_from(prev_v) < 0.12
+                            assert (turn - prev_turn).abs() < 0.02
+                        }
+                        prev_at = now.at
+                        prev_v = v
+                        prev_ahead = now.ahead
+                        prev_turn = turn
+                    }
+                    assert landed
+                }
+            }
+        }
+    }
+}
+
+test "after a deep fall the camera comes to rest softly without jerking or hitting the floor" {
+    for high in [10.0f32, 40.0] {
+        for speed in [0.5f32, 1.5, 6.0] {
+            let level = [ground(), block(vec3(0.0, high * 0.5, 15.0), vec3(40.0, high, 30.0))]
+            let w = walker(vec3(0.0, high, speed * 0.5))
+            w.steer.speed = speed
+            let f = follow(w.at, level)
+            f.jump_to(w.at, level)
+            let prev_at = f.seen(1.0).at
+            let prev_v = Vec3 {}
+            let landed = false
+            let after: u64 = 0
+            for i in 0..420u64 {
+                let want = if landed { Vec3 {} } else { AHEAD }
+                w.step(want, false, false, level)
+                f.step(w.at, 0.0, 0.0, level)
+                let now = f.seen(1.0)
+                assert free_of(f.seen(0.5), level) && free_of(now, level) && now.at.y >= 0.24
+                if !landed {
+                    assert in_frame(now, w.at, 1.8, 16.0 / 9.0) && in_frame(now, w.at, 1.8, 9.0 / 16.0)
+                }
+                if w.at.y < 0.05 && w.on_ground() { landed = true }
+                if landed { after += 1 }
+                let v = now.at.minus(prev_at)
+                if i > 1 { assert v.far_from(prev_v) < 0.12 }
+                prev_at = now.at
+                prev_v = v
+            }
+            assert landed && after >= 180
+            assert f.seen(1.0).at.far_from(f.seen(0.0).at) < 0.005
+            assert f.seen(1.0).ahead.dot(way_of(f.yaw, f.tilt)) > 0.999
+        }
+    }
+}
+
+test "jumps and drops under two metres behave exactly as before" {
+    // Level jump and short drops (< 1.85 m) never activate deep-fall tracking or extra tilt.
+    let flat = [ground()]
+    let w = walker(Vec3 {})
+    let f = follow(w.at, flat)
+    for i in 0..120u64 {
+        w.step(AHEAD, i == 10 || i == 60, i >= 10 && i < 30, flat)
+        f.step(w.at, 0.0, 0.0, flat)
+        assert f.seen(1.0).ahead == way_of(f.yaw, f.tilt)
+    }
+    for high in [0.5f32, 1.0, 1.5] {
+        let level = [ground(), block(vec3(0.0, high * 0.5, 15.0), vec3(40.0, high, 30.0))]
+        let w2 = walker(vec3(0.0, high, 1.0))
+        w2.steer.speed = 3.0
+        let f2 = follow(w2.at, level)
+        for _ in 0..120u64 {
+            w2.step(AHEAD, false, false, level)
+            f2.step(w2.at, 0.0, 0.0, level)
+            assert f2.seen(1.0).ahead == way_of(f2.yaw, f2.tilt)
+        }
+    }
+}
+
+test "deep falls under a ceiling, sideways, and from level aim stay clear and framed" {
+    // Sideways run off a 10 m edge on an upright phone.
+    let level = [ground(), block(vec3(-15.0, 5.0, 0.0), vec3(30.0, 10.0, 40.0))]
+    let w = walker(vec3(-1.5, 10.0, 0.0))
+    w.steer.speed = 6.0
+    let f = follow(w.at, level)
+    for _ in 0..140u64 {
+        w.step(RIGHT, false, false, level)
+        f.step(w.at, 0.0, 0.0, level)
+        if !(w.at.y < 0.05 && w.on_ground()) {
+            assert in_frame(f.seen(1.0), w.at, 1.8, 9.0 / 16.0)
+        }
+        assert free_of(f.seen(0.5), level) && free_of(f.seen(1.0), level)
+    }
+    // Starting with level tilt (0.0) off a 10 m cliff with a ceiling overhead.
+    let cave = [ground(), block(vec3(0.0, 5.0, 15.0), vec3(40.0, 10.0, 30.0)), block(vec3(0.0, 14.0, 0.0), vec3(40.0, 1.0, 60.0))]
+    let w2 = walker(vec3(0.0, 10.0, 0.75))
+    w2.steer.speed = 1.5
+    let f2 = follow(w2.at, cave)
+    f2.tilt = 0.0
+    f2.jump_to(w2.at, cave)
+    for _ in 0..140u64 {
+        w2.step(AHEAD, false, false, cave)
+        f2.step(w2.at, 0.0, 0.0, cave)
+        assert free_of(f2.seen(0.5), cave) && free_of(f2.seen(1.0), cave) && can_see(f2.aim, f2.seen(1.0).at, cave)
+        if !(w2.at.y < 0.05 && w2.on_ground()) {
+            assert in_frame(f2.seen(1.0), w2.at, 1.8, 16.0 / 9.0) && in_frame(f2.seen(1.0), w2.at, 1.8, 9.0 / 16.0)
+        }
+    }
+}
