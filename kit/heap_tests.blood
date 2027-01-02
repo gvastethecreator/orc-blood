@@ -489,6 +489,25 @@ test "what slept on something that goes while a save is loaded wakes and falls, 
     for _ in 0..300u32 { h.step() }
     assert h.parts[high].mid.y < 0.3 && h.awake() == 0
 }
+test "what stands evenly on its foot rocks from a blow and comes back; with its weight near the far edge it goes over; what lies isn't rocked" {
+    for (aside, over) in [(0.0f32, false), (0.07, true)] {
+        let h = heap(8)
+        h.lay_floor(.Some(0.0))
+        let (foot, top) = (h.add(vec3(0.0, 0.01, 0.0), Turn {}, vec3(0.2, 0.02, 0.2), 400.0), h.add(vec3(aside, 0.145, 0.0), Turn {}, vec3(0.06, 0.25, 0.1), 1900.0))
+        let .Some(b) = h.free([foot, top]) else { assert false ; return }
+        for _ in 0..3u32 { h.step() }
+        let .Some((go, spin)) = h.rocks(b, RIGHT, 0.03, 0.45, 50.0) else { assert false ; return }
+        // with hardly any push it hardly moves
+        let .Some((weak, _)) = h.rocks(b, RIGHT, 0.03, 0.45, 0.1) else { assert false ; return }
+        assert weak.length() * h.bodies[b].mass < 0.1001 && go.x > 0.0
+        h.launch(b, go, spin)
+        let most: f32 = 0.0
+        for _ in 0..120u32 { h.step() ; most = most.max(h.bodies[b].turn.apply(UP).y.clamp(-1.0, 1.0).acos() * 57.3) }
+        let up = h.bodies[b].turn.apply(UP).y
+        assert if over { up < 0.5 } else { most > 3.0 && up > 0.999 }
+        assert h.rocks(b, RIGHT, 0.03, 0.45, 50.0).is_some() == !over
+    }
+}
 test "a loose board falls past those beside it while it is between them, stands on what is under it, and leans on the leaf once it is out" {
     let h = heap(20)
     h.lay_floor(.Some(0.0))

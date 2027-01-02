@@ -207,10 +207,50 @@ test('the real engine: every file that a new game\'s docs name is there', () => 
     const text = fs.readFileSync(path.join(game, d), 'utf8');
     // What stands in `code` or behind a [link](...), has a / in it, and ends like a file or a folder.
     for (const [, code, link] of text.matchAll(/`([^`\n]+)`|\]\(([^)\s]+)\)/g)) for (const word of (link ?? code).split(/[\s,()'"]+/)) {
-      if (!word.includes('/') || !/(\.(blood|md|mjs|js|sh|play|json|wgsl)|\/)(#.*)?$/.test(word) || /[*<>$|]|^https?:|^\/\/|NAME|FILE|^\.orc\/|^assets\/$|^models\/($|(baluster|oak)\.blood$|looks\/$)|^talk\/($|(settings|baker)\.json$)/.test(word)) continue;      // the game's own folders, empty at first, and what the guide lets one write there
+      if (!word.includes('/') || !/(\.(blood|md|mjs|js|sh|play|json|wgsl)|\/)(#.*)?$/.test(word) || /[*<>$|]|^https?:|^\/\/|NAME|FILE|^\.orc\/|^assets\/$|^models\/($|(baluster|oak)\.blood$|looks\/$)|^talk\/($|(settings|baker)\.json$)|^plays\/start\.play$/.test(word)) continue;      // the game's own folders, empty at first, and what the guide lets one write there
       const file = word.replace(/#.*$/, '');
       if (![path.dirname(path.join(game, d)), game, path.join(game, 'engine')].some((b) => fs.existsSync(path.join(b, file)))) missing.push(`${d}: ${word}`);
     }
   }
   assert.deepEqual(missing, []);
+});
+
+test('--empty: minimal single-file game, passing play, same surroundings as a starter, and option checks', () => {
+  const { code, json } = orc('from-scratch', '--empty'), read = (f) => fs.readFileSync(path.join(at, 'from-scratch', f), 'utf8');
+  assert.equal(code, 0, JSON.stringify(json));
+  assert.equal(json.empty, true);
+  assert.equal(json.starter, null);
+  assert.deepEqual(json.engine, ['kit', 'plain']);
+  const all = fs.readdirSync(path.join(at, 'from-scratch'), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => below(path.join(at, 'from-scratch'), path.join(e.parentPath, e.name))).sort();
+  assert.deepEqual(all, ['.gitattributes', '.gitignore', 'AGENTS.md', 'CLAUDE.md', 'CREDITS.md', 'GEMINI.md', 'engine/LICENSE-APACHE', 'engine/LICENSE-MIT', 'engine/THIRD-PARTY-NOTICES.md', 'engine/art/jpeg.mjs', 'engine/art/milestone.mjs', 'engine/art/sculpt.mjs', 'engine/cli/CONTRACT.md', 'engine/docs/blood.md', 'engine/docs/first-page.md', 'engine/docs/looks.md', 'engine/docs/models.md', 'engine/kit/README.md', 'engine/kit/example/game/package.blood', 'engine/kit/package.blood', 'engine/kit/vec.blood', 'engine/plain/a.wgsl', 'engine/plain/package.blood', 'engine/sums.json', 'game/game.blood', 'game/package.blood', 'plays/kept.json', 'plays/start.play', 'workspace.blood']);
+  assert.match(read('game/game.blood'), /kit\.about\("from-scratch"\)/);
+  assert.match(read('plays/start.play'), /hold ahead 1s/);
+  assert.ok(JSON.parse(read('plays/kept.json'))['plays/start.play']);
+  assert.match(read('AGENTS.md'), /^# from-scratch: for agents/);
+  assert.match(read('CREDITS.md'), /^# Credits of from-scratch\n/);
+  assert.match(read('CREDITS.md'), /orc new --empty/);
+  assert.ok(!read('CREDITS.md').includes(os.userInfo().username));
+
+  // Real repo includes game/web.blood from ENTRY and records it in sums.json.
+  const real = spawnSync(process.execPath, [path.join(import.meta.dirname, '../orc.mjs'), 'new', 'real-empty', '--empty', '--json'], { cwd: at, encoding: 'utf8' });
+  assert.equal(real.status, 0, real.stdout);
+  assert.ok(fs.existsSync(path.join(at, 'real-empty/game/web.blood')));
+  assert.ok(JSON.parse(fs.readFileSync(path.join(at, 'real-empty/engine/sums.json'), 'utf8')).made['game/web.blood']);
+
+  // Dot-folder and names in other languages work with --empty.
+  fs.mkdirSync(path.join(at, 'empty-here'));
+  const here = spawnSync(process.execPath, [path.join(import.meta.dirname, '../orc.mjs'), 'new', '.', '--empty'], { cwd: path.join(at, 'empty-here'), encoding: 'utf8', env: { ...process.env, ORC_REPO: repo } }).stdout;
+  assert.match(here, /^Made the empty game in this folder/);
+  assert.equal(orc('Oma & Opa (2) empty', '--empty').code, 0);
+  assert.match(fs.readFileSync(path.join(at, 'Oma & Opa (2) empty/game/game.blood'), 'utf8'), /kit\.about\("Oma & Opa \(2\) empty"\)/);
+
+  // Conflicting or incomplete options are refused clearly, and --help documents --empty.
+  for (const [args, what] of [[['both', '--empty', '--from', 'tiny'], /don't go together/], [['--empty'], /one name/], [['x', '--from', 'empty'], /no starter empty/]]) {
+    const r = orc(...args);
+    assert.equal(r.code, 2, JSON.stringify(args));
+    assert.match(r.json.problems[0].what, what);
+    assert.match(r.json.problems[0].fix, /--empty/);
+  }
+  const help = spawnSync(process.execPath, [path.join(import.meta.dirname, '../orc.mjs'), 'new', '--help'], { cwd: at, encoding: 'utf8' }).stdout;
+  assert.match(help, /--empty/);
 });

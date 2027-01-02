@@ -73,3 +73,13 @@ test('the grain of wood on a model stays upright, whichever way it is turned, an
   for (const x of sizes) for (const y of sizes) for (const z of sizes) assert.equal(pick(x, y, z, false), was(x, y, z));
   for (const name of ['wear_fill', 'wear_edge']) assert.equal(/let long = (select\(select\([^;]+);/.exec(read(name))?.[1], line.replaceAll(' * same', ''));
 });
+
+test('what a lamp mirrors in a surface goes dark in a hollow, and in the open it is as it was', () => {
+  const thing = fs.readFileSync(path.join(import.meta.dirname, '../../kit/plain/thing.wgsl'), 'utf8').replace(/\/\/.*$/gm, ''), lines = thing.match(/let lamps = [^;]+;/g);
+  assert.equal(lines?.length, 1, 'the light of the lamps is added up once');
+  // one colour is enough, and a surface that the lamp gives nothing but shine
+  const lamps = new Function('s', 'given', 'glint', `const mix = (a, b, t) => a + (b - a) * t; ${lines[0]} return lamps;`);
+  const shine = (occlusion) => lamps({ albedo: 0.3, metallic: 0, occlusion }, 0, 0.8);
+  assert.equal(shine(1), 0.8);
+  assert.ok(shine(0) === 0 && shine(0.1) < 0.1, 'no white lines in the dark');
+});

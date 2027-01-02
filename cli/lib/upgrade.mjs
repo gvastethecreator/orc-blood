@@ -6,8 +6,9 @@ import { ASIDE, asideState, put, setAside } from './aside.mjs';
 import { faults, fits, judge } from './check.mjs';
 import { inLine } from './line.mjs';
 import { move, remove } from './move.mjs';
+import { partsWithoutWord } from './names.mjs';
 import { ENTRY, record, textsFor } from './new.mjs';
-import { bloodOf, findGame, sum } from './project.mjs';
+import { bloodOf, filesIn, findGame, sum } from './project.mjs';
 import { inOneLine, noLink, options, stopped, tell } from './say.mjs';
 import { BLOOD, PARTS, wrong } from './tools.mjs';
 import { VERSION, changesSince, compare, engine as thisEngine, named, newer, numbers } from './version.mjs';
@@ -15,7 +16,8 @@ import { VERSION, changesSince, compare, engine as thisEngine, named, newer, num
 export const help = `orc upgrade [--yes [--keep]] [--anyway] [--json]
 orc upgrade --back
   Brings the engine of this orc into the game: engine/, the version of Blood, and the rules in AGENTS.md. Without --yes it
-  only shows what would change, what the game's own code has to change (from CHANGELOG.md), and what it leaves alone.
+  only shows what would change, what the game's own code has to change (from CHANGELOG.md, and the place in game/ where it can
+  tell it), and what it leaves alone.
   --yes     does it, runs orc check, and goes back by itself when that fails.
   --keep    with --yes: doesn't go back, so that you can change the game's code until orc check passes.
   --back    puts the engine from before the last upgrade back, from ${ASIDE}/.
@@ -49,6 +51,14 @@ function recordOf(game) {
   const at = fs.lstatSync(path.join(game, 'engine'), { throwIfNoEntry: false });
   if (!at?.isDirectory()) throw stopped(at ? 'engine/ is a link to somewhere else' : 'this game has no engine/', 'orc upgrade is for a game that orc new made, with the engine in a folder of its own.', 'engine');
   try { return JSON.parse(readIf(path.join(game, 'engine/sums.json')) ?? 'null'); } catch { return null; }
+}
+
+/** What a game's own code has to change for this engine, where orc can tell the place: hints. Up to 0.14 a figure lost its parts without `severs`; before
+ *  0.14.0 no figure lost any, and a `lose` in such a game is its own. */
+function toWrite(game, had) {
+  if (numbers(had?.version) && compare(had.version, '0.14.0') < 0) return [];
+  const hint = partsWithoutWord(filesIn(path.join(game, 'game')).filter((f) => f.endsWith('.blood')).map((f) => ({ file: `game/${f}`, text: fs.readFileSync(path.join(game, 'game', f), 'utf8') })));
+  return hint ? [hint] : [];
 }
 
 /** What would change: { fit, had, small, aside } or { problems }. `small` are files outside engine/: name to new bytes. */
@@ -149,12 +159,12 @@ function shows({ fit, small, aside }, news) {
 
 async function doIt(game, it, { keep }, onStop) {
   for (const part of ['blood', 'llvm']) { const w = wrong(part); if (w) throw stopped(`${PARTS[part].name} ${w}, and the check after the upgrade needs it`, 'Run: orc doctor --install', part); }
-  const from = named(it.had ?? {}), to = named(thisEngine()), say = swap(game, it), key = (p) => `${p.where} ${p.what}`;
+  const from = named(it.had ?? {}), to = named(thisEngine()), write = toWrite(game, it.had), say = swap(game, it), key = (p) => `${p.where} ${p.what}`;
   onStop(() => { if (!keep) { goBack(game); tell('ended early: the game is as it was'); } process.exit(130); });
   tell(`${to} is in the game, now orc check`);
   let answer;
   try { ({ answer } = await judge(game, false)); } catch (e) { if (!keep) { goBack(game); tell('the check broke off: the game is as it was'); } throw e; }
-  const aside = it.aside.map((a) => `Not changed: ${a.file}, because ${a.why}. The new text: ${NEXT}/${a.file}`), more = { from: it.had?.version ?? null, to: VERSION, checks: answer.checks, unchecked: answer.unchecked, ...(answer.hints && { hints: answer.hints }) };
+  const aside = it.aside.map((a) => `Not changed: ${a.file}, because ${a.why}. The new text: ${NEXT}/${a.file}`), more = { from: it.had?.version ?? null, to: VERSION, checks: answer.checks, unchecked: answer.unchecked, ...((answer.hints?.length || write.length) && { hints: [...write, ...answer.hints ?? []] }) };
   if (answer.verdict === 'pass') {
     say('done');
     return { ...more, verdict: 'pass', upgraded: true, lines: [...answer.lines, `The game's engine was ${from} and is ${to} now.`, ...aside, 'Look at it, a check sees no beauty: orc see. The way back: orc upgrade --back'] };
@@ -199,7 +209,7 @@ export async function upgrade(argv) {
     if (!many && numbers(had?.version) && compare(had.version, VERSION) >= 0) return { verdict: 'pass', from: had.version, to: VERSION, lines: [`The game has the same engine as this orc, ORC BLOOD ${named(here)}. There is nothing to do.`], unchecked: [`whether a newer orc is out: this one can't know. ${newer()}`, 'the game itself: orc check does that'] };
     if (said.yes) return doIt(game, it, said, onStop);
     return {
-      verdict: 'pass', from: had?.version ?? null, to: VERSION, engine: { changed, added, gone }, others: Object.keys(small), leaves: aside.map(({ file, why }) => ({ file, why })), changes: news.map(({ head, text }) => ({ head, text })),
+      verdict: 'pass', from: had?.version ?? null, to: VERSION, engine: { changed, added, gone }, others: Object.keys(small), leaves: aside.map(({ file, why }) => ({ file, why })), changes: news.map(({ head, text }) => ({ head, text })), hints: toWrite(game, had),
       lines: [`The game has ORC BLOOD ${named(had ?? {})}. This orc has ${named(here)}. It would change:`, ...shows(it, news), 'Nothing is changed yet. To do it: orc upgrade --yes'],
       unchecked: ['whether the game passes with it: orc upgrade --yes tries that, and goes back if not'],
     };

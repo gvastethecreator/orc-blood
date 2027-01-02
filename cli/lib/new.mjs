@@ -8,10 +8,13 @@ import { BLOOD } from './tools.mjs';
 import { REPO, engine as thisEngine } from './version.mjs';
 
 export const help = `orc new NAME --from STARTER [--json]
-  Makes the folder NAME with a game that runs, wins, loses and starts again, and AGENTS.md beside it.
+orc new NAME --empty [--json]
+  Makes the folder NAME with a game that runs, and AGENTS.md beside it.
+  --from STARTER  copies a starter game that wins, loses and starts again.
+  --empty         begins from nothing: a floor, light, the player's view, one key and one test play.
   NAME may be a path, as for git clone. Nothing outside that folder is touched, and one that isn't empty is refused.
   Hidden things such as .git or .claude, and what \`npx skills add\` puts there (skills-lock.json), may be in it.
-  Without --from it names the starters there are.`;
+  Without --from or --empty it names the starters there are.`;
 
 const starters = () => { const at = path.join(REPO, 'starters'); return fs.existsSync(at) ? fs.readdirSync(at).filter((d) => fs.existsSync(path.join(at, d, 'game/package.blood'))).sort() : []; };
 const bare = (text) => text.replace(/\/\/.*$/gm, '');
@@ -129,33 +132,78 @@ export const textsFor = (name, { lock }, entry) => ({
 /** Git on Windows changes the ends of lines, and then no file of the engine has its sum any more. */
 const LINE_ENDS = '# Every file stays as it is, also with Git on Windows: orc check compares engine/ to the byte.\n* text=auto eol=lf\n/engine/** -text\n';
 
-/** Puts a game together in `stage`: what lies in `from`, the engine's packages it needs, and what an agent reads. */
-export function assemble(from, stage, name) {
-  const engine = engineFor(from), { names } = engine, web = path.join(from, 'game/web.blood'), entry = engine.files.get(ENTRY);
-  // A starter may have one of its own; then it is the game's and not orc's.
-  const texts = textsFor(name, engine, entry && fs.existsSync(web) && entry.equals(fs.readFileSync(web)) && entry), about = record(engine.files, texts);
-  const write = (file, bytes) => { fs.mkdirSync(path.dirname(path.join(stage, file)), { recursive: true }); fs.writeFileSync(path.join(stage, file), bytes); };
-  for (const f of filesIn(from)) if (!f.startsWith('engine/') && f !== 'workspace.blood') write(f, fs.readFileSync(path.join(from, f)));
-  for (const [f, bytes] of engine.files) write(`engine/${f}`, bytes);
-  write('engine/sums.json', about);
-  write('workspace.blood', `Workspace {\n    toolchain: "${BLOOD}"\n    members: [${['game', ...names.map((p) => `engine/${p}`)].map((m) => `"${m}"`).join(', ')}]\n}\n`);
-  for (const [f, text] of Object.entries(texts)) write(f, text);
-  // The game is somebody's own from now on, and orc doesn't guess whose. What the starter brings stays named.
-  const credits = path.join(from, 'CREDITS.md'), began = fs.existsSync(credits) ? fs.readFileSync(credits, 'utf8').replace(/^#.*\n+/, '').trim() : 'A starter of the ORC BLOOD engine.';
-  write('CREDITS.md', `# Credits of ${name}\n\n## Who made this game\n${NOBODY}\n\n## What is by others\nNothing yet. For each file in \`assets/\` that somebody else made: the file, who made it, where it is from, and its licence. Each sound, model, picture and font needs its line in just this form, also one you made yourself: \`- assets/NAME.glb: WHO MADE IT, LICENCE\`.\n\n## What it began from\nThe starter \`${path.basename(from)}\` of the ORC BLOOD engine. ${began}\n`);
-  write('.gitignore', '/.orc/\n/publish/\n/publish.html\n.blood/\n');
-  write('.gitattributes', LINE_ENDS);
+const put = (stage, file, bytes) => { fs.mkdirSync(path.dirname(path.join(stage, file)), { recursive: true }); fs.writeFileSync(path.join(stage, file), bytes); };
+
+/** Writes the engine copy, sums, workspace, agent files, CREDITS.md, and Git rules into `stage`. */
+function finish(stage, name, engine, entry, began) {
+  const { names } = engine, texts = textsFor(name, engine, entry), about = record(engine.files, texts);
+  for (const [f, bytes] of engine.files) put(stage, `engine/${f}`, bytes);
+  put(stage, 'engine/sums.json', about);
+  put(stage, 'workspace.blood', `Workspace {\n    toolchain: "${BLOOD}"\n    members: [${['game', ...names.map((p) => `engine/${p}`)].map((m) => `"${m}"`).join(', ')}]\n}\n`);
+  for (const [f, text] of Object.entries(texts)) put(stage, f, text);
+  // The game is somebody's own from now on, and orc doesn't guess whose. What it began from stays named.
+  put(stage, 'CREDITS.md', `# Credits of ${name}\n\n## Who made this game\n${NOBODY}\n\n## What is by others\nNothing yet. For each file in \`assets/\` that somebody else made: the file, who made it, where it is from, and its licence. Each sound, model, picture and font needs its line in just this form, also one you made yourself: \`- assets/NAME.glb: WHO MADE IT, LICENCE\`.\n\n## What it began from\n${began}\n`);
+  put(stage, '.gitignore', '/.orc/\n/publish/\n/publish.html\n.blood/\n');
+  put(stage, '.gitattributes', LINE_ENDS);
   const { version, commit } = JSON.parse(about);
   return { names, version, commit };
 }
 
+/** Puts a game together in `stage`: what lies in `from`, the engine's packages it needs, and what an agent reads. */
+export function assemble(from, stage, name) {
+  const engine = engineFor(from), web = path.join(from, 'game/web.blood'), entry = engine.files.get(ENTRY);
+  for (const f of filesIn(from)) if (!f.startsWith('engine/') && f !== 'workspace.blood') put(stage, f, fs.readFileSync(path.join(from, f)));
+  const credits = path.join(from, 'CREDITS.md'), began = fs.existsSync(credits) ? fs.readFileSync(credits, 'utf8').replace(/^#.*\n+/, '').trim() : 'A starter of the ORC BLOOD engine.';
+  // A starter may have one of its own; then it is the game's and not orc's.
+  return finish(stage, name, engine, entry && fs.existsSync(web) && entry.equals(fs.readFileSync(web)) && entry, `The starter \`${path.basename(from)}\` of the ORC BLOOD engine. ${began}`);
+}
+
+const EMPTY_PACKAGE = 'Package {\n    name: "game"\n    caps: []\n    deps: [Dep { name: "kit" }, Dep { name: "plain" }]\n    ffi: Ffi { symbols: ["orc_*"] }\n}\n';
+const emptyGame = (name) => `namespace game
+
+const AHEAD: u32 = 0
+
+pub struct Play { z: f32 }
+
+impl kit.Game for Play {
+    fn about() -> kit.About { kit.about("${name}").action("ahead", ["KeyW", "ArrowUp"]) }
+    fn meshes(_level: u32) -> Vec<kit.Mesh> { [] }
+    fn start(_seed: u64, _level: u32) -> Self { Play { z: 6.0 } }
+    fn step(mut g: Self, i: kit.Input, mut _s: kit.Sound) {
+        if i.holds(AHEAD) { g.z -= 4.0 * kit.STEP }
+    }
+    fn draw(g: Self, mut p: kit.Picture) {
+        p.camera = kit.camera(kit.vec3(0.0, 2.0, g.z), kit.vec3(0.0, 0.0, g.z - 6.0), 50.0)
+        p.sun = kit.vec3(0.4, 0.8, 0.45)
+        p.box(kit.vec3(0.0, -0.5, 0.0), kit.vec3(20.0, 1.0, 20.0), kit.rgb(0x7A8C6E))
+    }
+    fn state(_g: Self) -> kit.State { .Playing }
+    fn numbers(g: Self, mut n: kit.Numbers) { n.number("z", g.z) }
+    fn auto(_g: Self) -> Option<kit.Moves> { .None }
+}
+`;
+const EMPTY_PLAY = 'expect state = playing\nexpect z = 6\nhold ahead 1s\nexpect z < 3\n';
+
+/** Puts an empty game together in `stage`: one minimal game file, one passing play, the engine's packages and what an agent reads. */
+export function assembleEmpty(stage, name) {
+  put(stage, 'game/package.blood', EMPTY_PACKAGE);
+  const engine = engineFor(stage);
+  put(stage, 'game/game.blood', emptyGame(name));
+  put(stage, 'plays/start.play', EMPTY_PLAY);
+  put(stage, 'plays/kept.json', `${JSON.stringify({ 'plays/start.play': sum(EMPTY_PLAY) }, null, 2)}\n`);
+  return finish(stage, name, engine, engine.files.get(ENTRY), 'An empty game of the ORC BLOOD engine (`orc new --empty`), under the MIT License or the Apache License 2.0, as you like.');
+}
+
 export async function create(argv) {
-  const { named, plain } = options(argv, { from: true });
+  const { named, plain } = options(argv, { from: true, empty: false });
+  if (named.empty && named.from !== undefined) throw stopped('--empty and --from don\'t go together', `Use --empty to begin from nothing, or --from STARTER for a starter. For example: orc new ${plain[0] ?? 'my-game'} --empty`);
   const all = starters();
-  if (!all.length) throw stopped('there are no starters here', `They lie in ${path.join(REPO, 'starters')}. Bring the engine's repository up to date.`);
-  if (named.from === undefined || !all.includes(named.from)) throw stopped(named.from === undefined ? 'it does not say which starter' : `there is no starter ${named.from}`, `There are: ${all.join(', ')}. For example: orc new ${plain[0] ?? 'my-game'} --from ${all[0]}`);
-  if (plain.length !== 1) throw stopped('it needs one name for the new folder', `For example: orc new my-game --from ${named.from}`);
-  const to = path.resolve(plain[0]), name = path.basename(to), from = path.join(REPO, 'starters', named.from), here = to === process.cwd(), taken = (there = []) => stopped(`${here ? 'this folder' : plain[0]} is there already and not empty${there.length ? `: it holds ${there.slice(0, 3).join(', ')}${there.length > 3 ? ` and ${there.length - 3} more` : ''}` : ''}`, 'Take an empty folder, or name one that is not there yet.');
+  if (!named.empty) {
+    if (!all.length) throw stopped('there are no starters here', `They lie in ${path.join(REPO, 'starters')}. Bring the engine's repository up to date.`);
+    if (named.from === undefined || !all.includes(named.from)) throw stopped(named.from === undefined ? 'it does not say which starter' : `there is no starter ${named.from}`, `There are: ${all.join(', ')}, or --empty to begin from nothing. For example: orc new ${plain[0] ?? 'my-game'} --from ${all[0]}`);
+  }
+  if (plain.length !== 1) throw stopped('it needs one name for the new folder', `For example: orc new my-game ${named.empty ? '--empty' : `--from ${named.from}`}`);
+  const to = path.resolve(plain[0]), name = path.basename(to), from = named.empty ? null : path.join(REPO, 'starters', named.from), here = to === process.cwd(), taken = (there = []) => stopped(`${here ? 'this folder' : plain[0]} is there already and not empty${there.length ? `: it holds ${there.slice(0, 3).join(', ')}${there.length > 3 ? ` and ${there.length - 3} more` : ''}` : ''}`, 'Take an empty folder, or name one that is not there yet.');
   if (!GOOD.test(name) || /\s$/.test(plain[0])) throw stopped(`"${name}" is no good name for a folder`, FORBIDDEN);
   if (WINDOWS && /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)) throw stopped(`Windows keeps the name "${name}" for itself`, 'Take another name.');
   const there = fs.lstatSync(to, { throwIfNoEntry: false });
@@ -169,14 +217,14 @@ export async function create(argv) {
   const stage = fs.mkdtempSync(path.join(path.dirname(to), `.${name}-`));
   let names, version, commit;
   try {
-    ({ names, version, commit } = assemble(from, stage, name));
+    ({ names, version, commit } = named.empty ? assembleEmpty(stage, name) : assemble(from, stage, name));
     fs.mkdirSync(to, { recursive: true });
     // engine/ first: of two that make the same game at once, only one can move it there.
     for (const f of ['engine', ...fs.readdirSync(stage).filter((x) => x !== 'engine')]) try { move(path.join(stage, f), path.join(to, f)); } catch (e) { if (['ENOTEMPTY', 'EEXIST'].includes(e.code) || (WINDOWS && fs.existsSync(path.join(to, f)))) throw taken(); throw e; }
   } finally { remove(stage); }
   return {
-    verdict: 'pass', folder: plain[0], starter: named.from, engine: names, version, commit,
-    lines: [`Made ${here ? 'the game in this folder' : plain[0]} from the starter ${named.from}, with ORC BLOOD ${version}: ${names.join(', ') || 'nothing'}.`, 'Next:', ...(here ? [] : [`  cd ${quoted(plain[0])}`]), '  read AGENTS.md there: the rules, and how to make this starter your own', `  ${me()} check        # is all well?`, `  ${me()} see          # what does it look like?`, 'To play it, a person runs this and stops it with Ctrl+C:', `  ${me()} open ${quoted(to)}`], play: `${me()} open ${quoted(to)}`,
+    verdict: 'pass', folder: plain[0], ...(named.empty ? { starter: null, empty: true } : { starter: named.from }), engine: names, version, commit,
+    lines: [named.empty ? `Made ${here ? 'the empty game in this folder' : `${plain[0]} (empty)`}, with ORC BLOOD ${version}: ${names.join(', ') || 'nothing'}.` : `Made ${here ? 'the game in this folder' : plain[0]} from the starter ${named.from}, with ORC BLOOD ${version}: ${names.join(', ') || 'nothing'}.`, 'Next:', ...(here ? [] : [`  cd ${quoted(plain[0])}`]), named.empty ? '  read AGENTS.md there: the rules, and how to build your game' : '  read AGENTS.md there: the rules, and how to make this starter your own', `  ${me()} check        # is all well?`, `  ${me()} see          # what does it look like?`, 'To play it, a person runs this and stops it with Ctrl+C:', `  ${me()} open ${quoted(to)}`], play: `${me()} open ${quoted(to)}`,
     unchecked: ['whether it builds on this computer: orc check does that'],
   };
 }

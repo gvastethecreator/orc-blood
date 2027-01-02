@@ -30,7 +30,7 @@ The engine core and your game are pure Blood (`caps: []`): they write a portable
   <a href="docs/readme/sun-court.webp"><img src="docs/readme/sun-court.webp" width="400" alt="Sun Court: a fox in a blue coat runs over a tiled court by the sea, between two red beams"></a>
 </p>
 
-Two starters come with the engine (`--from space` and `--from arena`) to play and build on; `orc see` took their pictures above. Games made with ORC BLOOD, each with public source, also on [orcblood.dev/games](https://www.orcblood.dev/games). They need a computer with a keyboard and mouse and a current Chrome or Edge, and don't run on phones:
+Two starters come with the engine (`--from space` and `--from arena`) to play and build on, and `--empty` begins from nothing; `orc see` took their pictures above. Games made with ORC BLOOD, each with public source, also on [orcblood.dev/games](https://www.orcblood.dev/games). They need a computer with a keyboard and mouse and a current Chrome or Edge, and don't run on phones:
 
 | Game | What it is | Links |
 |---|---|---|
@@ -85,7 +85,7 @@ cd orc-blood
 npm install -g ./cli             # makes the command `orc`; keep this folder
 orc doctor --install             # fetches 480 MB into one folder of yours, 1 GB unpacked (Windows: 950 MB, 1.2 GB)
 cd ..
-orc new my-game --from space     # or: --from arena
+orc new my-game --from space     # or: --from arena, or --empty
 orc open my-game                 # play it in your browser, Ctrl+C ends it
 ```
 
@@ -100,7 +100,7 @@ A game keeps the engine it was made with. For a newer one, run `git pull` in `or
 ## What works
 | `orc` | What it does |
 |---|---|
-| `new` | Begins a game from a starter: `space` is Slipstream, `arena` is Sun Court |
+| `new` | Begins a game from a starter (`space` is Slipstream, `arena` is Sun Court), or from nothing (`--empty`) |
 | `check` | Types, files, shaders, sounds, unit tests, named scenes and every kept play (with `--quick`, `--tests`, and screenshot checks). Says what to do about each mistake, and what it did not check |
 | `see` | A picture, a strip of pictures or a film (with optional `--sound`), plus scene inspection (`--inspect`, `--debug`), baseline diffs (`--compare`) and how far its mood is from a picture you like (`--match`), without a window or a graphics card |
 | `sense` | Says in words what the player has before them, and goes on with the player's own keys (`--do`), without a browser |

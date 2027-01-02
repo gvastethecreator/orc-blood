@@ -164,6 +164,29 @@ async function checkStart({ browser, base, engine }) {
     assert.equal(r.soundWorkerOk, true);
     assert.equal(r.unpacked, 'orc-blood-gzip-ok');
   } finally { await p2.close(); }
+  // 3. A part of the page that doesn't come (begin.js): loaded once more, and no further; not at all where its own address doesn't answer.
+  const url = `${base}/index.html`, INCOMPLETE = 'This page didn’t load completely';
+  await Promise.all([['lost once', 1, false, 2], ['lost for good', 9, false, 2], ['lost, and the address gone', 1, true, 1]].map(async ([name, times, gone, want]) => {
+    const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
+    let pages = 0;
+    page.on('request', (r) => { if (r.isNavigationRequest()) pages += 1; });
+    try {
+      await page.route('**/link.js', (r) => (pages <= times ? r.abort('connectionreset') : r.continue()));
+      if (gone) await page.route((u) => u.href === url, (r) => (r.request().isNavigationRequest() ? r.continue() : r.abort('internetdisconnected')));
+      await page.goto(url);
+      // The page's own code has come once it starts the game, or says what this browser lacks for it.
+      let title = '';
+      for (const from = Date.now(); !title && Date.now() - from < 20000;) {
+        title = await page.evaluate(() => (document.querySelector('#stop').hidden ? (document.title === 'Test square' ? document.title : '') : document.querySelector('#stop h1').textContent)).catch(() => '');
+        if (!title) await new Promise((r) => setTimeout(r, 50));
+      }
+      assert.ok(title, `${engine}, ${name}: the page stays black`);
+      assert.equal(title === INCOMPLETE, name !== 'lost once', `${engine}, ${name}: it says "${title}"`);
+      await new Promise((r) => setTimeout(r, 1500));
+      assert.equal(pages, want, `${engine}, ${name}: how often the page was loaded`);
+    } finally { await page.close(); }
+  }));
+  notes.push('a page that misses a part of itself is loaded once more, and then says so');
   return { notes, unchecked };
 }
 

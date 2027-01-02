@@ -121,11 +121,13 @@ priv fn Actor.cover(mut a: Actor, material: str, casts: bool) {
 }
 pub fn Actor.show_part(mut a: Actor, material: str) { a.hidden.retain { h => h.0 != material } }
 /// Everything on this joint is gone, as an arm is that was cut off: the skin closes to a point there. `sever` in limb.blood lets it fall as well.
-/// What such a hand held isn't drawn any more. A figure knows up to 64 joints by name, and one
+/// What such a hand held isn't drawn any more. A game says `fn severs() -> bool { true }` for it: without the word the figure is drawn whole, and
+/// the game is told. A figure knows up to 64 joints by name, and one
 /// more than that stays on.
 pub fn Actor.lose(mut a: Actor, joint: str) { note(mut a.joints, joint) ; a.lost |= a.joint_bit(joint) }
 pub fn Actor.regrow(mut a: Actor, joint: str) { note(mut a.joints, joint) ; a.lost &= a.joint_bit(joint) ^ std.u64.MAX }
-/// Whether this very joint was lost. One further out is gone too, and isn't told here.
+/// Whether this very joint was lost, with and without the word `severs`: it tells what the game did, not what is drawn. One further out is gone
+/// too, and isn't told here.
 pub fn Actor.has_lost(a: Actor, joint: str) -> bool { a.lost & a.joint_bit(joint) != 0 }
 /// Whether any part of it is gone, or it is only such a part.
 pub fn Actor.is_cut(a: Actor) -> bool { a.lost != 0 || a.alone > 0 }

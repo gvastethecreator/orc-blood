@@ -38,6 +38,20 @@ export function asked(source, own = new Set()) {
     .flatMap((m) => kinds.map((kind, k) => ({ kind, name: m[2 + k], line: i + 1, stops })))));
 }
 
+/** For a game of an engine in which a figure lost a part without `severs`: a hint with the first place where it takes one off and the line to write, or
+ *  null where it says the word or takes off nothing. `texts`: [{ file, text }]. The joint may be worked out here, for only the call counts.
+ *  So a game with a function of its own called lose or sever, in whatever namespace, is told nothing of that name. */
+export function partsWithoutWord(texts) {
+  // what stands in a raw text is no code, and the lines keep their numbers
+  const game = texts.filter((t) => !t.file.endsWith('_tests.blood')).map(({ file, text }) => ({ file, text: text.replace(/(?<![\w".])r(#*)"[^]*?"\1/g, (raw) => raw.replace(/[^\n]/g, ' ')) })), all = game.map((t) => t.text).join('\n'), own = methodsIn(all);
+  for (const [, name] of all.matchAll(/^\s*(?:pub |priv )?fn\s+(lose|sever)\s*[<(]/gm)) own.add(name);
+  const places = (call) => game.flatMap(({ file, text }) => text.split('\n').flatMap((line, i) => [...line.matchAll(call)].filter((m) => BEFORE.test(line.slice(0, m.index)) && !own.has(m[1])).map((m) => ({ at: `${file}:${i + 1}`, name: m[1] }))));
+  const off = places(/\.(lose|sever)\((?!\s*\))/g);
+  if (!off.length || places(/\bfn\s+(severs)\s*\(\s*\)(?!\s*->\s*bool\s*\{\s*false\s*\})/g).length) return null;
+  const into = places(/^\s*impl\s+(kit\.Game)\b/g)[0]?.at;
+  return { where: off[0].at, what: `\`${off[0].name}\` takes a part off a figure${off.length > 1 ? `, and so ${off.length > 2 ? `do ${off.length - 1} more places` : 'does 1 more place'}` : ''}, and the game doesn't say \`severs\`: with the newer engine such a figure is drawn whole`, fix: `Write \`fn severs() -> bool { true }\` into its \`impl kit.Game\`${into ? `, ${into}` : ''}.` };
+}
+
 /** The clips, joints and shapes of a figure's file, under the names that the engine gives them (packages/model/load.blood). */
 export function namesIn(bytes) {
   const { json } = readGlb(bytes), clips = [], shapes = new Set();
@@ -57,6 +71,9 @@ export function namesIn(bytes) {
   return { clips, joints: (json.nodes ?? []).map((n, i) => n.name || `node ${i}`), shapes: [...shapes] };
 }
 
+/** Methods of a game's own types and interfaces, and functions that take a text: those of another namespace are called with a point, too. */
+const methodsIn = (all) => new Set([...all.matchAll(/\bfn\s+(?:\w[\w<>, ]*\.(\w+)|(\w+)\s*\([^)]*(?:\bSelf\b|:\s*str\b))/g)].map((m) => m[1] ?? m[2]));
+
 /** { files, names, hints }: the figures' files, how many names were held against them, and those that none of them has. */
 export function strangers(game) {
   const none = { files: [], names: 0, hints: [] }, texts = filesIn(path.join(game, 'game')).filter((f) => f.endsWith('.blood')).map((f) => ({ file: `game/${f}`, text: fs.readFileSync(path.join(game, 'game', f), 'utf8') })), all = texts.map((t) => t.text).join('\n');
@@ -66,8 +83,7 @@ export function strangers(game) {
   const assets = new Set(filesIn(path.join(game, 'assets'))), have = { clip: [], joint: [], shape: [] };
   if (!files.every((f) => assets.has(f))) return none;
   try { for (const f of files) { const n = namesIn(fs.readFileSync(path.join(game, 'assets', f))); have.clip.push(...n.clips); have.joint.push(...n.joints); have.shape.push(...n.shapes); } } catch { return none; }      // what is wrong with a file the picture says better
-  // Methods of its own types and interfaces, and functions that take a text: those of another namespace are called with a point, too.
-  const own = new Set([...all.matchAll(/\bfn\s+(?:\w[\w<>, ]*\.(\w+)|(\w+)\s*\([^)]*(?:\bSelf\b|:\s*str\b))/g)].map((m) => m[1] ?? m[2])), hints = [], seen = new Set(), who = files.length === 1 ? `assets/${files[0]} has no` : `none of the game's figures (${files.join(', ')}) has a`;
+  const own = methodsIn(all), hints = [], seen = new Set(), who = files.length === 1 ? `assets/${files[0]} has no` : `none of the game's figures (${files.join(', ')}) has a`;
   for (const { file, text } of texts) if (!file.endsWith('_tests.blood')) for (const { kind, name, line, stops } of asked(text, own)) {
     const there = have[kind], near = there.find((h) => h.toLowerCase() === name.toLowerCase());
     if (!there.includes(name) && !seen.has(`${kind} ${name}`)) hints.push({ where: `${file}:${line}`, what: `${who} ${kind} called "${name}", ${stops ? 'and the game would stop there' : 'so that check will always be false'}`, fix: near ? `Write "${near}": capitals count.` : there.length ? `Take one that is there: ${there.slice(0, 24).join(', ')}${there.length > 24 ? `, and ${there.length - 24} more, see orc model` : ''}.` : `There are no ${kind}s in it at all. Export them with it.` });

@@ -9,13 +9,15 @@ import { options, stopped, tell } from './say.mjs';
 export const KINDS = {
   // kg a cubic metre; what its inside looks like. The words `stone` and `wood` in a name give the kit's own pattern
   clay: { dense: 1900, pieces: 26, inside: { name: 'clay inside', color: [0.30, 0.15, 0.09], rough: 0.95 } },
-  stone: { dense: 2600, pieces: 22, inside: { name: 'broken stone', color: [0.36, 0.33, 0.28], rough: 0.95 } },
-  wood: { dense: 600, pieces: 28, inside: { name: 'split wood', color: [0.52, 0.34, 0.18], rough: 0.9 } },
+  stone: { dense: 2600, pieces: 22, inside: { name: 'broken stone', color: [0.47, 0.44, 0.38], rough: 1.0 } },
+  wood: { dense: 600, pieces: 28, inside: { name: 'split wood', color: [0.63, 0.46, 0.27], rough: 0.9 } },
   glass: { dense: 2500, pieces: 40, inside: { name: 'glass edge', color: [0.60, 0.85, 0.78], rough: 0.1 } },
 };
 const LIMITS = { triangles: 60000, pieces: 60 };
 // so many real corners of each piece stand in the rules: WRECK_CORNERS in kit/wreck.blood
 const CORNERS = 32;
+// a shard of a pane larger than this share of its square can break once more where it lands
+const SECOND = 0.075;
 const no = (what, fix) => Object.assign(stopped(what, fix), { what });
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len = (a) => Math.hypot(a[0], a[1], a[2]);
@@ -411,6 +413,53 @@ function stepped(piece, strips, back) {
   return { at, q, tris: out };
 }
 
+/** Which joint lies behind an edge of a broken face, or none: `(number of the piece, its cell, triangle, which of its edges)`. */
+function joined(pieces, joints) {
+  const cellOf = new Map();
+  pieces.forEach((p, i) => p.parts.forEach((c) => { if (!cellOf.has(c.cell)) cellOf.set(c.cell, new Set()); cellOf.get(c.cell).add(i); }));
+  const which = new Map(joints.map((j, k) => [`${j.a},${j.b}`, k]));
+  // a cell can have fallen into several pieces: the one on the other side is that which has both ends of the edge as well
+  const spot = (x) => x.map((e) => Math.round(e * 1e6)).join(','), corners = pieces.map((p) => { const all = new Set(); for (const c of p.parts) for (const t of c.tris) if (t.cut >= 0) for (const v of t.v) all.add(spot(c.at[v])); return all; });
+  return (i, c, t, k) => {
+      const ends = [spot(c.at[t.v[k]]), spot(c.at[t.v[(k + 1) % 3]])], beside = [...cellOf.get(t.cut) ?? []].filter((o) => o !== i), meets = beside.filter((o) => ends.every((e) => corners[o].has(e))), others = meets.length ? meets : beside, j = others.map((o) => which.get(i < o ? `${i},${o}` : `${o},${i}`)).filter((x) => x !== undefined);
+    const a = c.at[t.v[k]];
+    return j.length ? j.sort((x, y) => len(sub(joints[x].at, a)) - len(sub(joints[y].at, a)))[0] : null;
+  };
+}
+
+/** An old crack in a stone: walls of its skin that face each other across a narrow gap. What is halfway between them lies nearly in a plane, and there it splits, for there the least
+ *  of it still holds. Gives that plane, and by how much the crack leaves it at each place along it. Null: it has none, or what it has is a pit or a notch. `place`: where a point is cut. */
+function fissureOf(net, place) {
+  const wide = net.size * 0.06, walls = net.tris.map(({ v }) => { const [a, b, c] = v.map((k) => net.at[k]), n = cross(sub(b, a), sub(c, a)); return { a, e: sub(b, a), f: sub(c, a), n: unit(n), area: len(n) / 2, mid: [0, 1, 2].map((k) => (a[k] + b[k] + c[k]) / 3), far: 0 }; }).filter((w) => w.area > 0);
+  for (const w of walls) w.far = Math.max(len(sub(w.a, w.mid)), len(sub(w.mid, w.a.map((x, k) => x + w.e[k]))), len(sub(w.mid, w.a.map((x, k) => x + w.f[k]))));
+  // who can be near whom: by boxes as wide as the gap may be. The few triangles that are larger than one are looked at every time
+  const boxes = new Map(), great = [], box = (p) => p.map((x) => Math.floor(x / wide)), beside = [-2, -1, 0, 1, 2];
+  for (const w of walls) { if (w.far > wide) { great.push(w); continue; } const k = box(w.mid).join(), l = boxes.get(k); if (l) l.push(w); else boxes.set(k, [w]); }
+  const around = new Map(), nearTo = (p) => { const [x, y, z] = box(p), k = `${x},${y},${z}`; let l = around.get(k); if (!l) { l = [...great]; for (const i of beside) for (const j of beside) for (const m of beside) { const own = boxes.get(`${x + i},${y + j},${z + m}`); if (own) for (const w of own) l.push(w); } around.set(k, l); } return l; };
+  const gaps = [];
+  for (const w of walls) {
+    let near = wide;
+    for (const o of nearTo(w.mid)) {
+      if (dot(w.n, o.n) > -0.7 || len(sub(o.mid, w.mid)) > near + o.far) continue;
+      const h = cross(w.n, o.f), d = dot(o.e, h); if (Math.abs(d) < 1e-12) continue;
+      const s = sub(w.mid, o.a), u = dot(s, h) / d, q = cross(s, o.e), v = dot(w.n, q) / d, t = dot(o.f, q) / d;
+      if (u >= 0 && v >= 0 && u + v <= 1 && t > 1e-6 && t < near) near = t;
+    }
+    if (near < wide) gaps.push({ at: place(w.mid.map((x, k) => x + w.n[k] * near / 2)), area: w.area, n: w.n });
+  }
+  const sum = gaps.reduce((a, g) => a + g.area, 0);
+  if (gaps.length < 12 || sum < net.size ** 2 * 0.02) return null;
+  const mid = [0, 1, 2].map((k) => gaps.reduce((a, g) => a + g.at[k] * g.area, 0) / sum), first = gaps.reduce((a, g) => (g.area > a.area ? g : a)).n;
+  // across it: what most of its walls face, both ways the same, and then twice more square to where it lies
+  let n = unit([0, 1, 2].map((k) => gaps.reduce((a, g) => a + g.n[k] * g.area * Math.sign(dot(g.n, first) || 1), 0)));
+  const spreadBy = (way) => gaps.reduce((a, g) => a + g.area * dot(sub(g.at, mid), way) ** 2, 0) / sum, u = unit(cross(n, Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), v = cross(n, u);
+  for (const way of [u, v, u, v]) { let best = n, least = spreadBy(n); for (let i = -40; i <= 40; i++) { const m = unit(n.map((x, k) => x + way[k] * i * 0.01)), h = spreadBy(m); if (h < least) { least = h; best = m; } } n = best; }
+  const a = unit(cross(n, u)), e = cross(a, n), long = Math.max(...[a, e].map((way) => { const l = gaps.map((g) => dot(g.at, way)); return highest(l) - lowest(l); }));
+  if (long < net.size * 0.35 || Math.sqrt(spreadBy(n)) > net.size * 0.05) return null;
+  const marks = gaps.map((g) => ({ x: dot(g.at, a), y: dot(g.at, e), off: dot(sub(g.at, mid), n), area: g.area / sum })), round = 2 * (net.size * 0.03) ** 2;
+  const off = (o) => { const x = dot(o, a), y = dot(o, e); let all = 0.0005, s = 0; for (const m of marks) { const w = m.area * Math.exp(-((x - m.x) ** 2 + (y - m.y) ** 2) / round); all += w; s += w * m.off; } return s / all; };
+  return { n, d: dot(mid, n), off };
+}
 /** All pieces of a solid: [{ at, tris }], each closed, `cut` of a triangle saying through which other piece's side it was made. */
 function solidPieces(net, { as, pieces: many, grain, seed }) {
   const r = dice(seed * 7919 + 17), axis = { x: 0, y: 1, z: 2 }[grain], spread = sub(net.hi, net.lo), bends = as === 'stone';
@@ -423,11 +472,16 @@ function solidPieces(net, { as, pieces: many, grain, seed }) {
   // across it, so the way back is exact. And between two scores the shift is even, so a cut through triangles that end at them is exact as well
   const strips = as === 'wood' ? stripsOf(net, axis, seed) : null;
   const torn = (o) => (strips ? strips.shift(strips.across(o)) : 0);
-  const straight = (p) => { const o = bent(p).map((x, k) => x + p[k]); if (as === 'stone') for (let k = 0; k < 3; k++) o[k] += jag(o, k); o[axis] = (o[axis] + torn(o)) / squeezed; if (strips) o[strips.wide] = strips.step(strips.across(o)) - strips.lean(o); return o; };
+  // an old crack is pulled straight by how far it leaves its plane: that hangs only on where a place lies along the plane, so here, too, the way back is exact
+  const rugged = (p) => { const o = bent(p).map((x, k) => x + p[k]); if (as === 'stone') for (let k = 0; k < 3; k++) o[k] += jag(o, k); return o; }, old = as === 'stone' ? fissureOf(net, rugged) : null;
+  const pulled = (o, by) => { if (!old) return o; const h = old.off(o) * by; return o.map((x, k) => x + old.n[k] * h); };
+  const straight = (p) => { const o = pulled(rugged(p), -1); o[axis] = (o[axis] + torn(o)) / squeezed; if (strips) o[strips.wide] = strips.step(strips.across(o)) - strips.lean(o); return o; };
   // the way back to the real place: what the waves add is small and gentle, so taking it off again and again closes in on it
-  const back = (q) => { const o = [...q]; if (strips) o[strips.wide] = strips.stepBack(strips.across(o)) - strips.lean(o); o[axis] = o[axis] * squeezed - torn(o); if (as === 'stone') for (let k = 2; k >= 0; k--) o[k] -= jag(o, k); let p = o; for (let i = 0; i < 40; i++) p = sub(o, bent(p)); return p; };
+  const back = (q) => { const o = [...q]; if (strips) o[strips.wide] = strips.stepBack(strips.across(o)) - strips.lean(o); o[axis] = o[axis] * squeezed - torn(o); if (old) o.splice(0, 3, ...pulled(o, 1)); if (as === 'stone') for (let k = 2; k >= 0; k--) o[k] -= jag(o, k); let p = o; for (let i = 0; i < 40; i++) p = sub(o, bent(p)); return p; };
   const order = [0, 1, 2].sort((a, b) => spread[a] - spread[b]), flat = spread[order[0]] < 0.2 * spread[order[1]] ? { axis: order[0], mid: (net.lo[order[0]] + net.hi[order[0]]) / 2 } : null;
   const seeds = seedsOf(net.at.map(straight), net.tris, many, r, as === 'stone', flat), cells = [];
+  // a pair of seeds on both sides of an old crack, each the other's mirror: so the cells end at it
+  if (old) { const kept = seeds.splice(0).slice(0, Math.ceil(many / 2)); for (const s of kept) { const d = dot(s, old.n) - old.d, far = (d < 0 ? -1 : 1) * Math.max(Math.abs(d), net.size * 0.05), put = (h) => s.map((x, k) => x + old.n[k] * (h - d)); seeds.push(put(far), put(-far)); } }
   if (strips) net = scored({ ...net, tris: net.tris.map((t, src) => ({ ...t, src })) }, strips);
   const q = net.at.map(straight), solids = solidsOf(net);
   for (let i = 0; i < seeds.length; i++) for (const [solid, own] of solids.entries()) {
@@ -625,7 +679,7 @@ function rough(c, as, size, wide) {
       const q = sum3(qAt), real = c.back(q), off = sum3((n) => offOf(n)), place = real.map((e, k) => e + off[k]), deep = Math.min(1, far / wide / 1.6);
       // stone: ledges and hollows, each step smaller than the one before; split wood: fibres that stand up; torn wood: single ones that reach out
       const a = place.map((e, k) => (k === c.axis ? e / 10 : e));
-      const high = wood ? (split ? 0.0030 * wavy(a.map((e) => e / 0.011), 5) : 0.35 * 0.03 * Math.max(0, wavy(a.map((e) => e / 0.012), 6))) : size * (0.030 * ledges(place.map((e) => e / size / 0.15), 1) + 0.010 * ledges(place.map((e) => e / size / 0.055), 2));
+      const high = wood ? (split ? 0.0030 * wavy(a.map((e) => e / 0.011), 5) : 0.35 * 0.03 * Math.max(0, wavy(a.map((e) => e / 0.012), 6))) : size * (0.038 * ledges(place.map((e) => e / size / 0.15), 1) + 0.010 * ledges(place.map((e) => e / size / 0.055), 2));
       const n = at.length, m = wood ? sum3(here) : metres(q);
       // never further from the flat face than a part of what it is from the rim: so it stays within the thing, whose skin begins there
       // Torn wood goes on behind its rim as it was torn there, or there would be a step at each tooth
@@ -687,20 +741,16 @@ function together(cells, smallest) {
 function linesOf(pieces, joints, wide, axis = -1) {
   // it is shut, or wide enough to be seen: in between it would be less than a pixel, and come apart into dashes
   const gape = (x) => (x < 0.25 ? 0 : Math.min(1, 0.5 + 0.65 * (x - 0.25)));
-  const cellOf = new Map(), lines = joints.map(() => []);
-  pieces.forEach((p, i) => p.parts.forEach((c) => { if (!cellOf.has(c.cell)) cellOf.set(c.cell, new Set()); cellOf.get(c.cell).add(i); }));
-  const which = new Map(joints.map((j, k) => [`${j.a},${j.b}`, k]));
-  // a cell can have fallen into several pieces: the one on the other side is that which has both ends of the edge as well
-  const spot = (x) => x.map((e) => Math.round(e * 1e6)).join(','), corners = pieces.map((p) => { const all = new Set(); for (const c of p.parts) for (const t of c.tris) if (t.cut >= 0) for (const v of t.v) all.add(spot(c.at[v])); return all; });
+  const lines = joints.map(() => []), behind = joined(pieces, joints);
   pieces.forEach((p, i) => p.parts.forEach((c) => {
     const skin = new Map();
     for (const t of c.tris) if (t.cut < 0) for (let k = 0; k < 3; k++) skin.set(`${t.v[(k + 1) % 3]},${t.v[k]}`, { t, k });
     for (const t of c.tris) if (t.cut > c.cell) for (let k = 0; k < 3; k++) {
       const s = skin.get(`${t.v[k]},${t.v[(k + 1) % 3]}`);
       if (!s) continue;
-      const ends = [spot(c.at[t.v[k]]), spot(c.at[t.v[(k + 1) % 3]])], beside = [...cellOf.get(t.cut) ?? []].filter((o) => o !== i), meets = beside.filter((o) => ends.every((e) => corners[o].has(e))), others = meets.length ? meets : beside, j = others.map((o) => which.get(i < o ? `${i},${o}` : `${o},${i}`)).filter((x) => x !== undefined);
-      if (!j.length) continue;
-      const a = c.at[t.v[k]], b = c.at[t.v[(k + 1) % 3]], best = j.sort((x, y) => len(sub(joints[x].at, a)) - len(sub(joints[y].at, a)))[0], n = unit(mixed(s.t.n[s.k], s.t.n[(s.k + 1) % 3], 0.5)), along = sub(b, a);
+      const best = behind(i, c, t, k);
+      if (best === null) continue;
+      const a = c.at[t.v[k]], b = c.at[t.v[(k + 1) % 3]], n = unit(mixed(s.t.n[s.k], s.t.n[(s.k + 1) % 3], 0.5)), along = sub(b, a);
       if (len(along) < 1e-7) continue;
       const out = unit(cross(n, along)).map((x) => x * wide / 2), up = n.map((x) => x * wide * 0.25), split = axis < 0 || Math.abs(along[axis]) > 0.94 * len(along);
       const open = (p) => (axis < 0 ? 1 : split ? gape(0.5 + 0.9 * wavy(p.map((x, e) => x / (e === axis ? 0.13 : 0.05)), 7)) : 0.42), corner = (p, sign) => { const o = open(p); return [0, 1, 2].map((e) => p[e] + sign * out[e] * o + up[e]); };
@@ -713,6 +763,35 @@ function linesOf(pieces, joints, wide, axis = -1) {
     }
   }));
   return lines;
+}
+
+/** Small bites out of the glaze along the rim of every piece of clay: bare clay in patches of uneven width, a hair above the skin. Without them the broken edge would be a strip as even
+ *  as if it were sawn. For each joint those of its two sides, each a mesh of its own: nothing is to be seen of them before the joint is open. */
+function bitesOf(pieces, joints, size) {
+  const sides = joints.flatMap(() => [[], []]), behind = joined(pieces, joints);
+  pieces.forEach((p, i) => p.parts.forEach((c) => bitten(c, size, (t, k) => { const j = behind(i, c, t, k); return j === null ? null : sides[2 * j + (joints[j].a === i ? 0 : 1)]; })));
+  return sides;
+}
+function bitten(c, size, sideOf) {
+  const skin = new Map(), deep = Math.min(0.009, size * 0.02), fine = deep * 0.9, up = Math.min(0.0003, size * 0.001);
+  for (const t of c.tris) if (t.cut < 0) for (let k = 0; k < 3; k++) skin.set(`${t.v[(k + 1) % 3]},${t.v[k]}`, { t, k });
+  const bite = (p) => deep * (0.06 + 0.94 * Math.min(1, Math.max(0, 1.5 * wavy(p.map((x) => x / (deep * 1.6)), 11) - 0.15) + 0.35 * Math.max(0, wavy(p.map((x) => x / (deep * 0.5)), 12))));
+  for (const t of c.tris) if (t.cut >= 0) for (let k = 0; k < 3; k++) {
+    const s = skin.get(`${t.v[k]},${t.v[(k + 1) % 3]}`);
+    if (!s) continue;
+    const a = c.at[t.v[k]], b = c.at[t.v[(k + 1) % 3]], third = c.at[s.t.v[(s.k + 2) % 3]], along = sub(b, a), l = len(along);
+    const out = l < 1e-6 ? null : sideOf(t, k);
+    if (!out) continue;
+    const n = unit(mixed(s.t.n[s.k], s.t.n[(s.k + 1) % 3], 0.5)), side = unit(cross(n, along)), into = dot(side, sub(third, a)) > 0 ? side : side.map((x) => -x), many = Math.min(24, Math.ceil(l / fine));
+    const rim = (p) => p.map((x, e) => x + n[e] * up), inner = (p) => { const d = bite(p); return p.map((x, e) => x + into[e] * d + n[e] * up); };
+    for (let q = 0; q < many; q++) {
+      const x = mixed(a, b, q / many), y = mixed(a, b, (q + 1) / many);
+      // where the glaze holds to the very edge there is nothing to draw
+      if (Math.max(bite(x), bite(y)) < deep * 0.16) continue;
+      const four = [rim(x), rim(y), inner(y), inner(x)], turned = dot(cross(sub(four[1], four[0]), sub(four[2], four[0])), n) < 0;
+      for (const [i, j, h] of [[0, 1, 2], [0, 2, 3]]) out.push({ places: turned ? [four[i], four[h], four[j]] : [four[i], four[j], four[h]], n, m: -2 });
+    }
+  }
 }
 
 // ---- a pane: rays and rings round a point, cut to its rectangle here and not in the game
@@ -750,6 +829,18 @@ function patternOf(wide, high, [cx, cy], r, most) {
     return [{ ...s, poly: rest }, { ...s, poly: tooth }];
   });
 }
+/** A great sheet that comes down hard breaks once more. Where it would is laid out here: across its length, askew, until no part of it is a big one. */
+function again(poly, most, r) {
+  if (area2(poly) <= most) return [poly];
+  let far = [0, 0, -1];
+  for (let i = 0; i < poly.length; i++) for (let j = i + 1; j < poly.length; j++) { const l = Math.hypot(poly[j][0] - poly[i][0], poly[j][1] - poly[i][1]); if (l > far[2]) far = [i, j, l]; }
+  const [a, b] = [poly[far[0]], poly[far[1]]], way = [(b[0] - a[0]) / far[2], (b[1] - a[1]) / far[2]], lean = (r() < 0.5 ? -1 : 1) * (0.15 + 0.55 * r()), n = [way[0] * Math.cos(lean) - way[1] * Math.sin(lean), way[0] * Math.sin(lean) + way[1] * Math.cos(lean)];
+  // where half of its glass lies on either side, or a little off it
+  const share = 0.38 + 0.24 * r(), whole = area2(poly), along = poly.map((p) => p[0] * n[0] + p[1] * n[1]);
+  let [lo, hi] = [lowest(along), highest(along)];
+  for (let k = 0; k < 30; k++) { const d = (lo + hi) / 2, part = clip2(poly, n, d); if (part.length > 2 && area2(part) > whole * share) hi = d; else lo = d; }
+  return [clip2(poly, n, lo), clip2(poly, [-n[0], -n[1]], -lo)].flatMap((p) => again(p, most, r));
+}
 function panePieces(net, { seed }) {
   const spread = sub(net.hi, net.lo), thin = spread.indexOf(Math.min(...spread)), [ax, ay] = [[2, 1], [0, 2], [0, 1]][thin], wide = spread[ax], high = spread[ay], thick = spread[thin], mid = [0, 1, 2].map((k) => (net.lo[k] + net.hi[k]) / 2);
   const whole = volumeOf(net.at, net.tris);
@@ -759,13 +850,15 @@ function panePieces(net, { seed }) {
   // them; the rays have enough of it. Mirrored both ways here, so that the game knows nothing of mirrors
   const centres = [[0.366, 0.056], [0.112, 0.283], [0.138, 0.443], [0.097, 0.089], [0.394, 0.401], [0.376, 0.211]].map(([x, y]) => [x * wide, y * high]);
   for (const c of centres) {
-    const own = patternOf(wide, high, c, r, LIMITS.pieces).map((s) => s.poly), touching = [];
+    // with chance of its own, so that the rays are the same with it and without
+    const second = dice(seed * 6151 + sets.length * 97 + 5);
+    const parts = patternOf(wide, high, c, r, LIMITS.pieces).flatMap(({ poly }, shard) => again(poly, Math.min(wide, high) ** 2 * SECOND, second).map((poly) => ({ poly, shard }))), own = parts.map((p) => p.poly), touching = [];
     // joined where an edge of one lies along an edge of the other
     for (let a = 0; a < own.length; a++) for (let b = a + 1; b < own.length; b++) for (let i = 0; i < own[a].length; i++) for (let j = 0; j < own[b].length; j++) {
       const [p, q] = [own[a][i], own[a][(i + 1) % own[a].length]], [s, t] = [own[b][j], own[b][(j + 1) % own[b].length]], l = Math.hypot(q[0] - p[0], q[1] - p[1]), e = [(q[0] - p[0]) / l, (q[1] - p[1]) / l], away = (x) => Math.abs((x[0] - p[0]) * e[1] - (x[1] - p[1]) * e[0]), along = (x) => (x[0] - p[0]) * e[0] + (x[1] - p[1]) * e[1];
       if (away(s) > 1e-5 || away(t) > 1e-5) continue;
       const [lo, hi] = [Math.max(0, Math.min(along(s), along(t))), Math.min(l, Math.max(along(s), along(t)))];
-      if (hi - lo > 1e-4) touching.push({ a, b, ends: [lo, hi].map((x) => [p[0] + e[0] * x, p[1] + e[1] * x]), out: [e[1], -e[0]], long: hi - lo });
+      if (hi - lo > 1e-4) touching.push({ a, b, ends: [lo, hi].map((x) => [p[0] + e[0] * x, p[1] + e[1] * x]), out: [e[1], -e[0]], long: hi - lo, later: parts[a].shard === parts[b].shard });
     }
     const base = [pieces.length, joints.length];
     for (const m of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
@@ -775,7 +868,7 @@ function panePieces(net, { seed }) {
         if (m[0] * m[1] < 0) poly.reverse();
         pieces.push({ poly, like: like && { of: base[0] + i, mirror: like }, volume: area2(poly) * thick, held: poly.some((p, k) => { const q = poly[(k + 1) % poly.length], on = (x, half) => Math.abs(Math.abs(p[x]) - half) < 1e-6 && Math.abs(p[x] - q[x]) < 1e-6; return on(0, wide / 2) || on(1, high / 2); }) });
       });
-      touching.forEach(({ a, b, ends, out, long }, i) => { const e = ends.map(turned), o = turned(out), normal = [0, 0, 0]; normal[ax] = o[0]; normal[ay] = o[1]; joints.push({ a: from + a, b: from + b, at: spot(mixed(e[0], e[1], 0.5), 0), normal, area: long * thick, ends: e, like: like && { of: base[1] + i, mirror: like } }); });
+      touching.forEach(({ a, b, ends, out, long, later }, i) => { const e = ends.map(turned), o = turned(out), normal = [0, 0, 0]; normal[ax] = o[0]; normal[ay] = o[1]; joints.push({ a: from + a, b: from + b, at: spot(mixed(e[0], e[1], 0.5), 0), normal, area: long * thick, later, ends: e, like: like && { of: base[1] + i, mirror: like } }); });
       sets.push({ at: spot(turned(c), 0), pieces: [from, pieces.length], joints: [first, joints.length] });
     }
   }
@@ -825,29 +918,33 @@ function written(glb, whole, bits, lines, kind, same = { bits: [], lines: [] }) 
   materials.push(kind === 'glass' ? { name: 'crack', alphaMode: 'BLEND', pbrMetallicRoughness: { baseColorFactor: [0.92, 1, 0.97, 0.68], roughnessFactor: 0.16, metallicFactor: 0.9 }, emissiveFactor: [0.028, 0.036, 0.034] } : { name: 'crack', pbrMetallicRoughness: { baseColorFactor: [0.015, 0.012, 0.01, 1], roughnessFactor: 1, metallicFactor: 0 } });
   materials.push({ name: 'plain', pbrMetallicRoughness: { baseColorFactor: [0.7, 0.7, 0.7, 1], roughnessFactor: 0.7, metallicFactor: 0 } });
   const cornerRows = [], orders = [], cornerView = views.length, orderView = views.length + 1;
+  // a pane without a picture: its hundreds of shards need no place on one
+  const bare = same.bits.length > 0 && !(json.textures ?? []).length;
   let cornersLong = 0, ordersLong = 0;
   views.push(null, null);
+  // the shortest number that is the same one in the file: as they stand in memory each has eight places more that say nothing
+  const short = (x) => { for (let k = 1; k < 9; k++) { const y = Number(x.toPrecision(k)); if (Math.fround(y) === x) return y; } return x; };
   const meshOf = (tris) => {
     const by = new Map();
     for (const t of tris) { const m = t.m === -2 ? own : t.m === -3 ? dark : t.m < 0 ? plainOne : t.m; if (!by.has(m)) by.set(m, []); by.get(m).push(t); }
     return { primitives: [...by].sort((a, b) => a[0] - b[0]).map(([material, list]) => {
       const known = new Map(), rows = [], order = [];
-      for (const t of list) for (let k = 0; k < 3; k++) { const row = [...t.places[k], ...unit(t.n[k]), ...t.uv[k]].map(Math.fround), key = row.join(); let i = known.get(key); if (i === undefined) { i = rows.length; known.set(key, i); rows.push(row); } order.push(i); }
+      for (const t of list) for (let k = 0; k < 3; k++) { const row = [...t.places[k], ...unit(t.n[k]), ...(bare ? [] : t.uv[k])].map(Math.fround), key = row.join(); let i = known.get(key); if (i === undefined) { i = rows.length; known.set(key, i); rows.push(row); } order.push(i); }
       const lo = [0, 1, 2].map((c) => lowest(rows.map((x) => x[c]))), hi = [0, 1, 2].map((c) => highest(rows.map((x) => x[c])));
       const add = (from, type, more = {}) => { accessors.push({ bufferView: cornerView, byteOffset: cornersLong + from, componentType: 5126, count: rows.length, type, ...more }); return accessors.length - 1; };
-      const attributes = { POSITION: add(0, 'VEC3', { min: lo, max: hi }), NORMAL: add(12, 'VEC3'), TEXCOORD_0: add(24, 'VEC2') }, small = rows.length < 65535, raw = Buffer.from((small ? new Uint16Array(order) : new Uint32Array(order)).buffer);
-      cornerRows.push(Buffer.from(new Float32Array(rows.flat()).buffer)); cornersLong += rows.length * 32;
+      const attributes = { POSITION: add(0, 'VEC3', { min: lo.map(short), max: hi.map(short) }), NORMAL: add(12, 'VEC3'), ...(!bare && { TEXCOORD_0: add(24, 'VEC2') }) }, small = rows.length < 65535, raw = Buffer.from((small ? new Uint16Array(order) : new Uint32Array(order)).buffer);
+      cornerRows.push(Buffer.from(new Float32Array(rows.flat()).buffer)); cornersLong += rows.length * (bare ? 24 : 32);
       accessors.push({ bufferView: orderView, byteOffset: ordersLong, componentType: small ? 5123 : 5125, count: order.length, type: 'SCALAR' });
       const b = Buffer.concat([raw, Buffer.alloc(-raw.length & 3)]);
       orders.push(b); ordersLong += b.length;
       return { attributes, indices: accessors.length - 1, material };
     }) };
   };
-  const named = [['whole', whole], ...bits.map((t, i) => [`bit.${i}`, t]), ...lines.map((t, i) => [`crack.${i}`, t.map((x) => ({ places: x.places, n: [x.n, x.n, x.n], uv: [[0, 0], [0, 0], [0, 0]], m: -3 }))])].filter(([, t]) => t.length), meshAt = new Map(), meshes = [];
+  const named = [['whole', whole], ...bits.map((t, i) => [`bit.${i}`, t]), ...lines.map((t, i) => [`crack.${i}`, t.map((x) => ({ places: x.places, n: [x.n, x.n, x.n], uv: [[0, 0], [0, 0], [0, 0]], m: x.m ?? -3 }))])].filter(([, t]) => t.length), meshAt = new Map(), meshes = [];
   // three of four patterns of a pane are mirrored ones: a node of their own, and the same triangles
   const likeOf = (name) => { const [word, n] = name.split('.'); return word === 'bit' ? same.bits[n] : word === 'crack' ? same.lines[n] : null; };
-  const nodes = named.map(([name, t]) => { const l = likeOf(name), of = l && meshAt.get(`${name.split('.')[0]}.${l.of}`); if (of !== undefined && of !== null) return { name, mesh: of, scale: l.scale, translation: l.translation }; meshAt.set(name, meshes.length); meshes.push(meshOf(t)); return { name, mesh: meshes.length - 1 }; });
-  { const b = Buffer.concat(cornerRows), c = Buffer.concat(orders); views[cornerView] = { buffer: 0, byteOffset: put(b), byteLength: b.length, byteStride: 32, target: 34962 }; views[orderView] = { buffer: 0, byteOffset: put(c), byteLength: c.length, target: 34963 }; }
+  const nodes = named.map(([name, t]) => { const l = likeOf(name), of = l && meshAt.get(`${name.split('.')[0]}.${l.of}`); if (of !== undefined && of !== null) return { name, mesh: of, scale: l.scale, ...(l.translation.some((x) => x) && { translation: l.translation }) }; meshAt.set(name, meshes.length); meshes.push(meshOf(t)); return { name, mesh: meshes.length - 1 }; });
+  { const b = Buffer.concat(cornerRows), c = Buffer.concat(orders); views[cornerView] = { buffer: 0, byteOffset: put(b), byteLength: b.length, byteStride: bare ? 24 : 32, target: 34962 }; views[orderView] = { buffer: 0, byteOffset: put(c), byteLength: c.length, target: 34963 }; }
   const out = { asset: { ...json.asset, version: '2.0', generator: 'ORC BLOOD, orc crack' }, scene: 0, scenes: [{ nodes: named.map((_, i) => i) }], nodes, meshes, materials, accessors, bufferViews: views };
   for (const k of ['textures', 'samplers', 'extensionsUsed']) if (json[k]) out[k] = json[k];
   if (json.images) out.images = json.images.map((i) => (i.bufferView === undefined ? i : { ...i, bufferView: viewOf.get(i.bufferView) }));
@@ -905,7 +1002,7 @@ export function cracked(bytes, { as, pieces, grain = 'y', seed = 1, close = fals
     ({ joints, sets, lines } = p);
     const placed = (l) => (l ? p.placed(l) : null);
     same = { bits: p.pieces.map((x) => placed(x.like)), lines: joints.map((x) => placed(x.like)) };
-    made = p.pieces.map((x) => ({ tris: x.tris, volume: x.volume, held: x.held }));
+    made = p.pieces.map((x) => ({ tris: x.tris, volume: x.volume, held: x.held, poly: x.poly, like: x.like }));
   } else {
     const t = together(solidPieces(net, { as, pieces: many, grain, seed }), whole * 0.0015);
     for (const [i, p] of t.pieces.entries()) for (const c of p.parts) if (openEdges(c.tris).length) throw no(`piece ${i} isn't closed`, 'Take another --seed.');
@@ -914,12 +1011,13 @@ export function cracked(bytes, { as, pieces, grain = 'y', seed = 1, close = fals
     if (t.pieces.length > LIMITS.pieces) throw no(`it falls into ${t.pieces.length} pieces, and a thing has at most ${LIMITS.pieces}`, `It is made of many solids, or cut too finely. Take fewer, --pieces ${Math.max(2, Math.floor(many * LIMITS.pieces / t.pieces.length * 0.8))}, or split the model into several things.`);
     joints = glued(t.pieces, t.joints, net.size);
     lines = linesOf(t.pieces, joints, Math.max(0.0012, net.size * (as === 'wood' ? 0.0015 : 0.006)), as === 'wood' ? { x: 0, y: 1, z: 2 }[grain] : -1);
+    if (as === 'clay') lines.push(...bitesOf(t.pieces, joints, net.size));
     const wide = fineness(t.pieces.flatMap((p) => p.parts), as, net.size), seen = (c) => (as === 'stone' || as === 'wood' ? rough(c, as, net.size, wide) : c), tris = (c) => c.tris.map((x) => drawn(c.at, x));
     made = t.pieces.map((p) => ({ tris: p.parts.flatMap((c) => tris(seen(c))), solid: p.parts.flatMap(tris), volume: p.volume, held: false }));
     sets = [{ at: [0, 1, 2].map((k) => (net.lo[k] + net.hi[k]) / 2), pieces: [0, made.length], joints: [0, joints.length] }];
   }
   kg = KINDS[as].dense;
-  const bits = { kind: as, grain: { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[grain], lo: net.lo, hi: net.hi, sets, joints: joints.map(({ a, b, at, normal, area }) => ({ a, b, at, normal, area })), pieces: made.map((p) => { const places = (p.solid ?? p.tris).flatMap((t) => t.places); return { ...boxOf(places), kg: p.volume * kg, held: p.held, ...(!flat && { corners: cornersOf(places) }) }; }) };
+  const bits = { kind: as, grain: { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[grain], lo: net.lo, hi: net.hi, sets, joints: joints.map(({ a, b, at, normal, area, later }) => ({ a, b, at, normal, area, ...(later && { later }) })), pieces: made.map((p) => { const places = (p.solid ?? p.tris).flatMap((t) => t.places); return { ...boxOf(places), kg: p.volume * kg, held: p.held, ...(!flat && { corners: cornersOf(places) }), ...(p.poly && !p.like && { rim: p.poly }) }; }) };
   const out = written(glb, net.tris.map((t) => drawn(net.at, t)), made.map((p) => p.tris), lines, as, same);
   said.push(`${made.length} pieces${sets.length > 1 ? ` in ${sets.length} patterns` : ''}, ${joints.length} joints, ${made.reduce((s, p) => s + p.tris.length, 0)} triangles, ${(out.length / 1024).toFixed(0)} KB, ${(whole * kg).toFixed(1)} kg`);
   return { glb: out, bits, said };
@@ -969,7 +1067,7 @@ export function cutsIn(file, name) {
 /** The rules' half, as a file of the game: plain numbers, so that a game never waits for the model to know how its things break. */
 export function rulesOf(name, bits, glb, source = null, before = []) {
   const v = (p) => `kit.vec3(${p.map(round).join(', ')})`, rows = (all) => all.map((r) => `    ${r.map(round).join(', ')},`).join('\n');
-  const pieces = bits.pieces.map((p) => [...p.mid, ...p.half, ...p.turn, p.kg, p.held ? 1 : 0]), joints = bits.joints.map((j) => [j.a, j.b, ...j.at, ...j.normal, j.area]), sets = bits.sets.map((s) => [...s.at, ...s.pieces, ...s.joints]), big = name.toUpperCase(), corners = bits.pieces.map((p) => (p.corners ?? []).flat());
+  const pieces = bits.pieces.map((p) => [...p.mid, ...p.half, ...p.turn, p.kg, p.held ? 1 : 0]), joints = bits.joints.map((j) => [j.a, j.b, ...j.at, ...j.normal, j.later ? -j.area : j.area]), sets = bits.sets.map((s) => [...s.at, ...s.pieces, ...s.joints]), big = name.toUpperCase(), corners = bits.pieces.map((p) => p.corners?.flat() ?? (p.rim ? [p.rim.length, ...p.rim.flat()] : [])).filter((c) => c.length);
   // earlier cuts, for saves from then. One that is the same as the new one is none
   const same = (a, b) => a.every((x, i) => x.text === b[i].text), now = [pieces, joints, sets].map((x) => ({ text: rows(x) })), was = before.filter((x, i) => !same(x, now) && !before.slice(0, i).some((y) => same(x, y)));
   return `/// Written by orc crack, together with assets/${name}_bits.glb: how ${name} breaks. Don't change it by hand; run orc crack again.
@@ -977,7 +1075,7 @@ export function rulesOf(name, bits, glb, source = null, before = []) {
 ${source ? `/// Made from assets/${name}.glb: ${sum(source).slice(0, 16)}
 ` : ''}namespace game
 
-pub fn ${name}_bits() -> kit.Bits { kit.bits_of(1, .${bits.kind[0].toUpperCase()}${bits.kind.slice(1)}, ${v(bits.grain)}, ${v(bits.lo)}, ${v(bits.hi)}, ${big}_PIECES, ${big}_JOINTS, ${big}_SETS, ${corners.flat().length ? `${big}_CORNERS` : '[]'})${was.map((_, k) => `.before(${big}_WAS${k + 1}_PIECES, ${big}_WAS${k + 1}_JOINTS, ${big}_WAS${k + 1}_SETS)`).join('')} }
+pub fn ${name}_bits() -> kit.Bits { kit.bits_of(${{ clay: 2, glass: 3 }[bits.kind] ?? 1}, .${bits.kind[0].toUpperCase()}${bits.kind.slice(1)}, ${v(bits.grain)}, ${v(bits.lo)}, ${v(bits.hi)}, ${big}_PIECES, ${big}_JOINTS, ${big}_SETS, ${corners.flat().length ? `${big}_CORNERS` : '[]'})${was.map((_, k) => `.before(${big}_WAS${k + 1}_PIECES, ${big}_WAS${k + 1}_JOINTS, ${big}_WAS${k + 1}_SETS)`).join('')} }
 
 priv const ${big}_PIECES: [f32; ${pieces.flat().length}] = [
 ${rows(pieces)}

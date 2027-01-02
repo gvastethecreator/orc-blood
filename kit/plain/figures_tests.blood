@@ -1037,6 +1037,71 @@ test "a lost hand takes along what it held and its light, and the limb is drawn 
     assert none.limbs.len() == 1 && s.cast.roles[0].guest[0].actors.is_empty() && s.p.wrong.is_empty()
 }
 
+/// A game in which a part may lie about whose figure nobody shows any more.
+struct Fallen {}
+impl kit.Game for Fallen {
+    fn about() -> kit.About { kit.about("fallen") }
+    fn meshes(level: u32) -> Vec<kit.Mesh> { [] }
+    fn figures() -> Vec<str> { ["other.glb", "post.glb"] }
+    fn severs() -> bool { true }
+    fn start(seed: u64, level: u32) -> Self { Fallen {} }
+    fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {}
+    fn draw(g: Self, mut p: kit.Picture) {}
+    fn state(g: Self) -> kit.State { .Playing }
+    fn numbers(g: Self, mut n: kit.Numbers) {}
+    fn auto(g: Self) -> Option<kit.Moves> { .None }
+}
+test "a limb keeps its figure's file in use, also when the figure itself is gone" {
+    let (a, h, q) = (post(2.0, kit.Vec3 {}), kit.heap(4), kit.Picture.new())
+    let .Some(arm) = a.sever(mut h, "arm", kit.UP, kit.UP, kit.Vec3 {}) else { assert false ; return }
+    assert places_of<Fallen>(q, 3).is_empty()
+    q.limb(arm, h)
+    assert places_of<Fallen>(q, 3) == [4u64]
+    q.actor(a)
+    assert places_of<Fallen>(q, 3) == [4u64]
+}
+/// Somebody who lost an arm or is whole, near or far: in the picture once by itself and once carried by another, with a box and a lamp in the hand.
+/// Gives all that the painter sends for it, the places of boxes and lamps, and how many poses are shared, as small far figures do.
+priv fn shown(lost: bool, far: f32, word: bool) -> (Vec<u8>, Vec<kit.Vec3>, u64) {
+    let s = a_stage(1)
+    let (who, rider, horse) = (post(2.0, kit.Vec3 {}), post(2.0, kit.vec3(1.0, 0.0, 0.0)), post(2.0, kit.vec3(3.0, 0.0, 0.0)))
+    who.play("Raise")
+    who.step(kit.Vec3 {}, kit.AHEAD)
+    rider.step(kit.vec3(1.0, 0.0, 0.0), kit.AHEAD)
+    horse.step(kit.vec3(3.0, 0.0, 0.0), kit.AHEAD)
+    if lost { who.lose("arm") ; rider.lose("arm") ; assert who.has_lost("arm") && rider.is_cut() }
+    let q = kit.Picture.new()
+    q.camera = kit.camera(kit.vec3(0.0, 1.0, far), kit.vec3(0.0, 1.0, 0.0), 50.0)
+    q.actor(horse)
+    q.actor(who)
+    q.actor_on(horse, "hand", rider, kit.Vec3 {}, kit.Turn {})
+    for a in [who.clone(), rider.clone()] {
+        q.held(a, "hand", kit.Thing { shape: .Box, at: kit.Vec3 {} })
+        q.lamp_on(a, "hand", kit.Lamp { at: kit.Vec3 {}, color: kit.rgb(0xFFFFFF), reach: 3.0, bright: 1.0 })
+    }
+    s.p.out.clear()
+    if word { s.cast.pose_with_limbs(mut q, mut s.p) } else { s.cast.pose(mut q, mut s.p) }
+    s.p.paint_with(mut s.cast, q, 640, 360)
+    assert s.p.wrong.is_empty()
+    let at: Vec<kit.Vec3> = [t.at for t in q.things]
+    for l in q.lamps { at.push(l.at) }
+    (s.p.out.bytes().to_vec(), at, s.cast.roles[0].guest[0].shared.len())
+}
+test "without the word who lost an arm is drawn whole, with what the hand holds and its lamp, near, far and carried" {
+    for far in [5.0f32, 300.0] {
+        let (whole, at, shared) = shown(false, far, false)
+        assert shared == (if far > 100.0 { 1u64 } else { 0u64 })
+        // two boxes and two lamps, and the one that is carried has its own in another place
+        assert at.len() == 4 && at[0] != at[1] && at[2] == at[0] && at[3] == at[1]
+        let (cut, there, poses) = shown(true, far, false)
+        assert there == at && cut == whole && poses == shared
+        // the word brings nothing for somebody who is whole, and takes arm, box and lamp from who isn't
+        let (same, there, poses) = shown(false, far, true)
+        assert there == at && same == whole && poses == shared
+        let (less, there, poses) = shown(true, far, true)
+        assert there.is_empty() && less != whole && poses == 0
+    }
+}
 test "a hand follows a local grip on a third figure in either drawing order" {
     let m = a_guest()
     m.nodes.push(a_node("tip", .Some(2), v3(-40.0, 0.0, 0.0)))
@@ -1115,7 +1180,7 @@ test "hidden and tinted materials change the light on their joint alone" {
     assert lights.len() == 1 && lights[0].light.x > 0.0 && lights[0].light.y == 0.0
 }
 
-test "inspect with a lost limb on the ground tells of the figure alone" {
+test "inspect with a lost limb on the ground counts the figure alone, and has the limb in a list of its own" {
     let s = a_stage(1)
     s.p.want_inspect = true
     let a = post(2.0, kit.Vec3 {})
@@ -1130,6 +1195,7 @@ test "inspect with a lost limb on the ground tells of the figure alone" {
     s.cast.pose_with_limbs(mut q, mut s.p)
     s.p.paint_with(mut s.cast, q, 640, 360)
     assert s.p.inspect_json.contains("\"actorCount\":1") && s.p.wrong.is_empty()
+    assert s.p.inspect_json.contains("\"limbs\":[{\"file\":\"post.glb\",\"joint\":\"arm\",")
 }
 test "inspect includes the passenger at the carrier's hand" {
     let s = a_stage(1)

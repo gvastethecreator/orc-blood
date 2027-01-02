@@ -51,6 +51,8 @@ export class Session {
     this.count = 0;
     this.common = new Set();      // the models that something drew which is no secret
     this.lone = new Map();      // for each secret and each model of it, whether nothing else had that model when it was drawn first
+    this.shed = new Map();      // of each file that lost a limb, whether that limb stays without a name: settled when one is drawn first
+    this.whose = new Map();      // of each file, what those are called who were seen with it: '' for one who says nothing
     this.holes = new Map();      // of each model with a cut-out, where its picture has holes
     this.looked = [];
     this.borne = new Set();      // names of what was seen in a hand
@@ -108,6 +110,12 @@ export class Session {
     const on = heading(c.ahead), up = (a) => deg(Math.asin(Math.max(-1, Math.min(1, a[1]))));
     return { at, eye: c.eye, body, way: wrap(on + this.aside[0]), on, tilt: up(c.ahead) + this.aside[1] };
   }
+  /** What a limb is called: by the name that the game gives to whoever was seen with that file, if it is one and the same, and by the file where the game gave them none.
+   *  Of a file with which nobody was made out yet, it is somebody's. */
+  limbName({ limb, file }) {
+    const all = [...this.whose.get(file) ?? []], own = all.length !== 1 || all[0] !== '';
+    return `${limbOf(limb)} of ${!own ? plainName(file) : all.length === 1 ? all[0] : 'somebody'}`;
+  }
   /** What is before the camera now, as numbers. */
   async look(passing = false) {
     const { g } = this;
@@ -123,7 +131,8 @@ export class Session {
     const plainly = g.camera(), camera = scene?.camera ?? plainly, tilt = (c) => deg(Math.asin(Math.max(-1, Math.min(1, c.ahead[1]))));
     this.aside = [wrap(heading(camera.ahead) - heading(plainly.ahead)), tilt(camera) - tilt(plainly)];
     const told = this.told(true), me = this.me(), nameOf = (b) => of.get(b) ?? 'something';
-    const figures = people(this.reader, nameOf, actors, camera.eye);
+    // and what came off a figure: a thing of its own
+    const figures = people(this.reader, nameOf, [...actors, ...(scene?.limbs ?? []).filter((l) => l.seen)], camera.eye);
     const pic = picture(this.reader, camera, nameOf, { boxes: figures, holesOf: (name) => this.holesOf(name) });
     this.beat();
     // the things that have a body: a shape within their reach, half as high as they are. What lies round such a one is something else, such as grass
@@ -138,13 +147,15 @@ export class Session {
       // of two that say the same place, such as a key and the cup over it, the one that is as high as this
       if (own.length > 1 && away(own[1]) - away(own[0]) < 0.05) { const [lo, hi] = box(), odd = (s) => Math.abs(hi[1] - lo[1] - s.high); own = own.filter((s) => away(s) - away(own[0]) < 0.05).sort((a, b) => odd(a) - odd(b)); }
       own = own[0];
+      // beside somebody who says what they are lies their arm, and that isn't them
+      if (t.limb !== undefined && owned.some(([x, , o]) => o === own && x.limb === undefined)) own = undefined;
       // a door's leaf has its origin at the hinge, and its place is its middle: then its box says it, if it is as high. A house round a key isn't the key
-      if (!own && !plain) own = told.find((s) => {
+      if (!own && !plain && t.limb === undefined) own = told.find((s) => {
         if (away(s) > 3) return false;
         const [lo, hi] = box(), mid = (i) => (lo[i] + hi[i]) / 2;
         return Math.hypot(mid(0) - s.at[0], mid(2) - s.at[2]) < 0.4 && Math.abs(lo[1] - s.at[1]) < 0.5 && hi[1] - lo[1] < s.high * 1.5 + 0.3;
       });
-      if (!plain && !own?.secret) this.common.add(t.name);
+      if (!plain && !own?.secret && t.limb === undefined) this.common.add(t.name);
       owned.push([t, plain, own]);
     }
     // what stands beside a thing without touching it is not a part of it, such as a box on the shelf over a chest
@@ -162,9 +173,14 @@ export class Session {
       if (which && !this.lone.has(which)) this.lone.set(which, !this.common.has(t.name));
       const lone = !!which && this.lone.get(which);
       if (own?.secret && !lone) own = undefined;
-      const name = lone ? 'model' : own ? own.name : plain ? t.name : plainName(t.name);
+      // What came off somebody is as they are: where the file could tell a secret, it has no name either, and that is settled just as early.
+      const off = t.limb !== undefined && !own;
+      if (off && !this.shed.has(t.name)) this.shed.set(t.name, [...this.lone].some(([w, yes]) => yes && w.endsWith(`\n${t.name}`)) || (!this.common.has(t.name) && told.some((s) => s.secret)));
+      const hush = off && this.shed.get(t.name), limb = off && !hush;
+      const name = lone || hush ? 'model' : own ? own.name : plain ? t.name : plainName(t.name);
       let group = own && groups.find((x) => x.own === own);
-      if (!group) groups.push(group = { name, own: own ?? null, told: own && !own.secret ? own : null, file: t.name, at: own?.at ?? t.at, parts: [], ks: new Set(), points: 0, box: null, plain: (plain && !own) || lone, unsure: false });
+      if (!group) groups.push(group = { name, own: own ?? null, told: own && !own.secret ? own : null, file: t.name, at: own?.at ?? t.at, parts: [], ks: new Set(), points: 0, box: null, plain: (plain && !own) || lone || hush, unsure: false, files: new Set(), hush, ...(limb && { limb: t.limb }) });
+      group.files.add(t.name);
       group.parts.push(...t.parts);
       group.ks.add(t.k);
       group.points += t.points;
@@ -188,6 +204,13 @@ export class Session {
       (t.stands === 'dark' ? dim : faint).push(t);
       return false;
     });
+    // whose limb it is, by those who were seen: also what was seen before goes by the name it has now
+    for (const t of now) if (t.limb === undefined) for (const f of t.files) this.whose.set(f, (this.whose.get(f) ?? new Set()).add(t.told ? t.name : ''));
+    for (const t of groups) if (t.limb !== undefined) t.name = this.limbName(t);
+    for (const o of this.seen.values()) if (o.limb !== undefined) {
+      const name = this.limbName(o);
+      if (name !== o.name) { this.most.set(name, Math.max(this.most.get(name) ?? 0, this.most.get(o.name) ?? 0)); o.name = name; }
+    }
     // whether one would see it if it still stood there: what is dark there may hold it, and nobody is told
     const plain = (o, p, place) => o.wide / square(place) > 2 * KNOWN && wouldStandOut(this.reader, pic, light, p, place, o.paint);
     const same = again(this.seen, now.filter((t) => !t.told), this.last, g.steps, (o) => { const { p, d } = openTo(pic, o.at) ?? {}; return p !== undefined && plain(o, p, d); });
@@ -195,7 +218,7 @@ export class Session {
       // a name that the game gave is there once, so what moves is known again
       const key = t.told ? t.name : same.get(t) ?? ++this.count;
       if (!this.seen.has(key)) fresh.push(t);
-      this.seen.set(key, { name: t.name, at: t.at, step: g.steps, told: !!t.told, by: t.by?.file, ...(t.told || t.stands !== 'seen' ? null : { paint: paintOf(this.reader, pic, t), wide: t.points * square(t.at.map((x, i) => x - camera.eye[i])) }) });
+      this.seen.set(key, { name: t.name, at: t.at, step: g.steps, told: !!t.told, by: t.by?.file, ...(t.limb !== undefined && { limb: t.limb, file: t.file }), ...(t.told || t.stands !== 'seen' ? null : { paint: paintOf(this.reader, pic, t), wide: t.points * square(t.at.map((x, i) => x - camera.eye[i])) }) });
     }
     for (const [name, all] of Map.groupBy(now, (t) => t.name)) this.most.set(name, Math.max(this.most.get(name) ?? 0, all.length));
     // what somebody holds now lies no longer where it was
@@ -204,7 +227,7 @@ export class Session {
     for (const [key, o] of this.seen) if (!o.told && o.step !== g.steps && this.borne.has(o.name) && moved(o, carried.filter((t) => t.name === o.name), g.steps, pic, named, (p, place) => plain(o, p, place))) this.seen.delete(key);
     this.last = g.steps;
     // What can't be read. It may stand behind a wall, so the player gets no names of it.
-    const drawn = new Set(actors.map((a) => a.file)), passed = [...this.reader.passed].map(([b, how]) => ({ name: nameOf(b), glass: how === 'glass' })).filter((x) => !drawn.has(x.name));
+    const drawn = new Set([...actors, ...(scene?.limbs ?? [])].map((a) => a.file)), passed = [...this.reader.passed].map(([b, how]) => ({ name: nameOf(b), glass: how === 'glass' })).filter((x) => !drawn.has(x.name));
     return this.view = { nameOf, faint, dim, pic, exact: !!scene?.camera, groups, now, small: named.filter((t) => t.points && !counts(t)), me, camera, ...screenOf(g.words()), step: g.steps, fresh, figures: figures.filter((f) => !f.draw.body).length, passed, look: scene?.look, lamps: scene?.lamps ?? [], air: scene ? Math.max(scene.flags.haze, scene.flags.mist) : 0 };
   }
   /** The whole game as it is now, to try something and take it back. */
@@ -405,7 +428,7 @@ const panels = (words, pic) => words.filter((w) => w.w && w.h && w.colour && par
   return [x, y, x + w.w * u, y + w.h * u];
 });
 /** What a thing of the picture is called for the player: a secret has no name, and what is too dark or too small to be known by its look has none either. `all`: for --all, which names what is small. */
-export function calledHere(s, k, all = false) { const g = s.view.groups.find((x) => x.ks.has(k)); return !g ? NAMELESS : s.view.dim.includes(g) ? UNLIT : !all && s.view.small.includes(g) ? TINY : g.own && !g.told ? NAMELESS : g.told ? g.name : called(g.file); }
+export function calledHere(s, k, all = false) { const g = s.view.groups.find((x) => x.ks.has(k)); return !g ? NAMELESS : s.view.dim.includes(g) ? UNLIT : !all && s.view.small.includes(g) ? TINY : (g.own && !g.told) || g.hush ? NAMELESS : g.told || g.limb !== undefined ? g.name : called(g.file); }
 /** What hides something, by those names: [name, points], most first. */
 const hiders = (s, h, all) => { const by = new Map(); for (const [k, n] of h.by) { const name = calledHere(s, k, all); by.set(name, (by.get(name) ?? 0) + n); } return [...by].sort((a, b) => b[1] - a[1]); };
 /** How far its lowest corner is over what lies below it, `but` for these things. */
@@ -413,12 +436,30 @@ function foot(s, g, but = null, all = false) {
   const { pic } = s.view, m = g.m ??= measures(s.reader, g, pic.camera.eye), under = () => [rests(s.reader, pic, g, pic.things.filter((t) => !g.ks.has(t.k) && !but?.has(t.k)))];
   // what stands before or below something is called as it is by itself, and so no secret is told by the way
   const low = but ? under() : g.low ??= under();
-  return { m, gap: low[0]?.gap ?? null, low: low[0] ? calledHere(s, low[0].k, all) : null, sure: !g.unsure && !low[0]?.unsure };
+  return { m, gap: low[0]?.gap ?? null, k: low[0]?.k ?? null, low: low[0] ? calledHere(s, low[0].k, all) : null, sure: !g.unsure && !low[0]?.unsure };
 }
 /** What one can do with a thing, as data and in words. */
 const verbs = (s, t, me) => t.can.map((c) => ({ verb: c.verb, action: s.g.about.actions[c.action].name, reach: c.reach, inReach: reaches(me, t, c), ...(c.near !== undefined && { near: c.near }), ...(c.lacks && { lacks: c.lacks }) }));
 const doable = (all) => all.map((c) => `${c.verb}: ${c.lacks ? `needs ${c.lacks}` : `${c.action}, ${c.near ?? c.inReach ? 'in reach' : c.inReach ? UNMEANT : `from ${r1(c.reach)} m`}`}`);
 
+/** What came off a figure, by the joint it hung on: shoulder.R is an arm. Another joint by its own word, such as a tail, and where that is none, a part. */
+const LIMBS = { head: ['head', 'neck', 'skull'], hand: ['hand', 'wrist', 'palm'], foot: ['foot', 'ankle', 'toe', 'toes'], arm: ['arm', 'upperarm', 'lowerarm', 'forearm', 'shoulder', 'clavicle', 'collarbone', 'elbow'], leg: ['leg', 'upleg', 'upperleg', 'lowerleg', 'thigh', 'hip', 'knee', 'shin', 'calf'] };
+const SAYS_NOTHING = ['left', 'right', 'upper', 'lower', 'bone', 'joint', 'def', 'org', 'mch', 'rig', 'bip', 'root', 'node'];
+export function limbOf(joint) {
+  const words = joint.replace(/^.*[:|]/, '').replace(/([a-z])([A-Z])|([A-Z])([A-Z][a-z])/g, '$1$3 $2$4').toLowerCase().split(/[^a-z]+/), known = Object.keys(LIMBS).find((l) => words.some((w) => LIMBS[l].includes(w)));
+  if (known) return known;
+  const own = words.filter((w) => w.length > 2 && !SAYS_NOTHING.includes(w));
+  return own.length === 1 ? own[0] : 'part';
+}
+/** What a limb lies on: { lies }, or nothing where that isn't plain, as while it falls. `but`: what can't be made out, for of that nothing is said here either. */
+function liesOn(s, g, but) {
+  const { gap, low, k, sure } = foot(s, g, but);
+  if (!sure || gap === null || gap > 0.15) return {};
+  if (low !== NAMELESS) return { lies: `on ${low}` };
+  // a shape without a name is the ground when it is broad
+  const on = s.view.groups.find((x) => x.ks.has(k)), { lo, hi } = on ? measures(s.reader, on, s.view.camera.eye) : { lo: [0, 0, 0], hi: [0, 0, 0] };
+  return { lies: hi[0] - lo[0] > 3 && hi[2] - lo[2] > 3 ? 'on the ground' : 'on something' };
+}
 /** What stands before a thing that is in sight or would be, in this picture: { hidden, behind, sure }, or null when that is too little to speak of. */
 function behind(s, g, pic) {
   const h = hidden(s.reader, pic, g);
@@ -470,7 +511,7 @@ export function gather(s, near) {
     const on = [...Map.groupBy(all.filter((g) => g.by && now.includes(g.by)), (g) => calledHere(s, [...g.by.ks][0]))].filter(([who]) => who !== NAMELESS).map(([who, its]) => ({ name: who, many: its.length }));
     return {
       name, many: all.length, manySure: !more, at: first.at.map(r1), ...placed(first), share: Number(shareOf(...all).toFixed(4)), shareSure: !all.some((g) => g.unsure) && !more,
-      ...(on.length && { on }),
+      ...(on.length && { on }), ...(first.limb !== undefined && liesOn(s, first, ksOf(unlit))),
       hidden: b.hidden, behind: b.behind, hiddenSure: b.sure,
       runsOut: !!box && (box[0] === 0 || box[2] === pic.wide - 1 || box[1] === 0 || box[3] === pic.high - 1), underPanel: covered > 0.3 ? r3(Math.min(1, covered)) : 0,
       ...(t && { state: t.state, can: verbs(s, t, me), ...(t.meant && { meant: true }) }),
@@ -483,7 +524,8 @@ export function gather(s, near) {
     let { gap, low, sure } = foot(s, g);
     // what one doesn't know to be there is no measure for how far it hangs; if it stands on that, nothing is said
     if (gap > 0.3 && quiet.size) ({ gap, low, sure } = foot(s, g, quiet));
-    if (gap > 0.3) odd.push({ what: 'nothing under it', name: g.name, ...placed(g), gap: r1(gap), over: low, sure });
+    // what came off a figure falls, and that is as it should be
+    if (gap > 0.3 && g.limb === undefined) odd.push({ what: 'nothing under it', name: g.name, ...placed(g), gap: r1(gap), over: low, sure });
     if (g.far < 1.5 && shareOf(g) > 0.3) odd.push({ what: 'before the eyes', name: g.name, ...placed(g), share: r3(shareOf(g)), sure: !g.unsure });
   }
   const last = new Map();
@@ -542,6 +584,7 @@ export function inWords(d) {
   for (const t of d.inSight.slice(0, 24)) {
     const more = [...(t.state ? [t.state] : []), ...doable(t.can ?? []), ...(t.meant ? ['the key takes this one'] : [])];
     if (t.on) more.push(`${t.on[0].many < t.many ? `${t.on[0].many} ` : ''}held or worn by ${t.on.map((o, i) => `${i ? `${o.many} by ` : ''}${o.name}`).join(', ')}`);
+    if (t.lies) more.push(t.lies);
     if (t.hidden) more.push(t.hiddenSure ? `${percent(t.hidden)} of it behind ${t.behind.join(' and ')}` : `at most ${percent(t.hidden)} of it behind ${t.behind.join(' and ')}, not sure`);
     if (t.runsOut) more.push('runs out of the picture');
     if (t.underPanel) more.push(`about ${percent(t.underPanel)} of it lies under a panel of the screen`);
@@ -572,7 +615,7 @@ function tellAll(s, near) {
   out.push(`Drawn within ${near} m, also behind something: name, where, its foot over what lies below it, its size, how much is hidden`);
   const drawn = close.map((g) => {
     const { m, gap, low, sure } = foot(s, g, null, true), h = hidden(s.reader, pic, g), size = m.hi.map((x, i) => r1(x - m.lo[i])), tall = m.hi[1] - m.lo[1];
-    return { name: g.told?.name ?? plainName(g.file), file: g.file, at: g.at.map(r1), ...placed(g), size, gap: gap === null ? null : r1(gap), over: low, sunk: gap < -0.6 * tall ? r3(-gap / tall) : 0, hidden: h.whole ? r3(h.share) : null, behind: hiders(s, h, true).slice(0, 2).map(([n]) => n), sure: sure && !h.unsure };
+    return { name: g.told?.name ?? (g.limb === undefined ? plainName(g.file) : g.name), file: g.file, at: g.at.map(r1), ...placed(g), size, gap: gap === null ? null : r1(gap), over: low, sunk: gap < -0.6 * tall ? r3(-gap / tall) : 0, hidden: h.whole ? r3(h.share) : null, behind: hiders(s, h, true).slice(0, 2).map(([n]) => n), sure: sure && !h.unsure };
   });
   for (const d of drawn.slice(0, 60)) out.push(`  ${d.name.padEnd(18)} ${where(d).padEnd(30)} ${d.gap === null ? 'nothing below it' : d.gap > 0.12 ? `STANDS ${d.gap} m IN THE AIR over ${d.over}` : d.sunk ? `${percent(d.sunk)} sunk` : 'stands'}; ${d.size.join(' x ')} m; ${d.hidden === null ? 'not in the view' : d.hidden > 0.98 ? `hidden by ${d.behind.join(', ')}` : d.hidden > 0.25 ? `${percent(d.hidden)} hidden` : 'open'}${d.sure ? '' : ' (not sure)'}`);
   if (drawn.length > 60) out.push(`  and ${drawn.length - 60} more: --near with fewer metres shows the nearest`);

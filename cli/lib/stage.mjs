@@ -72,6 +72,15 @@ export function enrichMemoryProblem(p, { snapshot = null, game = null, level = '
   return { what, fix };
 }
 
+/** What a page asked for and didn't get, because the connection broke off: { name: why }. A page that goes breaks its own requests off, too, and that is no fault. */
+export function lostBy(page) {
+  const lost = new Map();
+  page.on('requestfailed', (r) => { const why = r.failure()?.errorText ?? 'no answer'; if (!/ERR_ABORTED/.test(why)) lost.set(decodeURIComponent(new URL(r.url()).pathname.split('/').pop()) || 'index.html', why); });
+  return lost;
+}
+export const didntCome = (lost) => `${[...lost.keys()].join(', ')} didn't come: ${[...new Set(lost.values())].join(', ')}`;
+export const COME_AGAIN = 'The connection inside this computer broke off, as when its network changes (a VPN, a container, another Wi-Fi). Run the same again.';
+
 // Seconds for one answer: drawing in software on a busy computer takes its time.
 const PATIENCE = Number(process.env.ORC_PATIENCE) || 90;
 export class Stage {
@@ -89,8 +98,21 @@ export class Stage {
       s.page.on('crash', () => { s.gone = true; });
       s.page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) s.found.push({ kind: 'page', text: m.text() }); });
       s.page.on('pageerror', (e) => s.found.push({ kind: 'page', text: e.message }));
-      await s.page.goto(`${s.address}/?tool${card ? '&card' : ''}${prices ? '&prices' : ''}&seed=${seed}&level=${level}${scene ? `&scene=${encodeURIComponent(scene)}` : ''}`).catch((e) => { throw stopped(`the browser can't open the game's page: ${e.message.split('\n')[0]}`, 'Look whether 127.0.0.1 may be used here. Then run: orc doctor', 'the page'); });
-      const o = await s.ask(() => window.orc.then((x) => ({ ok: x.ok, wrong: x.wrong, about: x.about })));
+      const lost = lostBy(s.page), at = `${s.address}/?tool${card ? '&card' : ''}${prices ? '&prices' : ''}&seed=${seed}&level=${level}${scene ? `&scene=${encodeURIComponent(scene)}` : ''}`;
+      // `window.orc` comes with main.js's last lines, and not at all when one of its parts didn't come. That is asked for once more, and then named.
+      let o = null;
+      for (let turn = 1; !o; turn++) {
+        let shut = null;
+        lost.clear();
+        s.found.length = 0;
+        await s.page.goto(at).catch((e) => { shut = e; });
+        if (!shut) o = await s.ask(() => window.orc?.then((x) => ({ ok: x.ok, wrong: x.wrong, about: x.about })) ?? null);
+        if (o || (lost.size && turn === 1)) continue;
+        // first, for the page itself counts as lost, too, and where 127.0.0.1 is forbidden another try never helps
+        if (shut) throw stopped(`the browser can't open the game's page: ${shut.message.split('\n')[0]}`, 'Look whether 127.0.0.1 may be used here. Then run: orc doctor', 'the page');
+        if (lost.size) throw stopped(`the game's page didn't come whole, twice: ${didntCome(lost)}`, COME_AGAIN, 'the page');
+        throw stopped(`the game's page didn't begin${s.found.length ? `: ${s.found[0].text}` : ''}`, 'This is a fault of orc. Please report it with this line.', 'the page');
+      }
       s.stands = o.ok;
       s.about = o.about;
       if (!o.ok) s.found.push(o.wrong);

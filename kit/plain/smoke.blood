@@ -1,0 +1,18 @@
+/// Smoke that takes light from lamps, and from the sun or the moon behind it. Its part of the shader is put in only for a game that says
+/// `lit_smoke`; nothing else names these texts, so no other game carries them.
+namespace plain
+
+/// Each of these places is there once in sprite.wgsl: smoke_tests.blood looks. `stroke` is empty for smoke, so it carries the lamps' light,
+/// and the thick spots of a puff catch more of it than its hollows.
+priv const SMOKE_CHANGES: [(str, str); 3] = [
+    ("1.0 + far * 0.5 / max(half_size, 0.00001), vec3f(0.0));", "1.0 + far * 0.5 / max(half_size, 0.00001), lamps_in_smoke(middle, across * corner.x + along * corner.y, look.x));"),
+    ("(dot(n, sun.to_sun.xyz) * 0.35 + 0.5)", "(dot(n, sun.to_sun.xyz) * 0.35 + 0.5 + sun_through_smoke(p.place, cover))"),
+    ("* cloud_shade(p.place) + ambient_from(n);", "* cloud_shade(p.place) + ambient_from(n) + max(p.stroke, vec3f(0.0)) * (0.2 + 1.6 * thick);"),
+]
+
+/// Before `prepare`, which makes the shaders, and after `has_cones`: a lamp with a cone lights smoke only inside it.
+fn Painter.has_lit_smoke(mut p: Painter) {
+    for (at, new) in SMOKE_CHANGES { p.sprites = swapped(p.sprites, at, new) }
+    p.sprites.push(SMOKE_WGSL)
+    p.sprites.push(p.spots)
+}

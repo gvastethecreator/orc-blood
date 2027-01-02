@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { launch } from '../lib/browser.mjs';
+import { Stage } from '../lib/stage.mjs';
+import { visit as firstVisit } from '../lib/visit.mjs';
 import { game as folder } from './kit.mjs';
 
 /** The test game with four jobs in the beginning and one more in its 900th step. Its words tell how many files and jobs are done. */
@@ -70,6 +72,89 @@ test('a line that breaks off, or a host out of breath, costs no file', async () 
     assert.match(await until(async () => { await page.clock.runFor(100); return said(page); }) ?? '', /^files 1 jobs 4/, name);
     await page.close();
   }
+});
+
+/** Breaks the connection off for the files of `names` in the first `times` pages that ask, as it does when a computer changes its network. */
+const breaksOff = async (page, names, times) => {
+  let pages = 0;
+  page.on('request', (r) => { if (r.isNavigationRequest()) pages += 1; });
+  for (const n of names) await page.route(`**/${n}`, (r) => (pages <= times ? r.abort('connectionreset') : r.continue()));
+  return () => pages;
+};
+
+test('a part of the page itself that doesn\'t come: the page is loaded once more, and then it says so', async () => {
+  const one = async (names, times, work, before = () => {}) => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 180 } });
+    try { await before(page); const pages = await breaksOff(page, names, times); await page.goto(url); await work(page, pages); } finally { await page.close(); }
+  }, runs = (page) => until(async () => /^files 1/.test(await said(page))), stops = (page) => until(() => page.locator('#stop').isVisible().catch(() => false)), itself = (u) => u.href === new URL(url).href;
+  await Promise.all([
+    ...[['main.js'], ['words.js'], ['again.js', 'link.js', 'cannot.js', 'card.js', 'heard.js']].map((names) => one(names, 1, async (page, pages) => {
+      assert.ok(await runs(page), `${names}: the game begins all the same`);
+      assert.deepEqual([pages(), await page.locator('#stop').isVisible()], [2, false], `${names}`);
+    })),
+    one(['link.js'], 2, async (page, pages) => {
+      assert.ok(await stops(page), 'it says so');
+      assert.match(await page.locator('#stop').innerText(), /didn’t load completely[\s\S]*connection[\s\S]*Load again/);
+      await new Promise((done) => { setTimeout(done, 1500); });
+      assert.equal(pages(), 2, 'it never goes round by itself');
+      await page.locator('#stop button').click();
+      assert.ok(await runs(page), 'and the button helps as soon as the line is back');
+      assert.equal(pages(), 3);
+    }),
+    // on a train: no network, and the game at 127.0.0.1 comes all the same
+    one(['link.js'], 1, async (page, pages) => { assert.ok(await runs(page), 'no network is needed for this computer itself'); assert.equal(pages(), 2); }, (page) => page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: false }))),
+    // an older browser that can't give a request an end by itself
+    one(['link.js'], 1, async (page, pages) => { assert.ok(await runs(page), 'it comes without that'); assert.equal(pages(), 2); }, (page) => page.addInitScript(() => { delete AbortSignal.timeout; })),
+    one(['link.js'], 1, async (page, pages) => { assert.ok(await stops(page), 'it says so without that, too'); assert.equal(pages(), 1); }, async (page) => { await page.addInitScript(() => { delete AbortSignal.timeout; }); await page.route(itself, (r) => (r.request().isNavigationRequest() ? r.continue() : r.abort('internetdisconnected'))); }),
+    // Its own address never answers: soon there are words for the wait, and after some ten seconds it's given up. One that answers with a fault is no page to go to.
+    one(['link.js'], 1, async (page, pages) => {
+      assert.ok(await until(() => page.getByText('A part of this page didn’t come. Trying again …').isVisible().catch(() => false), 5000), 'the page is not black while it waits');
+      assert.equal(await page.locator('#stop').isVisible(), false, 'and it has not given up yet');
+      assert.ok(await stops(page), 'it gives up');
+      assert.equal(await page.locator('#loading').count(), 0, 'one of the two at a time');
+      assert.equal(pages(), 1);
+    }, (page) => page.route(itself, (r) => (r.request().isNavigationRequest() ? r.continue() : undefined))),
+    one(['link.js'], 1, async (page, pages) => { assert.ok(await stops(page), 'a fault in place of the page'); assert.equal(pages(), 1); }, (page) => page.route(itself, (r) => (r.request().isNavigationRequest() ? r.continue() : r.fulfill({ status: 503, body: 'busy' })))),
+    // The line is gone, and the browser still says there is one: a page that is loaded anew would be gone altogether.
+    one(['link.js'], 1, async (page, pages) => {
+      assert.ok(await stops(page), 'it says so');
+      assert.equal(pages(), 1, 'and stays');
+      await page.unroute(itself);
+      await page.locator('#stop button').click();
+      assert.ok(await runs(page), 'the button helps');
+    }, async (page) => { await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: true })); await page.route(itself, (r) => (r.request().isNavigationRequest() ? r.continue() : r.abort('internetdisconnected'))); }),
+    // a browser that doesn't say how its page was loaded
+    one(['link.js'], 9, async (page, pages) => { assert.ok(await stops(page)); await new Promise((done) => { setTimeout(done, 1500); }); assert.equal(pages(), 1, 'it can\'t go round'); }, (page) => page.addInitScript(() => { performance.getEntriesByType = () => []; })),
+    one([], 0, async (page, pages) => { assert.ok(await runs(page)); assert.equal(pages(), 1, 'nobody waits for a second page without need'); }),
+  ]);
+});
+
+test('orc\'s own looks at the page ask once more, too, and name what didn\'t come', async () => {
+  const own = folder(), proto = Object.getPrototypeOf(await (await browser.newContext()).newPage()), { goto } = proto;
+  let times = 0, refused = false, gone = false;
+  // every page that the tools open, without a door for it in them
+  proto.goto = async function (...a) { if (!this.broken) { this.broken = true; await breaksOff(this, ['again.js', 'card.js'], times); if (gone) await this.route((u) => !/\.\w+$/.test(u.pathname), (r) => (r.request().isNavigationRequest() ? r.continue() : r.abort('internetdisconnected'))); if (refused) await this.route((u) => !/\.\w+$/.test(u.pathname), (r) => r.abort('connectionrefused')); } return goto.apply(this, a); };
+  try {
+    const { code, json } = await own.orc('publish', '--json');
+    assert.equal(code, 0, JSON.stringify(json.problems));
+    const wasm = fs.readFileSync(own.file('publish/game.wasm')), look = async () => { const s = await Stage.open(own.at, wasm, { width: 64, height: 36 }); try { return [s.stands, await s.problems()]; } finally { await s.close(); } };
+    times = 1;
+    assert.deepEqual(await look(), [true, []]);
+    assert.deepEqual((await firstVisit(own.file('publish'))).problems, []);
+    times = 9;
+    await assert.rejects(look(), (e) => /again\.js, card\.js didn't come: net::ERR_CONNECTION_RESET/.test(e.message) && /Run the same again/.test(e.fix));
+    const { problems } = await firstVisit(own.file('publish'));
+    assert.equal(problems.length, 1, JSON.stringify(problems));
+    assert.match(problems[0].what, /whole, twice: again\.js, card\.js didn't come: net::ERR_CONNECTION_RESET/);
+    // it says "twice" only where the page was loaded twice
+    gone = true;
+    assert.match((await firstVisit(own.file('publish'))).problems[0].what, /whole: again\.js, card\.js, .*didn't come/);
+    gone = false;
+    // The page itself is refused, as where 127.0.0.1 is forbidden: trying again never helps there, and the advice has to say what does.
+    refused = true;
+    await assert.rejects(look(), (e) => /can't open the game's page/.test(e.message) && /127\.0\.0\.1/.test(e.fix));
+    await assert.rejects(firstVisit(own.file('publish')), (e) => /can't be opened on this computer/.test(e.message) && /127\.0\.0\.1/.test(e.fix));
+  } finally { proto.goto = goto; own.end(); }
 });
 
 test('sounds that can wait come one after the other, and none twice', async () => {

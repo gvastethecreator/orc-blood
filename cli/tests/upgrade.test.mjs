@@ -50,6 +50,24 @@ test('it shows first and changes nothing: files, what the game has to change, wh
   } finally { e.end(); }
 });
 
+test('a game of 0.14 that takes parts off figures is told the place and the line, and nobody else is', async () => {
+  const e = engine(), LOSES = 'impl kit.Game for Orcs {\n}\nfn hit(mut a: kit.Actor) {\n    a.lose("arm.R")\n}\n', hint = async (name) => (await e.orc(name, ['upgrade'])).json.hints;
+  try {
+    e.release({ version: '0.13.0' });
+    await e.game('older');
+    e.release({ version: '0.14.0' });
+    for (const name of ['loses', 'says', 'plain']) await e.game(name);
+    for (const name of ['older', 'loses']) fs.appendFileSync(e.in(name, 'game/game.blood'), LOSES);
+    fs.appendFileSync(e.in('says', 'game/game.blood'), LOSES.replace('{\n', '{\n    fn severs() -> bool { true }\n'));
+    e.release({ version: '0.15.0', kit: KIT });
+    const before = e.all('loses'), [told] = await hint('loses'), line = e.read('loses', 'game/game.blood').split('\n').findIndex((l) => l.includes('a.lose(')) + 1;
+    assert.equal(told.where, `game/game.blood:${line}`);
+    assert.match(told.fix, /fn severs\(\) -> bool \{ true \}/);
+    assert.deepEqual(e.all('loses'), before);
+    for (const name of ['older', 'says', 'plain']) assert.equal(await hint(name), undefined, name);
+  } finally { e.end(); }
+});
+
 test('it refuses with 2: an engine changed by hand, a newer or unknown one, a package that is gone, a link', async () => {
   const e = engine();
   const refuses = async (name, where, what) => { const before = e.all(name); for (const a of [['upgrade'], ['upgrade', '--yes']]) { const r = await e.orc(name, a); assert.equal(r.code, 2, r.said); assert.ok(says(r.json, where, what)?.fix, r.said); } assert.deepEqual(e.all(name), before); };
@@ -135,10 +153,10 @@ test('a record with folders and open patches: only these are compared, a patch b
 test('--yes: the game\'s own changes stay, it is checked, and --back brings every byte back', tools, async () => {
   const e = engine();
   try {
-    e.release({ version: '0.1.0' });
+    e.release({ version: '0.14.0', more: { 'kit/actor.blood': 'namespace kit\npub struct Actor { pub lost: u64 }\npub fn Actor.lose(mut a: Actor, joint: str) { a.lost += joint.len() }\n' } });
     await e.game('g');
     // What an agent did in between.
-    fs.writeFileSync(e.in('g', 'game/more.blood'), 'namespace game\npub fn more() -> u32 { 1 }\n');
+    fs.writeFileSync(e.in('g', 'game/more.blood'), 'namespace game\npub fn more() -> u32 { 1 }\npub fn hit(mut a: kit.Actor) { a.lose("arm.R") }\n');
     fs.appendFileSync(e.in('g', 'game/game.blood'), '// mine\n');
     fs.mkdirSync(e.in('g', 'rules'));
     fs.writeFileSync(e.in('g', 'rules/package.blood'), 'Package { name: "rules", caps: [] }\n');
@@ -147,14 +165,15 @@ test('--yes: the game\'s own changes stay, it is checked, and --back brings ever
     fs.writeFileSync(e.in('g', 'game/package.blood'), e.read('g', 'game/package.blood').replace('{ name: "kit" }', '{ name: "kit" }, Dep { name: "rules" }'));
     assert.equal((await e.orc('g', ['play', 'win'])).code, 0);
     const before = e.all('g');
-    e.release({ version: '0.2.0', kit: KIT, more: { 'docs/AGENTS.template.md': '# AGENTS.md\n\nNew rules\n' } });
+    e.release({ version: '0.15.0', kit: KIT, more: { 'docs/AGENTS.template.md': '# AGENTS.md\n\nNew rules\n' } });
     const { code, json, said } = await e.orc('g', ['upgrade', '--yes']);
     assert.equal(code, 0, said);
     assert.ok(json.upgraded && json.checks.some((c) => c.name === 'plays/win.play' && c.ok));
+    assert.deepEqual(json.hints.map((h) => h.where), ['game/more.blood:3'], 'the line that the game lacks is told, and not written');
     const now = e.all('g'), other = Object.keys(now).filter((f) => now[f] !== before[f]);
     assert.deepEqual(other, ['AGENTS.md', 'engine/kit/kit.blood', 'engine/sums.json']);
     assert.match(now['AGENTS.md'], /^# g: for agents\n\nNew rules/);
-    assert.equal(JSON.parse(now['engine/sums.json']).version, '0.2.0');
+    assert.equal(JSON.parse(now['engine/sums.json']).version, '0.15.0');
     assert.match((await e.orc('g', ['upgrade'])).said, /"verdict": "pass"/);
     assert.equal((await e.orc('g', ['upgrade', '--back'])).code, 0);
     assert.deepEqual(e.all('g'), before);

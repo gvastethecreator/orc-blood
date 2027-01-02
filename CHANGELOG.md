@@ -8,10 +8,33 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+### Breaks
+
+- `kit.wreck`: clay, glass and stone fall otherwise than in 0.14.0. What a blow leaves of a pot rocks or goes over, a great shard of glass can break once more where it lands, and a heavy piece of rock tips once and lies. Wood falls by the same rules as in 0.14.0, but what is struck after a pane has broken may fly another way. So a kept play that breaks such things may end otherwise. Nothing to change in the game itself. Where `orc check` finds such a play wrong, look at it with `orc play NAME`: if what you see is right, change what the play expects, or its steps, and keep it so.
+- **A figure only loses a part in a game that says `fn severs() -> bool { true }`.** It was: `a.sever` and `a.lose` took the part off in any game, and only `p.limb` asked for the line. It is: without it the figure is drawn whole, with what the hand holds, and `problem` names the line. In `game/`: write it in `impl kit.Game` if you call `a.sever` or `a.lose`, as the guide of 0.14.0 already said. `orc upgrade` names the place. Every other game with figures loads 1 KB less for it.
+
 ### New
 
 - `kit.Companion` walks somebody along with the hero: beside them, out of the player's view, and round corners by the hero's own way, without a map. `kit.companion()`, then `g.friend.step(g.dog.at, g.hero.at, g.eye.seen(1.0), g.level)` gives the way for its walker, and `g.friend.lost()` says when it can't come after.
 - Rings and wakes on water, in a game that says `fn ripples() -> bool { true }`: keep a `rings: kit.ripples()`, call `g.rings.wake([g.lake], g.hero.at, 0.4, g.hero.steer.velocity)` in every step for whoever wades, swims or drives, `g.rings.splash([g.lake], at, 0.4, speed)` where something falls in, `g.rings.step()` once, and `p.ripples(g.rings)` in `draw`. They show on the sea, in the surf and on pools, and drift with the current. `orc help ripples`.
+- `kit.wreck`, pots and rocks: what a blow leaves of a pot that stands no longer stays there as if nailed down. Its foot shifts and it rocks; one with much of its near side gone goes over. The heavy pieces of a rock drop, tip once and lie, and seldom roll on.
+- `kit.wreck`, rocks: a heavy piece that goes over its edge comes down hard on its next side and lies there. Until now it was held halfway over and sank, and slid while it did. Stone also grips the ground more, and the halves are pushed apart less.
+- `orc crack --as stone`: a rock with an old crack in its model splits along that crack, where until now the breaks ran past it. It has to be a real groove in the model, narrow and deep; one that is only painted on doesn't count. A rock without one is cut as before.
+- `orc crack --as stone` and `--as wood`: the inside of the pieces is lighter, and broken stone has a deeper relief, with the next `orc crack`. Pieces that are cut already stay as they are.
+- `kit.Thing` with `refract`, `glow` and `thin: true`: a flat sheet of glass. It tints more the more it slants, and its cut edges catch the sun. The loose shards of a `kit.Wreck` with `bends_view` are such sheets. All other glass, a bubble or a bottle, stays as it is.
+- `orc crack --as clay`: the file of a pot grows by up to half with the next `orc crack`.
+- `orc crack --as glass` and `kit.wreck`: a great shard breaks once more where it lands, along cracks of its own, and no shard of a window weighs over a kilo any more. Shards lie on their real outlines: what hangs over an edge with its weight beyond it tips and falls. Run `orc crack NAME --as glass` again to get it; until then a pane breaks as before.
+- **Smoke takes light from fires and from the moon:** say `fn lit_smoke() -> bool { true }` in `impl kit.Game`. Smoke near a lamp gets its colour, most on the side towards it, and glows where it is thin before the sun or the moon. Without the word smoke looks as before.
+- `orc sense` names what came off a figure and where it lies: `arm of barbarian`, with its place and distance like any other thing in sight, and `on the ground`. `orc see --inspect` has such parts under `limbs`.
+- `orc new NAME --empty`: begins a game from nothing instead of a starter: a floor, light, the player's view, one key in `game/game.blood`, one passing play in `plays/start.play`, and the same engine, agent files and licences as a starter.
+
+### Mended
+
+- A page that missed a part of itself stayed black and said nothing. That could happen when the connection broke off, or the computer changed its network, in the moment the page loaded. Now the page is loaded once more by itself. While it waits for an answer there are words on the screen. When a part is missing again, or the page can't be reached any more, it says so, with a button that loads it anew. A game that is already online gets this with its next `orc publish`; there is one small file more in the folder, `begin.js`. A page in one file has all its parts inside and needs none of it.
+- `orc see`, `orc check`, `orc speed` and `orc publish` stopped with "orc itself broke: Cannot read properties of undefined (reading 'then')" when that happened to them. They ask once more, and then name the files that didn't come and why.
+- The line of 0.14.0 about a game that opens sooner says that it begins once more when the graphics card is lost or has no room "before the first picture". It does so until the game's first step, which comes a moment later. Nothing has changed in that.
+- `kit.Surround`: far-off foes and those unable to go for a second no longer hold inner rings against nearer active ones, and huge `away` or `room` values stay finite.
+- The bright white lines in dark hollows beside something that glows, such as under the jaw of a stone giant with burning signs, are gone; from close by a faint rest can stay. What a lamp mirrors in a surface goes dark in a hollow, as its plain light and the sky's do already. Shiny things in a corner under a lamp shine a little less.
 
 ## 0.14.0 (2027-01-02)
 
