@@ -62,6 +62,7 @@ priv fn row_of(like: Like, g: Gait) -> Option<Goes> {
     match like {
         .Plain => .None
         .Cat => match g { .Walk => .Some(CAT_WALK), .Trot => .Some(CAT_TROT), .Gallop => .None }
+        .Hoofed => if g == .Walk { .Some(HOOF_WALK) } else { .None }
     }
 }
 /// What was measured of the legs that it goes on, if anything was.
@@ -85,13 +86,13 @@ priv fn comes_down(w: Way, pair: u64, pairs: u64, side: f32) -> f32 {
 /// The way of one that goes like an animal.
 priv fn way_like(w: Way, like: Like) -> Way { if row_of(like, w.gait) is .Some(g) { Way { like, duty: g.duty, steps: g.steps, bob: g.bob, arch: g.arch, ..w } } else { w } }
 /// How far it can step, against what its legs reach by themselves: the longest step for which it crouches by no more than about a tenth. A cat has its legs bent at rest
-/// and hardly crouches for its full step; one that was carved with straight legs takes shorter and quicker ones.
+/// and hardly crouches for its full step; one that was carved with straight legs takes shorter and quicker ones. An animal on hooves walks on legs that are nearly straight: no more than a twenty-fifth.
 priv fn cats_reach(r: Rig, w: Way, far: f32, speed: f32, pace: f32) -> f32 {
-    let reach: f32 = 2.4
+    let (reach, crouch): (f32, f32) = (2.4, if w.like == .Hoofed { 0.04 } else { 0.11 })
     while reach > 0.85 {
         let (longer, worst): (Way, f32) = (Way { reach, ..w }, 0.0)
         let stride = stride_of(longer, r.tall, far, speed)
-        for k in 0..24u64 { worst = high(worst, stands(r, longer, k.to_f32() / 24.0, stride, 0.11 * r.tall, pace).1) }
+        for k in 0..24u64 { worst = high(worst, stands(r, longer, k.to_f32() / 24.0, stride, crouch * r.tall, pace).1) }
         if worst <= 0.0002 * r.tall { return reach }
         reach -= 0.1
     }

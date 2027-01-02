@@ -442,9 +442,26 @@ priv fn parts_of(r: Rig) -> Vec<Part> {
     parts
 }
 
+/// What `stood` found in a body whose figure has no lines yet: how many quarter turns more bring its front to +z and 1 if that is sure, how many legs, 1 if it goes on hooves, then each line with its name, what it does and its points, each with 1 if the shape shows it. A body that can't be
+/// searched has no legs and no lines: that is no fault, for its lines can be written by hand.
+priv fn found(mut b: std.bytes.Bytes, places: [V3], corners: [u32]) {
+    let s = try { stood(places, corners)? } catch { Error { .. } => Stood { turn: 0, sure: false, legs: 0, lines: [], seen: [] } }
+    b.push_u32_le(s.turn.to_u32())
+    b.push_u32_le(if s.sure { 1u32 } else { 0u32 })
+    b.push_u32_le(s.legs.to_u32())
+    b.push_u32_le(if s.hoofed { 1u32 } else { 0u32 })
+    b.push_u32_le(s.lines.len().to_u32())
+    for l in s.lines {
+        push_text(mut b, l.name)
+        b.push_u32_le(match l.does { .Back => 0u32, .Neck => 1u32, .Leg => 2u32, _ => 3u32 })
+        b.push_u32_le(l.points.len().to_u32())
+        for i in 0..l.points.len() { push3(mut b, v(l.points[i])) ; b.push_u32_le(if (s.seen.any { x => x.0 == l.name && x.1 == i }) { 1u32 } else { 0u32 }) }
+    }
+}
+
 /// A still model gets its skeleton, its weights and its movements. First how it was put up: quarter turns, size, how far it was lifted. Then its joints, as `read_rest`
-/// reads them, or none, and then nothing more, while its figure has no lines yet; which
-/// of them lie outside the body, how many of its pieces no joint sees, and whether its skin has a hole; for each place four joints and how much; and last the movements, as `moved_onto` tells them.
+/// reads them, or none, and then only what was found of them, as `found` tells it, while its figure has no lines yet; which
+/// of them lie outside the body, how many of its pieces no joint sees, whether its skin has a hole, and whether the lines lie askew in the body; for each place four joints and how much; and last the movements, as `moved_onto` tells them.
 pub fn moved_still<F: Moves + std.Copy>(f: F, skin: [u8]) -> std.bytes.Bytes fails { Error } {
     let (raw, corners) = read_skin(skin)?
     if raw.len() < 3 { fail beyond("it has no skin") }
@@ -464,7 +481,7 @@ pub fn moved_still<F: Moves + std.Copy>(f: F, skin: [u8]) -> std.bytes.Bytes fai
     b.push_u32_le((-floor * size).to_bits())
     // whoever has only said how it stands gets it drawn that way, to read the points from
     let fig = f.figure() ?? Figure { lines: [], moves: [] }
-    if fig.lines.len() == 0 { b.push_u32_le(0u32) ; return b }
+    if fig.lines.len() == 0 { b.push_u32_le(0u32) ; found(mut b, places.view_of(), corners.view_of()) ; return b }
 
     // rig wants a thickness; the real one is measured
     let thin = held(0.04 * size * (top - floor), 0.001, 50.0)
@@ -503,6 +520,7 @@ pub fn moved_still<F: Moves + std.Copy>(f: F, skin: [u8]) -> std.bytes.Bytes fai
     for j in w.outside { b.push_u32_le(j.to_u32()) }
     b.push_u32_le(w.loose.to_u32())
     b.push_u32_le(w.hole.to_bits())
+    b.push_u32_le((try { askew(r, places.view_of(), corners.view_of())? } catch { Error { .. } => 0u64 }).to_u32())
     b.push_u32_le(places.len().to_u32())
     for i in 0..places.len() {
         let four: u32 = 0

@@ -99,17 +99,27 @@ export function decodeStill(raw, corners) {
   const text = (most) => { const n = u32(); if (n > most || at + n > raw.length) cut(); at += n; return raw.toString('utf8', at - n, at); };
   const quarter = u32(), size = f32(), lift = f32(), many = u32();
   if (quarter > 3 || !(size > 0) || many > 256) cut();
-  // no joints: its figure has no lines yet, and there is nothing more
-  if (many === 0) { if (at !== raw.length) cut(); return { quarter, size, lift, joints: [] }; }
+  // no joints: its figure has no lines yet. What the engine found of them by itself follows
+  if (many === 0) {
+    const turn = u32(), sure = u32() === 1, legs = u32(), hoofed = u32() === 1, count = u32();
+    if (turn > 3 || count > 16) cut();
+    const lines = Array.from({ length: count }, () => {
+      const name = text(64), does = ['Back', 'Neck', 'Leg', 'Follow'][u32()] ?? cut(), n = u32();
+      if (n > 16 || !/^[a-z]+(\.[LR])?$/.test(name)) cut();
+      return { name, does, points: Array.from({ length: n }, () => ({ at: [f32(), f32(), f32()], seen: u32() === 1 })) };
+    });
+    if (at !== raw.length) cut();
+    return { quarter, size, lift, joints: [], turn, sure, legs, hoofed, lines };
+  }
   const joints = Array.from({ length: many }, (_, i) => { const up = u32() - 1, place = [f32(), f32(), f32()], name = text(64); if (up >= i || !/^[\x20-\x7e]{1,64}$/.test(name)) cut(); return { up, at: place, name }; });
   const out = u32();
   if (out > many) cut();
-  const outside = Array.from({ length: out }, () => joints[u32()]?.name ?? cut()), loose = u32(), hole = f32();
+  const outside = Array.from({ length: out }, () => joints[u32()]?.name ?? cut()), loose = u32(), hole = f32(), askew = u32();
   if (u32() !== corners || at + corners * 20 > raw.length) cut();
   const which = raw.subarray(at, at + corners * 4), much = raw.subarray(at + corners * 4, at + corners * 20);
   for (const j of which) if (j >= many) cut();
   for (let i = 0; i < corners * 16; i += 4) { const w = much.readFloatLE(i); if (!(w >= 0 && w <= 1.001)) cut(); }
-  return { quarter, size, lift, joints, outside, loose, hole, which, much, moves: raw.subarray(at + corners * 20) };
+  return { quarter, size, lift, joints, outside, loose, hole, askew, which, much, moves: raw.subarray(at + corners * 20) };
 }
 
 /** The same .glb with joints, a skin for each part and weights; its pictures, materials and triangles stay as they are. */
@@ -181,13 +191,15 @@ export function inOrder(skeleton, still) {
 }
 
 /** What to say of joints outside the body and of pieces that none reaches. With most of them outside, the points belong to another size or another side: that is no figure. */
-export function misplaced({ joints, outside, loose, hole = 0 }, picture) {
+export function misplaced({ joints, outside, loose, hole = 0, askew = 0 }, picture) {
   // a line that lies outside with all its joints is a wrong sign or a mistyped number: then the line has the name to look for. Hips, chest and head belong to back and neck under other names
   const lineOf = (name) => name.replace(/\.(?:blade|upper|lower|heel|foot|hand|\d+)$/, ''), whole = new Set(joints.map((j) => lineOf(j.name)).filter((l, i, all) => all.indexOf(l) !== i && l !== 'back' && l !== 'neck' && joints.every((j) => lineOf(j.name) !== l || outside.includes(j.name))));
   const names = [...new Set(outside.map((name) => (whole.has(lineOf(name)) ? `all of ${lineOf(name)}` : name)))];
   const hints = [], n = outside.length, few = names.slice(0, 6).join(', ') + (names.length > 6 ? ` and ${names.length - 6} more` : '');
   if (n * 2 > joints.length) return { problem: { what: `${n} of its ${joints.length} joints lie outside the body: ${few}`, fix: `Look at ${picture}. If they all lie to one side or too near together, faces or tall in still is wrong, or has changed since: the points are metres after both.` }, hints };
   if (n) hints.push({ what: `outside the body ${n === 1 ? 'lies' : 'lie'} ${few}`, fix: `Move ${n === 1 ? 'that point' : 'those points'} into its middle, see ${picture}: a joint outside bends the skin from afar.` });
+  if (askew === 1) hints.push({ what: 'its lines lie across the body: the body is longer from side to side than from front to back, its head rises at one side, and the four feet stand wider apart than one behind the other', fix: `Look at ${picture}. If its front looks to the side there, say in fn still where it looks in the file, take all points out, and orc looks for them again. If it is built that wide, all is well.` });
+  if (askew === 2) hints.push({ what: 'its head seems to be where the lines have the tail', fix: `Look at ${picture}. If it goes backwards, turn faces in fn still round, take all points out, and orc looks for them again.` });
   if (hole > 0) hints.push({ what: `its skin has a hole, and only cells ${+(hole * 100).toPrecision(2)} cm wide close it`, fix: 'Parts that lie nearer together than that may take skin from each other: look at the sheet. If they do, close the hole in the program that made the model, or give the lines there their thick.' });
   if (hole < 0) hints.push({ what: 'its skin stands wide open, so orc can\'t tell its inside from its outside', fix: 'Each place goes with the joint nearest to it, also across a gap between two limbs: look at the sheet. A closed skin does better.' });
   if (loose) hints.push({ what: `${loose === 1 ? 'one of its pieces is' : `${loose} of its pieces are`} seen by no joint from within, and ${loose === 1 ? 'goes' : 'each goes'} stiffly with the skin nearest to it`, fix: 'Look at them in the sheet. If one should move by itself, give it a line of its own.' });
@@ -197,9 +209,50 @@ export function misplaced({ joints, outside, loose, hole = 0 }, picture) {
 /** What was read and what became of it, in one sentence, so that nothing of it happens quietly. */
 export function putUp({ quarter, size, lift, joints }, { lo, hi }) {
   const short = (x) => String(+x.toPrecision(3)), [x, y, z] = hi.map((v, k) => v - lo[k]), did = [];
-  if (quarter) did.push(`its front turned from ${['+z', '-x', '-z', '+x'][quarter]} to +z`);
+  if (quarter) did.push(`its front turned from ${facesOf(quarter)} to +z`);
   if (Math.abs(size - 1) > 1e-6) did.push(`made ${short(size)} times as large`);
   if (Math.abs(lift) > 0.0005) did.push(`${lift > 0 ? 'lifted' : 'let down'} ${short(Math.abs(lift))} m onto the ground`);
   const now = (quarter % 2 ? [z, y, x] : [x, y, z]).map((v) => short(v * size));
   return `a still model, ${short(x)} wide, ${short(y)} high and ${short(z)} long in its file, ${did.length ? `${did.join(', ')}: ` : 'stays as it stands: '}now ${now[0]} m wide, ${now[1]} m high, ${now[2]} m long${joints.length ? `, with ${joints.length} joints` : ''}`;
+}
+
+/** The line that keeps a figure still whose joints nobody has looked at yet. */
+export const GATE = '// Not looked at yet: orc found these points by itself. Take this line out when the picture shows each of them where the animal bends.';
+/** The line for a front that the shape doesn't show. */
+export const UNSURE = '// orc can\'t tell where its front is, so faces is a guess: nothing rises above the back at one end only, or it is as wide as it is long. If the picture shows it otherwise, write faces yourself, take all points out and run orc move again.';
+/** Whether that line still stands anywhere in the file: a licence or a note above it opens nothing. */
+export const unseen = (text) => /^\s*\/\/ Not looked at yet/m.test(text);
+
+/** Where the front of a file looks that needs so many quarter turns. */
+export const facesOf = (quarter) => ['+z', '-x', '-z', '+x'][quarter % 4];
+
+/** What its figure says of an animal on hooves. */
+export const HOOFED = 'like: .Hoofed, // it walks as horses, sheep and deer do. Does it have paws or toes? Then take this line out';
+
+/** The text of models/NAME.blood for a still model: how it stands, and the lines that were found, or none. `tall` in metres. Without `sure` it says that `faces` is a guess. `hoofed`: it walks as animals on hooves do. */
+export function figureText(struct, tall, lines, faces = '+z', sure = true, hoofed = false) {
+  const digits = Math.max(2, 3 - Math.floor(Math.log10(tall))), num = (x) => { const t = x.toFixed(digits); return /^-0\.0+$/.test(t) ? t.slice(1) : t; }, hips = lines.find((l) => l.does === 'Back')?.points[0].at[1];
+  const figure = lines.length ? `.Some(carve.Figure {${hoofed ? `\n        ${HOOFED}` : ''}
+        lines: [
+${lines.map((l) => `            carve.Line { name: "${l.name}", does: .${l.does}, points: [${l.points.map((p) => `(${p.at.map(num).join(', ')})`).join(', ')}] },`).join('\n')}
+        ],
+        moves: [.Go("Walk", .Walk, ${(0.45 * Math.sqrt(9.81 * hips)).toFixed(2)})],
+    })` : '.None';
+  return `${lines.length ? `${GATE}\n` : ''}${sure ? '' : `${UNSURE}\n`}namespace models
+
+@derive(Copy)
+pub struct ${struct} {}
+impl carve.Moves for ${struct} {
+    // as tall as in its file: is the animal that tall? faces is where its front looks in the file. Whoever changes one of them takes all points out and runs orc move again
+    fn still(f: Self) -> carve.Still { carve.Still { tall: ${num(tall)}, faces: "${faces}" } }
+    fn figure(f: Self) -> Option<carve.Figure> { ${figure} }
+}
+`;
+}
+
+/** The found points as the picture wants them, and which of them are only set by share. */
+export function asJoints(lines) {
+  const joints = [], guessed = [];
+  for (const l of lines) l.points.forEach((p, i) => { if (!p.seen) guessed.push(`${l.name} ${i + 1}`); joints.push({ up: i ? joints.length - 1 : -1, at: p.at, name: `${l.name} ${i + 1}` }); });
+  return { joints, guessed };
 }

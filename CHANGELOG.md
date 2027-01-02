@@ -28,6 +28,9 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc sense` names what came off a figure and where it lies: `arm of barbarian`, with its place and distance like any other thing in sight, and `on the ground`. `orc see --inspect` has such parts under `limbs`.
 - `orc new NAME --empty`: begins a game from nothing instead of a starter: a floor, light, the player's view, one key in `game/game.blood`, one passing play in `plays/start.play`, and the same engine, agent files and licences as a starter.
 - `orc crack --as glass`: the cracks of a pane bend, and are broader near the blow, with the next `orc crack`. Until then a pane keeps its straight ones. And `--as stone`: a broken face has broad ledges, with small ones only here and there, and where a stone has an old crack the cut stays in it, however it winds.
+- `orc move NAME --onto FILE.glb` finds the joints of a still animal on four legs by itself, whichever way it looks. With no `models/NAME.blood` yet it writes that file, with the points, a calm walk and `faces`, and draws them as numbered joints. Nothing moves until you have looked at the picture and taken the line `// Not looked at yet` out of the file. It never writes over a file. Anything else gets the grid as before. With `--json`, `guessed` names the joints that are only set by share.
+- `carve.Figure { like: .Hoofed, .. }`: an animal on hooves walks like one. Its hock folds only backwards and together with the stifle, and its front leg stands straight until the hoof leaves the ground, with the angles measured on horses, sheep and reindeer. `orc move --onto` writes the word by itself where it finds hooves. Every figure without it moves as before.
+- `orc move --onto` names lines that lie across the body of an animal on four legs, as when `faces` is wrong by a quarter turn. Such a figure staggers, and passed without a word before.
 
 ### Mended
 
