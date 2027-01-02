@@ -373,7 +373,9 @@ pub fn Body.card_by(b: Body, known: bool, feet: [u32]) -> str {
         let c = b.model.clips[i]
         w.begin_object()
         w.key("name") ; w.str(c.name)
-        w.key("seconds") ; w.str(short(c.length.to_f32()))
+        let seconds = ""
+        if c.length == c.length.floor() { seconds = short(c.length.to_f32()) } else { std.text.push_f32_shortest(mut seconds, c.length.to_f32()) }
+        w.key("seconds") ; w.str(seconds)
         let tracks = b.treads(i, soles)
         let goes = goes_by(tracks, tall)
         w.key("goes") ; w.str(if goes > 0.0 { short(goes) } else { "" })

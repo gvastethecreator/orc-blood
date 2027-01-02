@@ -233,6 +233,21 @@ test('a clip in one line: its seconds, how fast its feet go, and what it moves',
   assert.match(clipLine({ name: 'All', seconds: '1', moves: ['a', 'b', 'c', 'd', 'e', 'f'] }), /moves a, b, c, d, and 2 more\)$/);
 });
 
+test('the clip length in the card and the line keeps footsteps in time', () => {
+  const length = Math.fround(20 / 30);
+  const { json } = changed('run.glb', (j, add) => {
+    const walk = j.animations.find((a) => a.name === 'Walk');
+    for (const i of new Set(walk.samplers.map((s) => s.input))) {
+      const a = j.accessors[i], times = Float32Array.from({ length: a.count }, (_, k) => length * k / (a.count - 1));
+      a.bufferView = add(Buffer.from(times.buffer));
+      a.max = [length];
+    }
+  });
+  const walk = json.figure.clips.find((c) => c.name === 'Walk');
+  assert.equal(Math.fround(Number(walk.seconds)), length);
+  assert.ok(clipLine(walk).startsWith(`Walk (${walk.seconds} s,`));
+});
+
 test('a figure with bones: the engine\'s own card, and none of the rules for stiff things', () => {
   const make = (name, ...how) => { const r = spawnSync(process.execPath, [path.join(FIGURES, 'make.mjs'), path.join(at, name), ...how], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return orc(name, '--out', `${name}.png`, '--quick'); };
   const { code, json } = orc(STRIDER, '--out', 'strider.png', '--quick');

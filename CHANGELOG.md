@@ -33,6 +33,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- `orc model` gives the full clip length in text and JSON. Copy it into `passes` to keep footsteps in time.
 - A page that missed a part of itself stayed black and said nothing. That could happen when the connection broke off, or the computer changed its network, in the moment the page loaded. Now the page is loaded once more by itself. While it waits for an answer there are words on the screen. When a part is missing again, or the page can't be reached any more, it says so, with a button that loads it anew. A game that is already online gets this with its next `orc publish`; there is one small file more in the folder, `begin.js`. A page in one file has all its parts inside and needs none of it.
 - `orc see`, `orc check`, `orc speed` and `orc publish` stopped with "orc itself broke: Cannot read properties of undefined (reading 'then')" when that happened to them. They ask once more, and then name the files that didn't come and why.
 - The line of 0.14.0 about a game that opens sooner says that it begins once more when the graphics card is lost or has no room "before the first picture". It does so until the game's first step, which comes a moment later. Nothing has changed in that.

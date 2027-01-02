@@ -145,7 +145,7 @@ export function clipLine({ name, seconds, goes, lands = [], stands, between = []
   if (stands) parts.push(`stands at ${short(stands)} s`);
   else if (between.length === 2) parts.push(`never stands: halfway with stay_between(${JSON.stringify(name)}, ${between.map(whole).join(', ')})`);
   if (moves.length) parts.push(`moves ${moves.slice(0, 4).join(', ')}${moves.length > 4 ? `, and ${moves.length - 4} more` : ''}`);
-  return `${name} (${short(seconds)} s${parts.length ? `, ${parts.join('; ')}` : ''})`;
+  return `${name} (${seconds} s${parts.length ? `, ${parts.join('; ')}` : ''})`;
 }
 
 /** The measures of a stiff model as one reads them. */
