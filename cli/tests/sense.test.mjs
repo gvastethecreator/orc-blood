@@ -213,20 +213,23 @@ test('a figure is as its joints bend it, and a box only where no drawing shows i
   const said = (op, ...more) => bytes(new Uint32Array([op, more.length, ...more])), sent = (id, b) => bytes(said(OPS.BUFFER, id, b.length), new Uint32Array([OPS.WRITE_BUFFER, 3 + b.length / 4, id, 0, b.length]), b);
   const shown = (...drawn) => { const r = new Reader(); r.feed(bytes(...Object.entries(buffers).map(([id, b]) => sent(Number(id), b)), said(OPS.PASS, 1, 0, LIGHT, 0, 0, 0, 0, 0, 0, 0, 0), ...drawn)); return r; };
   const reader = shown(said(OPS.USE_PIPELINE, 640), said(OPS.VERTICES, 0, 1, 0), said(OPS.VERTICES, 1, 21, 0), said(OPS.VERTICES, 2, CREW + 3, 12), said(OPS.INDICES, 3, 0), said(OPS.DRAW_INDEXED, 6, 1, 0, 0, 0));
-  const actors = [{ file: 'orc.glb', at: [0, -1, -4], bounds: [[-0.2, -1, -4.1], [1.2, 1, -3.9]] }], camera = { eye: [0, 0, 0], ahead: [0, 0, -1], up: [0, 1, 0], lens: 50, near: 0.1 }, see = (r) => { const all = people(r, () => 'orc.glb', actors, camera.eye); return { all, pic: picture(r, camera, () => 'orc.glb', { boxes: all }) }; };
+  const actors = [{ file: 'orc.glb', at: [0, -1, -4], bounds: [[-0.2, -1, -4.1], [1.2, 1, -3.9]] }], camera = { eye: [0, 0, 0], ahead: [0, 0, -1], up: [0, 1, 0], lens: 50, near: 0.1 }, see = (r, holesOf) => { const all = people(r, () => 'orc.glb', actors, camera.eye); return { all, pic: picture(r, camera, () => 'orc.glb', { boxes: all, holesOf }) }; };
   const bent = see(reader), at = (x, y) => { const { v, who, wide, high } = bent.pic; return who[Math.floor(high / 2 - y / 4 * v.fx) * wide + Math.floor(wide / 2 + x / 4 * v.fx)]; };
   assert.deepEqual([at(0, -0.9), at(1, -0.9), at(0, 0.9), at(1, 0.9), at(0.5, 0)], [0, -1, -1, 0, 0], 'it leans with its joints');
   assert.deepEqual([bent.pic.things[0].unsure, bent.pic.things[0].at], [false, [0, -1, -4]], 'its place is where the game put it, and not the middle of its box');
   // one that gives way for who stands behind it: every sixth point stays. The second row of its looks says so
-  const ways = (number, gives) => {
-    const r = shown(said(OPS.USE_PIPELINE, 640), said(OPS.VERTICES, 0, 1, 0), said(OPS.VERTICES, 1, 21, 0), said(OPS.VERTICES, 2, CREW + 3, 12), said(OPS.INDICES, 3, 0), said(OPS.DRAW_INDEXED, 6, 1, 0, 0, 0)), frame = new Float32Array(568);
+  const ways = (number, gives, pipeline = 640, holes = null) => {
+    const r = shown(said(OPS.USE_PIPELINE, pipeline), said(OPS.VERTICES, 0, 1, 0), said(OPS.VERTICES, 1, 21, 0), said(OPS.VERTICES, 2, CREW + 3, 12), said(OPS.INDICES, 3, 0), said(OPS.DRAW_INDEXED, 6, 1, 0, 0, 0)), frame = new Float32Array(568);
     frame.set([0.75, 0, -6, 1], IN_FRAME.see); r.buffers.set(FRAME, new Uint8Array(frame.buffer)); r.buffers.set(LOOKS, bytes(new Float32Array([1, 1, 1, 0, 1, 0, gives, 0])));
     r.buffers.set(CREW + 3, bytes(new Uint32Array([7, 7, 7, 1, number, 0])));
-    const { who, wide, high, v } = see(r).pic, x = Math.round(wide / 2 + 0.5 / 4 * v.fx), y = Math.round(high / 2); let n = 0;
+    const { who, wide, high, v, things } = see(r, () => holes).pic, x = Math.round(wide / 2 + 0.5 / 4 * v.fx), y = Math.round(high / 2); let n = 0;
     for (let j = -3; j < 3; j++) for (let i = -3; i < 3; i++) if (who[(y + j) * wide + x + i] === 0) n++;
-    return n;
+    return things[0].unsure ? [n, 'unsure'] : n;
   };
   assert.deepEqual([ways(0x80000000, 1), ways(0x80000000, 0), ways(0, 1)], [6, 36, 36], 'a figure that opens is a thin veil');
+  // what is cut out of one opens as well, from one side and from both. `full`: nothing is cut out of its picture
+  const full = { wide: 1, high: 1, alpha: [{ wide: 1, high: 1, of: new Float32Array([1]) }], turn: null, least: 0.5 };
+  for (const cut of [CUT_FIGURES, CUT_FIGURES + 10]) assert.deepEqual([ways(0x80000000, 1, cut, full), ways(0x80000000, 0, cut, full), ways(0x80000000, 1, cut)], [6, 36, [6, 'unsure']], 'and so is a cut-out');
   assert.ok(read('kit/plain/figure.wgsl').includes('if (extra.z > 0.0) { cloak |= 2u; }'), 'kit/plain/figure.wgsl says in another way that a figure gives way: change posed in cli/lib/seen.mjs with it');
   const box = see(shown());
   assert.ok(box.all.length === 1 && box.pic.things[0].unsure && box.pic.things[0].points > 0, 'who is drawn in a way that isn\'t read is a box, and that isn\'t sure');

@@ -210,7 +210,7 @@ export function paint(reader, one, v, put) {
     if (mark) { sway(x, y, z, b - r[7], mark, go); a += go[0]; b += go[1]; d += go[2]; }
     c[k * 3] = a * g[0] + b * g[1] + d * g[2]; c[k * 3 + 1] = a * u[0] + b * u[1] + d * u[2]; c[k * 3 + 2] = a * h[0] + b * h[1] + d * h[2];
   }
-  const cx = wide / 2, cy = high / 2, open = one.opens && !draw.loose && v.opening?.wide > 0;
+  const cx = wide / 2, cy = high / 2, open = one.opens && (draw.body || !draw.loose) && v.opening?.wide > 0;
   // the three corners in the picture of a cut-out, each divided by how far it is: so they can be mixed on the screen
   const on = new Float64Array(6), solid = [1, 1, 1];
   let card = 0, least = holes?.least, piece = 0;
@@ -290,7 +290,7 @@ export function picture(reader, camera, nameOf, { boxes = [], wide = WIDE, high 
     things[k].parts.push(one);
     one.k = k;
     // leaves whose holes nobody knows, a wall that may open for the camera, and a figure that is only a box
-    if (one.draw.loose && !one.holes || one.opens && (!opening || one.draw.loose) || one.draw.mesh && !one.draw.body) things[k].unsure = true;
+    if (one.draw.loose && !one.holes || one.opens && (!opening || one.draw.loose && !one.draw.body) || one.draw.mesh && !one.draw.body) things[k].unsure = true;
     const n = parts.push(one) - 1;
     const name = names.get(kind) ?? names.size;
     names.set(kind, name);
