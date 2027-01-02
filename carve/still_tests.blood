@@ -52,7 +52,35 @@ test "a figure without lines yet tells only how the file was put up, so that it 
     assert read_u32(raw, mut at)? == 3
     assert (read_f32(raw, mut at)? - 0.01).abs() < 0.00001
     let _ = read_f32(raw, mut at)?
-    assert read_u32(raw, mut at)? == 0 && at == raw.len()
+    assert read_u32(raw, mut at)? == 0
+    // a post stands on one leg, and there are no lines for that
+    assert read_u32(raw, mut at)? == 0 && read_u32(raw, mut at)? == 0 && read_u32(raw, mut at)? == 1 && read_u32(raw, mut at)? == 0 && read_u32(raw, mut at)? == 0 && at == raw.len()
+}
+
+test "an animal without lines yet gets those that were found, and which points its shape shows" {
+    for hoofed in [false, true] {
+        let (places, corners, lines) = standing_beast(hoofed, 0.16, 0.05)
+        let (out, at) = (moved_still(Post { tall: 0.0, way: 0, wrong: 1 }, skin_bytes(places, corners).view_of())?, 0u64)
+        let raw = out.view_of()
+        for _ in 0..3 { let _ = read_u32(raw, mut at)? }
+        assert read_u32(raw, mut at)? == 0
+        assert read_u32(raw, mut at)? == 0 && read_u32(raw, mut at)? == 1 && read_u32(raw, mut at)? == 4
+        // whether it stands on hooves
+        assert read_u32(raw, mut at)? == (if hoofed { 1u32 } else { 0u32 }) && read_u32(raw, mut at)?.to_u64() == lines.len()
+        for l in lines {
+            assert read_u32(raw, mut at)?.to_u64() == l.name.len()
+            for c in std.bytes.of_str(l.name) { assert raw[at] == c ; at += 1 }
+            assert read_u32(raw, mut at)? == (match l.does { .Back => 0u32, .Neck => 1u32, .Leg => 2u32, _ => 3u32 })
+            let n = read_u32(raw, mut at)?.to_u64()
+            for i in 0..n {
+                for _ in 0..3 { let _ = read_f32(raw, mut at)? }
+                let seen = read_u32(raw, mut at)? == 1
+                // hip, shoulder, knee and elbow lie within the flank, and the ball of the foot is always seen
+                if l.does == .Leg { assert i != 3 || seen ; assert i > 1 || !seen }
+            }
+        }
+        assert at == raw.len()
+    }
 }
 
 test "what doesn't fit a still file is refused, and it says what to write" {

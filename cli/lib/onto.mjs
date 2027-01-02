@@ -11,7 +11,7 @@ import { filesIn, findGame, fromBlood } from './project.mjs';
 import { options, stopped, tell } from './say.mjs';
 import { MAX_GLB_BYTES, MOVE_GENERATOR, applyMoves, encodeRest, readSkeleton } from './skeleton.mjs';
 import { pointsList, pointsPicture } from './points.mjs';
-import { decodeStill, dressed, encodeSkin, inOrder, misplaced, putUp, standing } from './still.mjs';
+import { HOOFED, asJoints, decodeStill, dressed, encodeSkin, facesOf, figureText, inOrder, misplaced, putUp, standing, unseen } from './still.mjs';
 import { BLOOD, clangHints, installs, judgeClang, runBlood } from './tools.mjs';
 
 export const help = `orc move NAME --onto FILE.glb [--json]
@@ -119,6 +119,16 @@ function drawPoints(game, name, skin, put, joints) {
   } finally { removeFile(next); }
   return { file: `.orc/see/points-${name}.png`, step: +it.step.toPrecision(3) };
 }
+/** Writes models/NAME.blood once: never over anything, and never through a link to somewhere else. */
+function writeFigure(game, name, text) {
+  const folder = path.join(game, 'models'), file = path.join(folder, `${name}.blood`);
+  if (fs.lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink()) throw stopped('models is a link to somewhere else', 'Put the folder itself there.', 'models');
+  fs.mkdirSync(folder, { recursive: true });
+  try { fs.writeFileSync(file, text, { flag: 'wx' }); } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    throw stopped(`models/${name}.blood is there now, and orc doesn't write over it`, 'Run this again.', `models/${name}.blood`);
+  }
+}
 /** Nobody has written its lines yet. For a still file there is a picture to write them from; nothing has moved, and that is said first. */
 function unwritten(game, name, onto, target, there) {
   const none = stopped(`there is no models/${name}.blood`, there.length ? `models/ has: ${there.join(', ')}.` : 'Write it first. engine/docs/models.md shows how.');
@@ -149,7 +159,9 @@ export async function moveOnto(argv) {
   if (!clang.ok) throw stopped(`moving a model needs ${clang.need}, and ${clang.found ? `this computer has ${clang.found}` : 'this computer has none'}`, `Install it: ${installs('clang')}`, 'clang');
 
   const target = path.join(game, 'assets', `${name}.glb`);
-  if (!there.includes(name)) return unwritten(game, name, named.onto, target, there);
+  // for a still file the engine looks for the joints itself; what it can't find is answered with the grid alone
+  const grid = there.includes(name) ? null : unwritten(game, name, named.onto, target, there);
+  if (grid && !grid.points) return grid;
   const own = () => ownTarget(game, name, { workDir: '.orc/move', generator: MOVE_GENERATOR, command: 'orc move' });
   // Read and validate the external .glb once before queuing or building anything.
   const { bytes: srcBytes, srcStat, ontoReal } = readOnto(game, named.onto, target);
@@ -186,7 +198,9 @@ export async function moveOnto(argv) {
         throw stopped(`models/${n}.blood is a link to somewhere else`, 'Put the file itself there.', `models/${n}.blood`);
       }
     }
-    const sources = there.map((n) => [`models/${n}.blood`, fs.readFileSync(path.join(game, 'models', `${n}.blood`), 'utf8')]);
+    const sources = there.map((n) => [`models/${n}.blood`, fs.readFileSync(path.join(game, 'models', `${n}.blood`), 'utf8')]), tall = skin && skin.box.hi[1] - skin.box.lo[1];
+    if (grid && !(tall > 0)) return grid;
+    if (grid) sources.push([`models/${name}.blood`, figureText(structOf(name), tall, [])]);
     for (const [where, text] of sources) {
       const wrong = beyond(text);
       if (wrong) return { problems: [{ where, what: wrong[0], fix: wrong[1] }] };
@@ -203,7 +217,7 @@ export async function moveOnto(argv) {
     const r = await runBlood(['--json', 'build', 'made.main', '--release', '-o', program], { cwd: at });
     if (r.code !== 0 || !fs.existsSync(program)) {
       const said = fromBlood(at, r);
-      if (!new RegExp(`struct ${structOf(name)}\\b`).test(fs.readFileSync(path.join(game, 'models', `${name}.blood`), 'utf8'))) {
+      if (!new RegExp(`struct ${structOf(name)}\\b`).test(sources.find(([where]) => where === `models/${name}.blood`)[1])) {
         return { problems: [{ where: `models/${name}.blood`, what: `it has no struct ${structOf(name)}`, fix: `Write: @derive(Copy) pub struct ${structOf(name)} {} and impl carve.Moves for ${structOf(name)}. See engine/docs/models.md.` }] };
       }
       return { problems: said };
@@ -226,6 +240,19 @@ export async function moveOnto(argv) {
         let told = fs.readFileSync(outFile);
         if (skin) {
           const it = decodeStill(told, skin.parts.reduce((n, p) => n + p.count, 0));
+          if (!it.joints.length && it.lines.length) {
+            const { joints, guessed } = asJoints(it.lines);
+            const turned = { ...it, quarter: (it.quarter + it.turn) % 4 }, faces = facesOf(turned.quarter);
+            seen = drawPoints(game, name, skin, turned, joints);
+            const lines = [`${putUp(turned, skin.box)}; the grid has a line every ${seen.step} m`, ...pointsList(joints), `only set by share, for the shape doesn't show them: ${guessed.join(', ')}`];
+            if (!it.sure) lines.push(`orc can't tell where its front is: ${faces} is a guess`);
+            const look = `${it.sure ? '' : `orc can't tell from its shape where its front is, and ${faces} in its file is a guess: say it with faces in fn still if that is wrong. `}Look at ${seen.file}: does each point sit in the middle of the body where the animal bends, and does its front look to +z?`;
+            const found = figureText(structOf(name), tall * it.size, it.lines, faces, true, it.hoofed).split('\n').filter((l) => l.includes('carve.Line {') || l.includes(HOOFED)).map((l) => l.trim());
+            if (!grid) return { problems: [{ where: `models/${name}.blood`, what: 'its figure has no lines yet, so nothing has moved. orc has found these by itself', fix: `${look} ${it.turn ? `Its front seems to look to ${faces} in the file, and the points are only right with faces: "${faces}" in fn still. ` : ''}Then write them into fn figure. engine/docs/models.md shows how.` }], points: seen.file, guessed, found, lines: [...lines, ...found] };
+            writeFigure(game, name, figureText(structOf(name), tall, it.lines, faces, it.sure, it.hoofed));
+            return { problems: [{ where: `models/${name}.blood`, what: 'there was no such file: orc has written it, with the joints that it found. Nothing has moved yet', fix: `${look} Mend them in the file, take the line "// Not looked at yet" out and run this again.` }], points: seen.file, guessed, lines };
+          }
+          if (grid) return { ...grid, lines: [...grid.lines, it.legs ? `orc looked for the joints itself and gave up: it counts ${it.legs} ${it.legs === 1 ? 'piece that stands' : 'pieces that stand'} on the floor, and it knows only bodies on four legs, two on each side` : 'orc looked for the joints itself and found nothing that stands on legs'] };
           if (!it.joints.length) {
             seen = drawPoints(game, name, skin, it, []);
             return { problems: [{ where: `models/${name}.blood`, what: 'its figure has no lines yet, so nothing has moved', fix: `Read the points of each limb from ${seen.file}: it stands there after what still says. engine/docs/models.md shows how.` }], points: seen.file, lines: [`${putUp(it, skin.box)}; the grid has a line every ${seen.step} m`] };
@@ -237,6 +264,7 @@ export async function moveOnto(argv) {
           put = [putUp(it, skin.box), ...whole.told, `its joints over a grid with a line every ${seen.step} m: ${seen.file}`, ...pointsList(it.joints)];
           const amiss = misplaced(it, seen.file), here = (x) => ({ where: `models/${name}.blood`, ...x });
           if (amiss.problem) return { problems: [here(amiss.problem)], points: seen.file, lines: put };
+          if (unseen(sources.find(([where]) => where === `models/${name}.blood`)[1])) return { problems: [here({ what: 'the line "// Not looked at yet" stands in it: nobody has looked at its points yet, so nothing has moved', fix: `Look at ${seen.file}. If each point sits where the animal bends, take that line out and run this again.` })], points: seen.file, lines: put };
           worn = amiss.hints.map(here);
         }
         glb = applyMoves(skeleton, told);
@@ -260,7 +288,7 @@ export async function moveOnto(argv) {
       removeFile(outFile);
     }
   });
-  if (made.problems) return { verdict: 'fail', problems: made.problems, ...(made.points && { points: made.points }), lines: made.lines ?? [] };
+  if (made.problems) return { verdict: 'fail', problems: made.problems, ...(made.points && { points: made.points }), ...(made.guessed && { guessed: made.guessed }), ...(made.found && { found: made.found }), lines: made.lines ?? [] };
   const answer = await model([made.file], { clips: made.clips });
   // The actor's front only changes playback. The movement was built in the source axes.
   const front = answer.hints?.find((h) => h.where === 'front');
