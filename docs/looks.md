@@ -190,14 +190,15 @@ Look at it as a strip from the side, walking and striking: `orc see PLAY --strip
 
 ### Keep the player in sight
 
-In `draw`, aim at the middle of the player as seen in this picture. Mark only things the camera can look through.
+In `draw`, aim at the middle of the player as seen in this picture. Mark only what the camera can look through: roofs, trees, bystanders.
 
 ```blood
 p.see = .Some(kit.See { at: feet.plus(kit.UP) })
 p.add(kit.Thing { shape: .Model(3), at: tree, opens: true })
+g.guard.opens = true                                // once, where the game makes the figure
 ```
 
-The opening is round and 2.8 metres across at that distance. Set `wide` on `kit.See` for a taller figure. Only the part between the eye and that plane opens. Glass, actors, shadows and reflections stay whole. This changes neither collisions nor where the camera can go. Leave `see` at `.None` to close it.
+The opening is round and 2.8 metres across at that distance. Set `wide` on `kit.See` for a taller figure. Only the part between the eye and that plane opens. Of a `kit.Actor` a thin veil stays, so that one still sees who stands there. What it holds opens if that thing says `opens`, too. Glass things, people of a crowd, shadows and reflections stay whole. Leave it off for a foe whose blow one has to see coming. This changes neither collisions nor where the camera can go. Leave `see` at `.None` to close it.
 
 ## 4. Light and air
 

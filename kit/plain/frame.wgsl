@@ -62,7 +62,8 @@ struct Frame {
 
 // Use the same test for depth and light. The screen-parallel plane through
 // the point keeps the hole round even when the point is off centre.
-fn opens_here(place: vec3f, pixel: vec2f) -> bool {
+// Of a figure every sixth point stays, so that one still sees who is there.
+fn opens_here(place: vec3f, pixel: vec2f, body: bool) -> bool {
   if (frame.see.w <= 0.0 || frame.wet.z > 1.5) { return false; }
   let front = dot(place, frame.ahead.xyz);
   let target_depth = dot(frame.see.xyz, frame.ahead.xyz);
@@ -70,5 +71,5 @@ fn opens_here(place: vec3f, pixel: vec2f) -> bool {
   let away = length(place * (target_depth / front) - frame.see.xyz) / frame.see.w;
   // Only the narrow rim is stippled. Keep its pattern fixed on the screen.
   let grain = fract(52.9829189 * fract(dot(floor(pixel), vec2f(0.06711056, 0.00583715))));
-  return grain >= smoothstep(0.84, 0.98, away);
+  return grain >= max(smoothstep(0.84, 0.98, away), select(0.0, 0.17, body));
 }
