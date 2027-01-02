@@ -57,6 +57,7 @@ fn choose_light<G: kit.Game, O: Others>(mut p: Painter, others: O, on: bool) {
     if G.wears() && p.worn.ready { p.worn_pipelines() }
     if G.harms() { p.make_harms(p.harm_room.made) }
     if G.decals() && p.decal_room { p.decal_pipelines() }
+    if G.meadows() && p.meadow_room.ready { p.meadow_pipelines() }
     others.pipelines(mut p)
     p.own_light.again = false
 }

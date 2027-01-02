@@ -236,6 +236,23 @@ fn Picture.mend_pools(mut p: Picture) -> str {
     if p.sea is .Some(s) && !(whole(s.caustics) && whole(s.surf)) { complain(mut why, "The picture's `sea` has `caustics` ${s.caustics} and `surf` ${s.surf}. $WHY") ; p.sea = .None }
     why
 }
+priv fn odd_net(n: MeadowNet) -> str {
+    if !n.wrong.is_empty() { return n.wrong.clone() }
+    let all = n.ground.len()
+    if n.wide < 2 || n.deep < 2 || n.wide > all || n.deep > all || n.wide * n.deep != all || n.looks.len() != all || n.marks.len() != all { return "has lists that don't fit its size. Hand over what kit.meadow made" }
+    if !(whole3(n.corner) && n.apart.x > 0.0 && n.apart.z > 0.0 && whole(n.apart.x) && whole(n.apart.z)) { return "has a net at ${say(n.corner)} with ${say(n.apart)} between its corners" }
+    ""
+}
+fn Picture.mend_meadows(mut p: Picture) -> str {
+    let why = ""
+    for i in 0..p.meadows.len() {
+        let odd = odd_net(p.meadows[i])
+        if !odd.is_empty() { complain(mut why, "Meadow $i $odd.") }
+    }
+    p.meadows.retain { n => odd_net(n).is_empty() }
+    if p.meadows.len() > 4 { complain(mut why, "The picture has ${p.meadows.len()} meadows, and only the first four are painted. Paint those near the camera.") ; p.meadows.truncate(4) }
+    why
+}
 fn Picture.mend_mirrors(mut p: Picture) -> str {
     let why = ""
     for i in 0..p.mirrors.len() {

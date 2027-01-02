@@ -436,6 +436,8 @@ pub struct Picture {
     /// Water all round: `p.sea = .Some(kit.Sea { level: -1.0 })`.
     pub sea: Option<Sea> = .None
     pub pools: Vec<Liquid> = []
+    /// Grass that lies down: `p.meadow(g.grass)` (meadow.blood).
+    pub meadows: Vec<MeadowNet> = []
     /// A wet floor that mirrors: `p.wet = .Some(kit.Wet { level: 0.0, much: 0.4 })`.
     pub wet: Option<Wet> = .None
     /// Beams of sunlight or moonlight in the air: `p.beams = .Some(kit.Beams { much: 0.15 })`.

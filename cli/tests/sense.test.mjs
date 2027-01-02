@@ -97,7 +97,7 @@ test('the drawing commands still lie as orc sense reads them', () => {
   assert.ok(plain.includes(`if t.opens { ${OPENS}.0 }`), 'a thing says in another way that it opens: change cli/lib/seen.mjs with it');
   const cut = read('kit/plain/cut.blood') + read('kit/plain/season.blood') + read('kit/plain/own_light.blood');
   for (const [name, n] of Object.entries({ ...CUTS, OWN_LIGHT })) assert.match(cut, new RegExp(`const ${name}: u32 = ${n}\\b`), `the pipelines ${name} begin elsewhere: change cli/lib/seen.mjs with it`);
-  const laid = ['screens', 'decals', 'signs', 'surf'].map((f) => read(`kit/plain/${f}.blood`)).join('\n');
+  const laid = ['screens', 'decals', 'signs', 'surf', 'meadow'].map((f) => read(`kit/plain/${f}.blood`)).join('\n');
   for (const [name, n] of Object.entries(LAID)) assert.match(laid, new RegExp(`const ${name}: u32 = ${n}\\b`), `${name} is another number: change cli/lib/seen.mjs with it`);
   for (const [name, n] of Object.entries(OPS)) assert.match(commands, new RegExp(`const OP_${name}: u32 = ${n}\\b`), `OP_${name} is another number in packages/render/commands.blood: change cli/lib/seen.mjs with it`);
 });
@@ -105,8 +105,11 @@ test('the drawing commands still lie as orc sense reads them', () => {
 test('marks, signs and what a monitor shows are named, for they can\'t be read', () => {
   const words = (...all) => new Uint8Array(Uint32Array.from(all.flatMap(([op, ...more]) => [op, more.length, ...more])).buffer);
   const pass = (texture) => [OPS.PASS, 1, 0, texture, 0, 0, 0, 0, 0, 0, 0, 0], marks = [[OPS.USE_PIPELINE, LAID.DECAL_PIPELINE], [OPS.DRAW, 36, 1, 0, 0]], r = new Reader();
-  r.feed(words(pass(LIGHT), ...marks, [OPS.USE_PIPELINE, LAID.SCREEN_PIPELINE], [OPS.DRAW, 6, 1, 0, 0], [OPS.USE_PIPELINE, 1], [OPS.DRAW, 3, 1, 0, 0]));
-  assert.deepEqual([...r.laid], ['marks that lie on things', 'what a monitor shows']);
+  r.feed(words(pass(LIGHT), ...marks, [OPS.USE_PIPELINE, LAID.SCREEN_PIPELINE], [OPS.DRAW, 6, 1, 0, 0], [OPS.USE_PIPELINE, 1], [OPS.DRAW, 3, 1, 0, 0],
+    // blades of grass have a list of corners, and are no thing for all that
+    [OPS.VERTICES, 1, THINGS, 0], [OPS.VERTICES, 0, 766, 0], [OPS.USE_PIPELINE, LAID.MEADOW_LIGHT], [OPS.DRAW_INDEXED, 30, 4, 0, 0, 0]));
+  assert.deepEqual([...r.laid], ['marks that lie on things', 'what a monitor shows', 'grass']);
+  assert.deepEqual([r.draws.length, r.passed.size], [0, 0]);
   // a picture of its own, such as a monitor's, isn't what the player has before them, and the next picture begins anew
   r.feed(words(pass(LIGHT), pass(LIGHT + 1), ...marks));
   assert.deepEqual([...r.laid], []);
