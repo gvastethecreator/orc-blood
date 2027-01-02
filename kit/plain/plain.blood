@@ -128,6 +128,11 @@ struct Painter {
     mesh_sent: Vec<u32> = []
     /// The meshes of each model, once its file has come: one for all that has no pictures, and one for each material with some.
     models: Vec<Vec<u32>>
+    /// A game that bends light or does harm to things also keeps its large models uncut: one looks through the triangles of bent glass in the order
+    /// in which they stand, and what is harmed has one row for each of its meshes. Set it before any model comes.
+    keeps_whole: bool = false
+    /// The meshes of each model as its file has them. Empty for one that was not cut.
+    wholes: Vec<Vec<u32>> = []
     /// The meshes of each part of each model (parts.blood). Empty in a game without `breaks`.
     parts: Vec<Vec<Vec<u32>>> = []
     /// Where a mesh lies: in which mesh's buffers, and from which index on.
@@ -596,9 +601,17 @@ fn Painter.model(mut p: Painter, n: u64, m: model.Model) {
     for i in 0..m.materials.len() { if !has_pictures(m, i) && !is_thin(m.materials[i].name) { p.brings(kit.Stuff.from_name(m.materials[i].name)) } }
     // a picture that several materials show in the same way is decoded once: colours, normals, and all the others
     let tickets: Vec<Option<u64>> = Vec.filled(m.images.len() * 3, Option<u64>.None)
+    let (whole, any_cut): (Vec<u32>, bool) = ([], false)
     for piece in pieces(m) {
-        let mesh = p.mesh(piece.corners.view_of(), piece.indices)
-        p.models[n].push(mesh)
+        // one looks through the triangles of glass in the order in which they stand, so that stays whole
+        let (order, cut): (Vec<u32>, Vec<Stretch>) = if piece.glass { ([], []) } else { stretches(piece.corners.view_of(), piece.indices) }
+        // uncut it stands before its stretches, in the same buffer
+        let before = if p.keeps_whole && !cut.is_empty() { piece.indices.len().to_u32() } else { 0u32 }
+        let all: Vec<u32> = if cut.is_empty() || before > 0 { piece.indices } else { [] }
+        for i in order { all.push(i) }
+        let mesh = p.mesh(piece.corners.view_of(), all)
+        if before > 0 { p.counts[mesh.to_u64()] = before ; any_cut = true }
+        whole.push(mesh)
         p.glassy[mesh.to_u64()] = piece.glass
         p.both[mesh.to_u64()] = piece.both
         let cuts = p.cut_buffer(piece.cuts.view_of())
@@ -606,10 +619,37 @@ fn Painter.model(mut p: Painter, n: u64, m: model.Model) {
         p.forms[mesh.to_u64()] = piece.form
         if piece.season { p.leafy[mesh.to_u64()] = true ; p.season_pipelines() }
         if !p.harm_room.names.is_empty() { p.stuffs[mesh.to_u64()] = p.harm_room.names[match piece.material { .Some(i) => i + 1, .None => 0 }] }
-        let .Some(material) = piece.material else { continue }
-        p.sets_of[mesh.to_u64()] = .Some(p.set_for(m, material, n, mut tickets))
+        if piece.material is .Some(material) { p.sets_of[mesh.to_u64()] = .Some(p.set_for(m, material, n, mut tickets)) }
+        if cut.is_empty() { p.models[n].push(mesh) }
+        for s in cut { let k = p.part_of(mesh, s, before) ; p.models[n].push(k) }
     }
+    while p.wholes.len() <= n { p.wholes.push([]) }
+    if any_cut { p.wholes[n] = whole }
 }
+/// The same for a thing: one that is bent glass or harmed is not cut.
+fn Painter.is_whole(p: Painter, t: kit.Thing) -> bool {
+    let .Model(n) = t.shape else { return false }
+    n.to_u64() < p.wholes.len() && !p.wholes[n.to_u64()].is_empty() && (t.refract > 0.0 || t.harm.shows())
+}
+fn Painter.meshes_of(p: Painter, t: kit.Thing, whole: bool) -> u64 { if whole && t.shape is .Model(n) { p.wholes[n.to_u64()].len() } else { p.mesh_count(t.shape) } }
+fn Painter.mesh_of(p: Painter, t: kit.Thing, whole: bool, k: u64) -> u32 { if whole && t.shape is .Model(n) { p.wholes[n.to_u64()][k] } else { p.mesh_at(t.shape, k) } }
+/// A mesh that is a stretch of this one: of its triangles, with all else as it is there. `before`: so many indices stand before the first stretch.
+priv fn Painter.part_of(mut p: Painter, mesh: u32, s: Stretch, before: u32) -> u32 {
+    let (n, from) = (p.counts.len(), mesh.to_u64())
+    p.enters(mesh, before + s.first, s.many, [])
+    p.boxes[n] = s.room
+    p.blows[n] = p.blows[from]
+    p.sets_of[n] = p.sets_of[from]
+    p.glassy[n] = p.glassy[from]
+    p.both[n] = p.both[from]
+    p.cuts[n] = p.cuts[from]
+    p.stuffs[n] = p.stuffs[from]
+    p.leafy[n] = p.leafy[from]
+    p.forms[n] = p.forms[from]
+    n.to_u32()
+}
+/// The box round the first piece of a shape, all of it. Ask only for a shape that has one.
+fn Painter.room_of(p: Painter, s: kit.Shape) -> (kit.Vec3, kit.Vec3) { p.boxes[p.homes[p.mesh_at(s, 0).to_u64()].0.to_u64()] }
 /// The set for a material with pictures, which become jobs. `asker`: whose they are. `tickets` has three places for each picture of the model.
 fn Painter.set_for(mut p: Painter, m: model.Model, material: u64, asker: u64, mut tickets: Vec<Option<u64>>) -> u64 {
     let level = p.level
@@ -861,14 +901,16 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     for t in picture.things {
         let form = p.form_near(t, picture.camera.at)
         forms.push(form)
-        for k in 0..p.mesh_count(t.shape) { let m = p.mesh_at(t.shape, k).to_u64() ; if p.counts[m] > 0 && p.is_shown(m, form) { begins[m + 1] += 1 } }
+        let whole = (G.refracts() || G.harms()) && p.is_whole(t)
+        for k in 0..p.meshes_of(t, whole) { let m = p.mesh_of(t, whole, k).to_u64() ; if p.counts[m] > 0 && p.is_shown(m, form) { begins[m + 1] += 1 } }
     }
     for m in 0..p.counts.len() { begins[m + 1] += begins[m] }
     let sorted: Vec<u64> = Vec.filled(begins[p.counts.len()], 0u64)
     let next = begins.clone()
     for i in 0..picture.things.len() {
-        let shape = picture.things[i].shape
-        for k in 0..p.mesh_count(shape) { let m = p.mesh_at(shape, k).to_u64() ; if p.counts[m] > 0 && p.is_shown(m, forms[i]) { sorted[next[m]] = i ; next[m] += 1 } }
+        let t = picture.things[i]
+        let whole = (G.refracts() || G.harms()) && p.is_whole(t)
+        for k in 0..p.meshes_of(t, whole) { let m = p.mesh_of(t, whole, k).to_u64() ; if p.counts[m] > 0 && p.is_shown(m, forms[i]) { sorted[next[m]] = i ; next[m] += 1 } }
     }
     let bytes = std.bytes.Bytes.with_capacity(picture.things.len() * THING_BYTES.to_u64())
     let draws: Vec<Draw> = []

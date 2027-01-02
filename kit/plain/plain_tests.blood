@@ -149,6 +149,110 @@ test "a model's parts lie where their nodes put them, with their own surface" {
     assert float(bytes, at(1) + 8) == 0.5 && float(bytes, at(1) + 11) == 0.2 && float(bytes, at(1) + 15) == 1.0
     assert float(bytes, at(4) + 11) == 0.9 && float(bytes, at(4) + 13) == 1.0 && float(bytes, at(4) + 15) == 0.0
 }
+/// A floor round the middle, `many` squares to each side, each `wide` metres, in one part with one material: all in one file, as a whole town may be.
+fn a_wide_model(many: u64, wide: f32) -> model.Model {
+    let m = a_model()
+    let (verts, indices): (Vec<f32>, Vec<u32>) = ([], [])
+    let row = many.to_u32() + 1
+    for z in 0..row { for x in 0..row { for v in [(x.to_f32() - many.to_f32() * 0.5) * wide, 0.0, (z.to_f32() - many.to_f32() * 0.5) * wide, 0.0, 1.0, 0.0, 0.0, 0.0] { verts.push(v) } } }
+    for z in 0..row - 1 { for x in 0..row - 1 { let a = z * row + x ; for i in [a, a + row, a + 1, a + 1, a + row, a + row + 1] { indices.push(i) } } }
+    m.meshes[0].primitives = [model.Primitive { first_index: 0, index_count: indices.len(), first_vertex: 0, vertex_count: verts.len() / model.VERT_FLOATS, material: .Some(1), bounds: model.Box3 {} }]
+    m.meshes[0].verts = verts
+    m.meshes[0].indices = indices
+    m.nodes[0].rest = model.Trs {}
+    m
+}
+test "a large model is cut by place: each triangle once, in a stretch whose box holds it" {
+    let piece = pieces(a_wide_model(80, 2.0))[0].clone()
+    let corners = piece.corners.view_of()
+    let (order, cut) = stretches(corners, piece.indices)
+    assert cut.len() > 1 && cut.len() <= 8 && order.len() == piece.indices.len()
+    // which triangle each is: no two of this floor begin with the same two corners
+    let names: fn([u32]) -> Vec<u64> = { all => let out = [all[t * 3].to_u64() << 32 | all[t * 3 + 1].to_u64() for t in 0..all.len() / 3] ; out.sort() ; out }
+    assert names(order) == names(piece.indices)
+    let next = 0u32
+    for s in cut {
+        assert s.first == next && s.many % 3 == 0 && s.many > 0
+        next += s.many
+        let (lo, hi) = s.room
+        assert hi.x - lo.x < 160.0 || hi.z - lo.z < 160.0
+        for i in s.first..next { let c = order[i.to_u64()].to_u64() * 16 ; let (x, z) = (float(corners, c), float(corners, c + 2)) ; assert x >= lo.x && x <= hi.x && z >= lo.z && z <= hi.z }
+    }
+    assert next.to_u64() == order.len()
+}
+test "what is small, narrow or can't be told apart stays one draw, and so does glass" {
+    // 12,800 triangles on 8 metres, 4,050 on 90 metres, and 12,800 as wide as no number can tell apart
+    for (many, wide) in [(80u64, 0.1f32), (45, 2.0), (80, std.f32.INFINITY)] {
+        let piece = pieces(a_wide_model(many, wide))[0].clone()
+        assert stretches(piece.corners.view_of(), piece.indices).1.is_empty()
+    }
+    let m = a_wide_model(80, 2.0)
+    m.materials[1].alpha = .Blend
+    let p = ready([])
+    p.model(0, m)
+    assert p.mesh_count(.Model(0)) == 1
+}
+test "of a large model only what one sees is drawn, from one buffer and with one set of pictures" {
+    let m = a_wide_model(80, 2.0)
+    let with = with_picture()
+    m.images = with.images
+    m.textures = with.textures
+    m.materials = with.materials
+    let p = ready([])
+    p.model(0, m)
+    let many = p.mesh_count(.Model(0))
+    assert many > 1 && p.jobs.len() == 1 && p.sets.len() == 1
+    for k in 0..many { assert p.sets_of[p.mesh_at(.Model(0), k).to_u64()] == .Some(0) }
+    // its box for whoever asks how large the thing is
+    assert p.room_of(.Model(0)) == (kit.vec3(-80.0, 0.0, -80.0), kit.vec3(80.0, 0.0, 80.0))
+    let q = kit.Picture.new()
+    q.add(kit.Thing { shape: .Model(0), at: kit.Vec3 {} })
+    let light: fn([Vec<u32>]) -> u32 = { draws => let out = 0u32 ; for d in draws { out += d[0] } ; out / 3 }
+    // from high above all of it, in the shadows, the depth and the light
+    q.camera = kit.camera(kit.vec3(0.0, 400.0, 1.0), kit.Vec3 {}, 50.0)
+    let high = of(painted(mut p, q, 640, 360), OP_DRAW_INDEXED)
+    assert light(high[high.len() - many..]) == 12800
+    // from a corner outwards, all passes together
+    q.camera = kit.camera(kit.vec3(60.0, 2.0, 60.0), kit.vec3(80.0, 0.0, 80.0), 50.0)
+    let low = of(painted(mut p, q, 640, 360), OP_DRAW_INDEXED)
+    assert !low.is_empty() && light(low) * 2 < light(high) && p.wrong.is_empty()
+}
+test "bent glass and what is harmed are drawn whole, in the file's own order, and everything else in stretches" {
+    let m = a_wide_model(80, 2.0)
+    let indices = pieces(m)[0].indices
+    let p = Painter.new(0)
+    p.keeps_whole = true
+    p.prepare([])
+    p.out.clear()
+    p.model(0, m)
+    let many = p.mesh_count(.Model(0))
+    assert many > 1
+    // all of it as the file has it, then the stretches
+    let mesh = p.wholes[0][0]
+    let sent = of_id(read(p.out.bytes()), MESHES + mesh * 2 + 1)
+    assert sent.len() > indices.len() * 2
+    assert sent[sent.len() - indices.len() * 2..sent.len() - indices.len()] == indices.view_of()
+    let plain = kit.Thing { shape: .Model(0), at: kit.Vec3 {} }
+    let glass = kit.Thing { shape: .Model(0), at: kit.Vec3 {}, refract: 0.35 }
+    let burnt = kit.Thing { shape: .Model(0), at: kit.Vec3 {}, harm: kit.Harm { burnt: 0.5 } }
+    assert !p.is_whole(plain) && p.is_whole(glass) && p.is_whole(burnt)
+    assert p.homes[mesh.to_u64()] == (mesh, 0) && p.counts[mesh.to_u64()] == 38400
+    let next = 38400u32
+    for k in 0..many {
+        let part = p.mesh_at(.Model(0), k).to_u64()
+        assert p.homes[part] == (mesh, next)
+        next += p.counts[part]
+    }
+    let q = kit.Picture.new()
+    q.camera = kit.camera(kit.vec3(0.0, 400.0, 1.0), kit.Vec3 {}, 50.0)
+    q.add(glass)
+    let bent = of(painted(mut p, q, 640, 360), OP_DRAW_INDEXED)
+    assert bent.len() == 1 && bent[0][0] == 38400 && bent[0][2] == 0 && p.wrong.is_empty()
+    // another game has the stretches alone
+    let small = ready([])
+    small.model(0, m)
+    assert small.wholes[0].is_empty() && !small.is_whole(glass) && small.homes[small.mesh_at(.Model(0), 0).to_u64()].1 == 0
+}
 test "what the card gets for a thing takes its corners to the right place" {
     let turn = kit.turn_about(kit.UP, 0.5).then(kit.turn_about(kit.RIGHT, 0.3))
     // a turn that lost its length does no harm

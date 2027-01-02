@@ -34,7 +34,10 @@ fn Painter.model_in_parts(mut p: Painter, n: u64, m: model.Model) {
     // the pieces have the same pictures as the whole: those that `model` has just asked for, in the order in which it did
     let sets: Vec<Option<u64>> = Vec.filled(m.materials.len(), Option<u64>.None)
     let list = pieces(whole)
-    for k in 0..list.len() { if list[k].material is .Some(i) { sets[i] = p.sets_of[p.models[n][k].to_u64()] } }
+    // a large one is several meshes that share a home
+    let homes: Vec<u32> = []
+    for mesh in p.models[n] { let home = p.homes[mesh.to_u64()].0 ; if !homes.contains(home) { homes.push(home) } }
+    for k in 0..list.len() { if list[k].material is .Some(i) { sets[i] = p.sets_of[homes[k].to_u64()] } }
     while p.parts.len() <= n { p.parts.push([]) }
     p.parts[n] = p.parts_of(m, bits, cracks, sets)
 }

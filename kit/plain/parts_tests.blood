@@ -67,6 +67,31 @@ test "the pieces have the pictures of the whole thing, and each is unpacked once
     assert whole.len() == 1
     assert sets_in(p, .Part(0, 0)) == whole && sets_in(p, .Part(0, 1)) == whole
 }
+test "the pieces of a large model have the right pictures, though the whole of it is drawn in stretches" {
+    let m = a_wide_model(80, 2.0)
+    let with = with_picture()
+    m.images = with.images
+    m.textures = with.textures
+    m.materials = with.materials
+    // the floor is of the first material, and one triangle more of the second: each has a set of its own
+    m.materials[0].base_texture = .Some(model.TextureUse { texture: 0, uv_set: 0 })
+    m.meshes[0].primitives[0].material = .Some(0)
+    let corners = m.meshes[0].verts.len() / model.VERT_FLOATS
+    m.meshes[0].primitives.push(model.Primitive { first_index: 0, index_count: 3, first_vertex: 0, vertex_count: corners, material: .Some(1), bounds: model.Box3 {} })
+    let node = m.nodes[1].clone()
+    let nodes: Vec<model.Node> = []
+    for name in ["whole", "bit.0"] { let one = node.clone() ; one.name = name.clone() ; one.parent = .None ; nodes.push(one) }
+    m.nodes = nodes
+    let p = Painter.new(1)
+    p.prepare([])
+    p.model_in_parts(0, m)
+    // several stretches of the floor, then the one triangle
+    let many = p.mesh_count(.Model(0))
+    assert many > 2
+    for k in 0..many { assert p.sets_of[p.mesh_at(.Model(0), k).to_u64()] == .Some(if k + 1 == many { 1u64 } else { 0 }) }
+    assert p.mesh_count(.Part(0, 0)) == 2
+    for k in 0..2u64 { assert p.sets_of[p.mesh_at(.Part(0, 0), k).to_u64()] == .Some(k) }
+}
 test "pieces of a model that has none are told, with the file's name" {
     let p = Painter.new(0)
     p.prepare([])

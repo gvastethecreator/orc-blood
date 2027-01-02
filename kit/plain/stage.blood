@@ -59,6 +59,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     if G.pools() { painter.caustics = CAUSTIC_WGSL.clone() ; painter.below = BELOW_WGSL.clone() }
     if G.soft_shadows() { painter.soft = SOFT_WGSL.clone() }
     if G.harms() { painter.has_harms() }
+    painter.keeps_whole = G.refracts() || G.harms()
     if G.filters() { painter.has_filters() }
     if G.highlights() { painter.has_heat() }
     if G.depth_of_field() { painter.prepare_with_focus(G.meshes(l)) } else { painter.prepare(G.meshes(l)) }
@@ -458,6 +459,17 @@ fn Stage.stats_json<G: kit.Game>(s: Stage<G>) -> str {
             if n > instances { instances = n }
             triangles += (s.painter.counts[idx].to_u64() / 3) * n.to_u64()
         }
+        // the same model is drawn cut for some things and whole for others: one counts each once
+        let (whole, cut) = (0u32, 0u32)
+        for m in s.painter.models[i] { if s.painter.homes[m.to_u64()].0 != m { let n = s.painter.last_counts.get(m.to_u64()) ?? 0 ; if n > cut { cut = n } } }
+        for m in s.painter.wholes[i] {
+            let n = s.painter.last_counts.get(m.to_u64()) ?? 0
+            if n == 0 || own.contains(m) { continue }
+            if !bufs.contains(MESHES + m * 2) { bufs.push(MESHES + m * 2) }
+            if n > whole { whole = n }
+            triangles += (s.painter.counts[m.to_u64()].to_u64() / 3) * n.to_u64()
+        }
+        if whole + cut > instances { instances = whole + cut }
         if !bufs.is_empty() {
             let name = if i < s.files.len() { s.files[i].clone() } else { "model $i" }
             write_item(mut w, name, bufs.view_of(), instances, triangles)

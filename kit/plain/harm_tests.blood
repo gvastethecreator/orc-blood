@@ -258,6 +258,21 @@ test "thousands of harmed things stay within their rows, and the game goes on" {
     let _ = painted(mut few, q, 640, 360)
     assert few.harm_room.count == MOST_HARMED && few.hint.is_empty()
 }
+test "a harmed copy of a large model has one row, however many stretches the model is cut into" {
+    let p = Painter.new(0)
+    p.has_harms()
+    p.keeps_whole = true
+    p.prepare([])
+    p.model(0, a_wide_model(80, 2.0))
+    let many = p.mesh_count(.Model(0))
+    assert many > 1
+    let q = kit.Picture.new() ; q.camera = from_afar()
+    for _ in 0..1500u32 { q.add(kit.Thing { shape: .Model(0), at: kit.Vec3 {}, harm: kit.Harm { burnt: 0.5 } }) }
+    q.add(kit.Thing { shape: .Model(0), at: kit.Vec3 {} })
+    let _ = painted(mut p, q, 640, 360)
+    assert p.harm_room.count == 1501 && p.hint.is_empty() && p.wrong.is_empty()
+    assert p.last_counts[p.wholes[0][0].to_u64()] == 1500 && p.last_counts[p.mesh_at(.Model(0), 0).to_u64()] == 1
+}
 test "what a model has without pictures is still what its names say, when they all say the same" {
     let m = a_model()
     for i in 0..m.materials.len() { m.materials[i].name = "hide.00$i" }
