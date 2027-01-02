@@ -282,6 +282,7 @@ pub struct Heap {
     pub steps: u64 = 0
     pub pairs: u32 = 0
     links: Vec<HeapLink> = []
+    next_link: u64 = 0
 }
 priv const HEAP_TABLE: u64 = 8192
 
@@ -794,7 +795,18 @@ priv fn Heap.free_again(mut h: Heap, list: [u32], body: u32) -> bool {
 priv fn Heap.drop_body(mut h: Heap, body: u32) {
     if !h.lives(body) { return }
     // A new body may take this number even in the same step.
-    for l in mut h.links { if l.a == body || l.b == body { l.on = false } }
+    // Wake the other end next step, so a game can settle the whole group at once.
+    let kept: u64 = 0
+    for i in 0..h.links.len() {
+        let (a, b) = (h.links[i].a, h.links[i].b)
+        if a == body || b == body {
+            h.disturbed.push(if a == body { b } else { a })
+        } else {
+            if kept != i { h.links[kept] = h.links[i] }
+            kept += 1
+        }
+    }
+    h.links.truncate(kept)
     h.bodies[body] = HeapBody {}
     h.go[body] = HeapGo {}
     h.loose -= 1
@@ -871,7 +883,7 @@ pub fn Heap.awake(h: Heap) -> u32 {
 
 /// 1/60 s.
 pub fn Heap.step(mut h: Heap) {
-    for l in h.links { assert !l.on }
+    assert h.links.is_empty()
     h.step_with(Loose {})
 }
 
@@ -905,7 +917,7 @@ fn Heap.step_with<J: Connections>(mut h: Heap, j: J) {
         // already, and be thrown up again by it
         if blow { for more in 0..4u32 {
             h.solve(false, (k + more) % 2 == 1)
-            j.pull(mut h, false, (k + more) % 2 == 1)
+            j.sweep(mut h, false, (k + more) % 2 == 1)
         } }
     }
     h.bounce()
@@ -972,6 +984,7 @@ priv fn Heap.find<J: Connections>(mut h: Heap, jn: J) {
         h.row[j] = p
     }
     h.mind_leans()
+    jn.stir_all(mut h)
     // what wakes in this step has touches of its own, also with the floor, and may wake others: so look again, three times at most
     for round in 0..4u32 {
         h.touches.clear()
@@ -1285,7 +1298,7 @@ priv fn Heap.warm(mut h: Heap) {
 @inline
 fn Heap.keep(mut h: Heap, b: u32, g: HeapGo) { if g.m > 0.0 { h.go[b].v = g.v ; h.go[b].w = g.w } }
 
-priv fn Heap.solve(mut h: Heap, apart: bool, back: bool) {
+fn Heap.solve(mut h: Heap, apart: bool, back: bool) {
     // a spring of 30 Hz, far beyond what trembles
     let omega = std.f32.TAU * 30.0
     let zeta: f32 = 10.0

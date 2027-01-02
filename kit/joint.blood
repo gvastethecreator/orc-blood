@@ -22,25 +22,30 @@ priv fn Heap.join_at(mut h: Heap, a: u32, b: u32, at: Vec3, axis: Vec3, swing: f
     if !(swing >= 0.0 && swing <= pi && low >= -pi && low <= 0.0 && high >= 0.0 && high <= pi && rubs >= 0.0 && rubs.is_finite()) { return .None }
     let (x, y) = (h.bodies[a], h.bodies[b])
     let (u, v) = (x.turn.back(), y.turn.back())
-    let id = h.links.len()
-    h.links.push(HeapLink { a, b, u, v, axis, swing, low, high, rubs, left: u.apply(at.minus(x.at)), right: v.apply(at.minus(y.at)) })
+    // Very long arms overflow the determinant of the effective mass.
+    if !(at.far_from(y.at) <= 10000.0) || (a != HEAP_WORLD && !(at.far_from(x.at) <= 10000.0)) { return .None }
+    let id = h.next_link
+    h.next_link += 1
+    h.links.push(HeapLink { id, a, b, u, v, axis, swing, low, high, rubs, left: u.apply(at.minus(x.at)), right: v.apply(at.minus(y.at)) })
     h.wake(a)
     h.wake(b)
     .Some(id)
 }
 /// Joint numbers are never given out twice.
 pub fn Heap.cut(mut h: Heap, id: u64) -> bool {
-    if id >= h.links.len() || !h.links[id].on { return false }
-    h.links[id].on = false
-    let (a, b) = (h.links[id].a, h.links[id].b)
-    h.wake(a)
-    h.wake(b)
-    true
+    for i in 0..h.links.len() {
+        if h.links[i].id != id { continue }
+        let l = h.links.remove(i) catch { _ => return false }
+        h.wake(l.a)
+        h.wake(l.b)
+        return true
+    }
+    false
 }
 
 @derive(Copy)
 struct HeapLink {
-    on: bool = true
+    id: u64
     a: u32, b: u32, left: Vec3, right: Vec3
     u: Turn, v: Turn, axis: Vec3
     swing: f32, low: f32, high: f32, rubs: f32
@@ -62,6 +67,7 @@ trait Connections {
     fn start_links(j: Self, mut h: Heap) {}
     fn pull(j: Self, mut h: Heap, bias: bool, back: bool) {}
     fn groups(j: Self, mut h: Heap) {}
+    fn sweep(j: Self, mut h: Heap, bias: bool, back: bool) {}
 }
 struct Loose {}
 impl Connections for Loose {}
@@ -75,7 +81,7 @@ impl Connections for Joined {
             again = false
             for i in 0..h.links.len() {
                 let (a, b) = (h.links[i].a, h.links[i].b)
-                if !h.links[i].on || a == HEAP_WORLD || h.bodies[a].asleep == h.bodies[b].asleep { continue }
+                if a == HEAP_WORLD || h.bodies[a].asleep == h.bodies[b].asleep { continue }
                 h.wake(if h.bodies[a].asleep { a } else { b })
                 again = true
             }
@@ -84,20 +90,20 @@ impl Connections for Joined {
     fn together(j: Self, h: Heap, a: u32, b: u32) -> bool {
         // Pinning a pendulum to the world doesn't let it pass through a wall.
         if a == HEAP_WORLD || b == HEAP_WORLD { return false }
-        for l in h.links { if l.on && ((l.a == a && l.b == b) || (l.b == a && l.a == b)) { return true } }
+        for l in h.links { if (l.a == a && l.b == b) || (l.b == a && l.a == b) { return true } }
         false
     }
     fn groups(j: Self, mut h: Heap) {
         for i in 0..h.links.len() {
             let (a, b) = (h.links[i].a, h.links[i].b)
-            if !h.links[i].on || a == HEAP_WORLD { continue }
+            if a == HEAP_WORLD { continue }
             let (x, y) = (h.root_of(a), h.root_of(b))
             if x < y { h.root[y] = x } else { h.root[x] = y }
         }
     }
     fn start_links(j: Self, mut h: Heap) {
         for i in 0..h.links.len() {
-            if !h.links[i].on || h.bodies[h.links[i].b].asleep { continue }
+            if h.bodies[h.links[i].b].asleep { continue }
             let l = h.links[i]
             let (a, b) = (h.go[l.a], h.go[l.b])
             l.prepare_link(h.bodies[l.a], h.bodies[l.b], a, b)
@@ -112,29 +118,48 @@ impl Connections for Joined {
         }
     }
     fn pull(j: Self, mut h: Heap, bias: bool, back: bool) {
+        if h.links.is_empty() { return }
+        // Near rest, alternate contact and joint pushes until a foot on an edge can hold the weight above it.
+        let quiet = true
+        for g in h.go { if g.v.dot(g.v) > 1.0 || g.w.dot(g.w) > 16.0 { quiet = false ; break } }
+        j.sweep(mut h, bias, back)
+        for round in 0..(if quiet { 7u32 } else if bias { 3u32 } else { 0u32 }) {
+            let reverse = if round % 2 == 0 { !back } else { back }
+            h.solve(bias, reverse)
+            j.sweep(mut h, bias, reverse)
+        }
+    }
+    fn sweep(j: Self, mut h: Heap, bias: bool, back: bool) {
         for k in 0..h.links.len() {
             let i = if back { h.links.len() - 1 - k } else { k }
-            if !h.links[i].on || h.bodies[h.links[i].b].asleep { continue }
-            let l = h.links[i]
-            let (a, b) = (h.go[l.a], h.go[l.b])
-            let drag = HEAP_H * l.rubs
-            l.bend.stop(mut a, mut b, drag, bias)
-            l.across.stop(mut a, mut b, drag, bias)
-            l.roll.stop(mut a, mut b, drag, bias)
-            let speed = b.v.plus(b.w.cross(l.rb)).minus(a.v).minus(a.w.cross(l.ra))
-            // A soft correction before moving, then take out the separating speed.
-            let f = if bias { l.mass.on(speed.plus(l.gap.times(0.36 / HEAP_H))).times(-0.995).minus(l.push.times(0.005)) } else { l.mass.on(speed).times(-1.0) }
-            l.push = l.push.plus(f)
-            a.add(l.ra, f.times(-1.0))
-            b.add(l.rb, f)
-            h.keep(l.a, a)
-            h.keep(l.b, b)
-            h.links[i] = l
+            if h.bodies[h.links[i].b].asleep { continue }
+            let (x, y) = (h.links[i].a, h.links[i].b)
+            let (a, b) = (h.go[x], h.go[y])
+            h.links[i].constrain(mut a, mut b, bias)
+            h.keep(x, a)
+            h.keep(y, b)
         }
     }
 }
 
+@inline
+priv fn HeapLink.constrain(mut l: HeapLink, mut a: HeapGo, mut b: HeapGo, bias: bool) {
+    // Friction falls from the given static torque towards four fifths as the joint slips.
+    let spin = b.w.minus(a.w)
+    let drag = HEAP_H * l.rubs * (0.8 + 0.2 / (1.0 + spin.dot(spin)))
+    l.bend.stop(mut a, mut b, drag, bias)
+    l.across.stop(mut a, mut b, drag, bias)
+    l.roll.stop(mut a, mut b, drag, bias)
+    let speed = b.v.plus(b.w.cross(l.rb)).minus(a.v).minus(a.w.cross(l.ra))
+    // A soft correction before moving, then take out the separating speed.
+    let f = if bias { l.mass.on(speed.plus(l.gap.times(0.55 / HEAP_H))).times(-0.999).minus(l.push.times(0.001)) } else { l.mass.on(speed).times(-1.0) }
+    l.push = l.push.plus(f)
+    a.add(l.ra, f.times(-1.0))
+    b.add(l.rb, f)
+}
+
 /// Change in relative speed at the anchor for a unit push along d.
+@inline
 priv fn HeapLink.response(l: HeapLink, a: HeapGo, b: HeapGo, d: Vec3) -> Vec3 {
     d.times(a.m + b.m).plus(a.i.on(l.ra.cross(d)).cross(l.ra)).plus(b.i.on(l.rb.cross(d)).cross(l.rb))
 }
@@ -163,10 +188,12 @@ priv fn joint_axis(a: HeapGo, b: HeapGo, n: Vec3, low: f32, high: f32, old: Vec3
     let k = n.dot(a.i.on(n).plus(b.i.on(n)))
     JointAxis { n, low, high, push: old.dot(n), k: if k > 0.0 { 1.0 / k } else { 0.0 } }
 }
+@inline
 priv fn JointAxis.impulse(r: JointAxis) -> Vec3 { r.n.times(r.push) }
+@inline
 priv fn JointAxis.stop(mut r: JointAxis, mut a: HeapGo, mut b: HeapGo, drag: f32, bias: bool) {
     // Friction can hold it still up to drag. At a stop the push may be stronger, but only inwards.
-    let rate = if bias { 0.35 / HEAP_H } else { 0.0 }
+    let rate = if bias { 0.45 / HEAP_H } else { 0.0 }
     let lo = if r.low > 0.0 { r.low * rate } else { r.low / HEAP_H }
     let hi = if r.high < 0.0 { r.high * rate } else { r.high / HEAP_H }
     let rest = r.push - b.w.minus(a.w).dot(r.n) * r.k

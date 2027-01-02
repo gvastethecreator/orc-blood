@@ -38,3 +38,163 @@ test "joint: a hinge turns only on its own axis and stops at either end" {
     }
     assert h.cut(id) && !h.cut(id)
 }
+
+// 15 boxes, 79 kg. The same rig and kick on level ground, across a wall and at the top of twelve stairs.
+priv fn joint_fall(scene: u32, seed: u64) -> Heap {
+    let h = heap(15)
+    let r = dice(seed, "joint fall")
+    if scene == 1 { let _ = h.add(vec3(0.0, 0.475, 0.55), Turn {}, vec3(5.0, 0.95, 0.18), 1000.0) }
+    if scene == 2 {
+        let _ = h.add(vec3(0.0, 1.2, -1.45), Turn {}, vec3(4.2, 2.4, 3.0), 1000.0)
+        for i in 0..12u32 {
+            let y = 1.2 * (12 - i).to_f32() / 13.0
+            let _ = h.add(vec3(0.0, y, 0.2 + 0.3 * i.to_f32()), Turn {}, vec3(3.0, 2.0 * y, 0.3), 1000.0)
+        }
+    }
+    let base = UP.times(if scene == 2 { 2.42 } else { 0.02 })
+    let hip = joint_box(mut h, base.plus(UP.times(0.91)), vec3(0.32, 0.18, 0.2), 14.0)
+    let chest = joint_box(mut h, base.plus(UP.times(1.26)), vec3(0.34, 0.50, 0.21), 21.0)
+    let head = joint_box(mut h, base.plus(UP.times(1.66)), vec3(0.19, 0.26, 0.21), 6.0)
+    assert h.ball(hip, chest, base.plus(UP), BallJoint { swing: 0.65, twist: 0.45, rubs: 4.0 }) is .Some(_)
+    assert h.ball(chest, head, base.plus(UP.times(1.52)), BallJoint { swing: 0.7, twist: 0.8, rubs: 1.5 }) is .Some(_)
+    for side in [-1.0f32, 1.0f32] {
+        let arm = base.plus(RIGHT.times(side * 0.25))
+        let upper = joint_box(mut h, arm.plus(UP.times(1.29)), vec3(0.115, 0.30, 0.12), 3.0)
+        let lower = joint_box(mut h, arm.plus(UP.times(0.99)), vec3(0.10, 0.27, 0.1), 2.0)
+        let hand = joint_box(mut h, arm.plus(UP.times(0.77)), vec3(0.09, 0.14, 0.1), 1.0)
+        assert h.ball(chest, upper, arm.plus(UP.times(1.45)), BallJoint { swing: 1.8, twist: 1.0, rubs: 0.8 }) is .Some(_)
+        assert h.hinge(upper, lower, arm.plus(UP.times(1.13)), RIGHT, HingeJoint { from: -2.3, to: 0.0, rubs: 0.5 }) is .Some(_)
+        assert h.ball(lower, hand, arm.plus(UP.times(0.85)), BallJoint { swing: 0.7, twist: 0.6, rubs: 0.25 }) is .Some(_)
+        let leg = base.plus(RIGHT.times(side * 0.095))
+        let thigh = joint_box(mut h, leg.plus(UP.times(0.64)), vec3(0.15, 0.38, 0.16), 7.0)
+        let shin = joint_box(mut h, leg.plus(UP.times(0.27)), vec3(0.12, 0.33, 0.13), 4.0)
+        let foot = joint_box(mut h, leg.plus(vec3(0.0, 0.05, 0.06)), vec3(0.12, 0.10, 0.24), 2.0)
+        assert h.ball(hip, thigh, leg.plus(UP.times(0.83)), BallJoint { swing: 1.3, twist: 0.55, rubs: 1.8 }) is .Some(_)
+        assert h.hinge(thigh, shin, leg.plus(UP.times(0.44)), RIGHT, HingeJoint { from: 0.0, to: 2.3, rubs: 1.0 }) is .Some(_)
+        assert h.hinge(shin, foot, leg.plus(UP.times(0.1)), RIGHT, HingeJoint { from: -0.4, to: 0.55, rubs: 0.5 }) is .Some(_)
+    }
+    let strike = h.bodies[chest].at.plus(RIGHT.times(r.range_f32(-0.08, 0.08)))
+    h.push(chest, strike, vec3(r.range_f32(-40.0, 40.0), r.range_f32(5.0, 45.0), r.range_f32(140.0, 230.0)))
+    h
+}
+
+priv fn joint_errors(h: Heap) -> (f32, f32) {
+    let (gap, excess) = (0.0f32, 0.0f32)
+    for l in h.links {
+        let (x, y) = (h.bodies[l.a], h.bodies[l.b])
+        gap = gap.max(x.at.plus(x.turn.apply(l.left)).far_from(y.at.plus(y.turn.apply(l.right))))
+        let r = l.v.then(y.turn).then(l.u.then(x.turn).back())
+        let d = r.apply(l.axis)
+        let swing = std.f32.atan2(l.axis.cross(d).length(), l.axis.dot(d))
+        let z = vec3(r.x, r.y, r.z).dot(l.axis)
+        let twist = 2.0 * std.f32.atan2(if r.w < 0.0 { -z } else { z }, r.w.abs())
+        excess = excess.max(swing - l.swing).max(twist - l.high).max(l.low - twist)
+    }
+    (gap * 1000.0, excess * 360.0 / std.f32.TAU)
+}
+
+test "joint: 100 falls on level ground" { measure_falls(0) }
+test "joint: 100 falls over a wall" { measure_falls(1) }
+test "joint: 100 falls down stairs" { measure_falls(2) }
+priv fn measure_falls(scene: u32) {
+    let early: u32 = 0
+    for seed in 0..100u64 {
+        let h = joint_fall(scene, seed)
+        let (peak, when, after) = (0.0f32, 0u32, 0.0f32)
+        let steps: u32 = 0
+        while steps < 1200 && h.awake() > 0 {
+            h.step_joined()
+            steps += 1
+            let (gap, degrees) = joint_errors(h)
+            if gap > peak { peak = gap ; when = steps }
+            if steps == when + 10 { after = gap }
+            assert gap <= 60.0 && degrees <= 35.0
+        }
+        if steps <= 600 { early += 1 }
+        assert h.awake() == 0
+        let (gap, degrees) = joint_errors(h)
+        assert gap < 1.0 && degrees < 2.0
+        assert (if steps >= when + 10 { after } else { gap }) < 5.0
+        let before = joint_sum(h)
+        for _ in 0..60u32 { h.step_joined() }
+        assert joint_sum(h) == before
+    }
+    assert early >= 98
+}
+priv fn joint_sum(h: Heap) -> u64 {
+    let s: u64 = 17
+    for p in h.parts { for x in [p.mid.x, p.mid.y, p.mid.z, p.way.x, p.way.y, p.way.z, p.way.w] { s = std.rand.splitmix_mix(s ^ x.to_bits().to_u64()) } }
+    s
+}
+
+test "joint: a chain from two to two hundred kilograms sleeps and wakes as one" {
+    let h = heap(10)
+    for i in 0..10u32 {
+        let x = 0.2 * i.to_f32()
+        let b = joint_box(mut h, vec3(x, 1.0, 0.0), vec3(0.19, 0.12, 0.12), if i == 0 { 2.0 } else if i == 9 { 200.0 } else { 10.0 })
+        if i > 0 { assert h.ball(b - 1, b, vec3(x - 0.1, 1.0, 0.0), BallJoint { swing: 1.0, twist: 0.5, rubs: 1.0 }) is .Some(_) }
+    }
+    h.push(1, UP, vec3(0.0, 1.0, 4.0))
+    let steps: u32 = 0
+    while h.awake() > 0 && steps < 1200 { h.step_joined() ; steps += 1 }
+    assert h.awake() == 0
+    let end = h.bodies[10].at
+    h.push(10, end, UP.times(200.0))
+    h.step_joined()
+    assert h.awake() == 10
+}
+test "joint: a push travels to the other body without gaining energy" {
+    let h = heap(2)
+    h.falls = 0.0
+    let a = joint_box(mut h, UP, vec3(0.2, 0.2, 0.2), 2.0)
+    let b = joint_box(mut h, vec3(0.2, 1.0, 0.0), vec3(0.2, 0.2, 0.2), 2.0)
+    let .Some(id) = h.ball(a, b, vec3(0.1, 1.0, 0.0), BallJoint { swing: 0.8, twist: 0.3, rubs: 0.4 }) else { assert false ; return }
+    h.push(a, UP, vec3(4.0, 2.0, 0.0))
+    let energy = h.energy()
+    let worst: f64 = 0.0
+    for k in 0..600u32 {
+        h.step_joined()
+        if k == 0 { assert h.go[b].v.x > 0.5 }
+        let next = h.energy()
+        worst = worst.max(next - energy)
+        energy = next
+    }
+    assert worst == 0.0
+    assert h.cut(id)
+}
+
+test "joint: a lost support wakes the hanging end, and old joints stay gone" {
+    for settle in [false, true] {
+        let h = heap(2)
+        let size = vec3(0.2, 0.2, 0.2)
+        let a = joint_box(mut h, UP.times(3.0), size, 1.0)
+        let b = joint_box(mut h, UP.times(2.0), size, 1.0)
+        let pin = HingeJoint { from: 0.0, to: 0.0, rubs: 0.0 }
+        assert h.hinge(HEAP_WORLD, a, RIGHT.times(1.0e30), RIGHT, pin) is .None
+        assert h.hinge(HEAP_WORLD, a, UP.times(3.0), RIGHT, pin) is .Some(_)
+        let ball = BallJoint { swing: 1.0, twist: 0.5, rubs: 0.1 }
+        for i in 0..100u64 {
+            let .Some(id) = h.ball(a, b, UP.times(2.5), ball) else { assert false ; return }
+            assert h.cut(id)
+        }
+        assert h.ball(a, b, UP.times(2.5), ball) is .Some(_)
+        assert !h.cut(1) && h.links.len() == 2
+        for _ in 0..60u32 { h.step_joined() }
+        assert h.awake() == 0 && h.bodies[b].at.is_finite()
+        if settle { h.settle(a) } else { h.take(0) }
+        h.step_joined()
+        assert h.bodies[b].at.y < 2.0 && h.awake() == 1
+    }
+}
+
+test "joint: repeat each fall from its seed" {
+    for scene in 0..3u32 {
+        let h = joint_fall(scene, scene.to_u64())
+        let twin = joint_fall(scene, scene.to_u64())
+        for i in 0..600u32 {
+            h.step_joined()
+            twin.step_joined()
+            assert joint_sum(h) == joint_sum(twin)
+        }
+    }
+}
