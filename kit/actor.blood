@@ -55,6 +55,8 @@ pub struct Actor {
     /// How warm it looks in thermal vision, from 0 (cold) to 1 (hottest).
     pub heat: f32 = 0.0
     pub casts: bool = true
+    /// It gives way where it stands in front of Picture.see, as a thing with `opens` does. A thin veil of it stays, and its whole shadow.
+    pub opens: bool = false
     /// Whether what glows on it lights what is near it. false: it still glows, and takes none of the picture's lamps.
     pub lights: bool = true
     priv file: str

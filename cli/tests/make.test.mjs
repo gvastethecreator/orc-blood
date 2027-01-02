@@ -9,11 +9,11 @@ import { measure, readGlb } from '../lib/glb.mjs';
 import { jpeg } from '../lib/jpeg.mjs';
 import { beyond, isOurs, lay, mendOf, structOf } from '../lib/make.mjs';
 import { packed } from '../lib/pack.mjs';
-import { systemClang } from '../lib/tools.mjs';
+import { judgeClang } from '../lib/tools.mjs';
 import { game, says } from './kit.mjs';
 
 const GUIDE = fs.readFileSync(path.join(import.meta.dirname, '../../docs/models.md'), 'utf8'), shown = (kind) => new RegExp(`\`\`\`${kind}\n([^]*?)\`\`\``).exec(GUIDE)[1];
-const skip = systemClang() < 16 && 'no clang 16 here';
+const clang = judgeClang(), skip = !clang.ok && `needs ${clang.need}`;
 const shape = (name, body, more = '') => `namespace models
 @derive(Copy)
 pub struct ${name} {}

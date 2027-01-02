@@ -95,6 +95,31 @@ test('every name that the guides use is there in the engine', () => {
   assert.deepEqual(missing(read('docs/first-page.md'), below), []);
 });
 
+/// Rows of one table that begin with the same cell, and headings that stand twice under the same one. Git puts both forms of a line in when two
+/// changes meet, without a conflict, and then the older one says something else than the newer.
+function twice(text) {
+  const seen = new Set(), found = [], above = [];
+  let table = 0, before = false;
+  const once = (key, name) => { if (seen.has(key)) found.push(name); seen.add(key); };
+  for (const line of text.replace(/^```[\s\S]*?^```/gm, '').split('\n')) {
+    const row = /^\|((?:\\.|[^|\\])*)\|/.exec(line)?.[1].trim(), head = /^(#+) (.+)/.exec(line);
+    if (row !== undefined && !before) table += 1;
+    before = row !== undefined;
+    if (row && !/^[-:]+$/.test(row)) once(`${table} ${row}`, row);
+    if (head) { above.length = head[1].length - 1; above.push(head[2]); once(above.join('\n'), head[2]); }
+  }
+  return found;
+}
+
+test('no row of a table and no heading stands twice in a guide', () => {
+  const guides = ['docs', 'skills/orc-blood', 'skills/orc-blood/references'].flatMap((dir) => fs.readdirSync(path.join(REPO, dir)).filter((f) => f.endsWith('.md')).map((f) => `${dir}/${f}`));
+  for (const f of ['README.md', 'kit/README.md', 'figure/README.md', 'cli/README.md', 'cli/CONTRACT.md', ...guides]) assert.deepEqual(twice(read(f)), [], f);
+  assert.deepEqual(twice('| a | 1 |\n|---|---|\n| `x` | old |\n| y | 2 |\n| `x` | new |\n'), ['`x`']);
+  assert.deepEqual(twice('## A\n### How\n## B\n### How\n### How\n'), ['How']);
+  // another table, an empty first cell, and what stands in code
+  assert.deepEqual(twice('| x | 1 |\n\n| x | 1 |\n|  | 2 |\n|  | 3 |\n```sh\n# a\n# a\n```\n'), []);
+});
+
 test('a name that isn\'t there is found, one that is there isn\'t', () => {
   const says = (text) => missing(text, engine, true);
   assert.deepEqual(says('`p.aspect` and `p.no_such_reach = 14.0`'), ['p.aspect', 'p.no_such_reach']);

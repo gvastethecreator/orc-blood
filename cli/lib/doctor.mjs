@@ -8,8 +8,8 @@ import { LESS, chosen, inShort, limitOf, linked, look, shares, size, tidy } from
 import { inLine } from './line.mjs';
 import { options, stopped, tell } from './say.mjs';
 import { engine, inWords } from './version.mjs';
-import { removeFile } from './move.mjs';
-import { BLOOD, ENGINES, ENGINE_SYSTEMS, HOME, PARTS, SYSTEMS, bringAll, bringEngines, enginePins, installs, llvmTogether, pins, runBlood, systemClang, systemGit, systemName, wrong, wrongEngine, NO_GIT, bringsGit } from './tools.mjs';
+import { WINDOWS, removeFile } from './move.mjs';
+import { BLOOD, ENGINES, ENGINE_SYSTEMS, HOME, PARTS, SYSTEMS, bringAll, bringEngines, enginePins, installs, judgeClang, llvmTogether, pins, runBlood, systemGit, systemName, wrong, wrongEngine, NO_GIT, bringsGit } from './tools.mjs';
 
 export const help = `orc doctor [--install [--again]] [--engines] [--clean] [--json]
   What is missing on this computer. --install brings everything that orc can bring by itself, and anew what is damaged:
@@ -140,7 +140,9 @@ export async function doctor(argv) {
     cache = { bytes: now.bytes, ...(shares() && { most: true }), limit: Number.isFinite(limit) ? limit : null, folders: now.stores.length, others: now.others, ...(done && { removed: done.removed }), goes: goes.map(({ folder, bytes, gone }) => ({ folder, bytes, gone })) };
     add('cache', true, `Blood keeps ${size(now.bytes)}${most} for ${now.stores.length} folders${goes.length ? `. orc doctor --clean would remove ${size(off)} of ${goes.length} folders, ${goes.filter((s) => s.gone).length} of them deleted ones` : ''}${now.others ? `. ${now.others} more without a note that orc made them are not counted and never touched` : ''}${linked() ? '. The way to it leads through a link, so orc leaves it alone' : ''}${shares() ? `. ${LESS}` : ''}`);
   } catch (e) { add('cache', false, e.message, e.fix ?? `Look whether ${HOME} may be written to.`); }
-  const clang = systemClang(), uses = "orc make, orc move and a game's own unit tests";
-  add('clang', clang >= 16, clang >= 16 ? `clang ${clang} of this computer, for ${uses}` : `${clang ? `clang ${clang} of this computer is older than 16` : 'this computer has none'}. Only ${uses} need it: ${installs('clang')}`, '', false);
+  const clang = judgeClang(), uses = "orc make, orc move and a game's own unit tests";
+  const dropped = Object.entries(process.env).some(([k, v]) => (WINDOWS ? k.toUpperCase() : k) === 'BLOOD_CC' && v)
+    ? '. BLOOD_CC is set in this shell, and orc drops it; put the clang you want first on PATH' : '';
+  add('clang', clang.ok, `${clang.ok ? `${clang.found} of this computer, for ${uses}` : `${clang.found ? `${clang.found} of this computer is older than ${clang.floor} (needs ${clang.need})` : `this computer has no ${clang.need}`}. Only ${uses} need it: ${installs('clang')}`}${dropped}`, '', false);
   return answer();
 }

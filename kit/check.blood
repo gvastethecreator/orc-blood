@@ -257,6 +257,21 @@ fn Picture.mend_rings(mut p: Picture) -> str {
     if p.rings.len() > 64 { complain(mut why, "The picture has ${p.rings.len()} rings on the water, and only the first 64 are painted. Keep all of them in one kit.ripples().") ; p.rings.truncate(64) }
     why
 }
+priv fn odd_net(n: MeadowNet) -> str {
+    if !n.wrong.is_empty() { return n.wrong.clone() }
+    // all else nobody can change from outside (meadow.blood)
+    if n.wide < 2 || n.deep < 2 { "was never laid out. Put in what kit.meadow made, with p.meadow(..)" } else { "" }
+}
+fn Picture.mend_meadows(mut p: Picture) -> str {
+    let why = ""
+    for i in 0..p.meadows.len() {
+        let odd = odd_net(p.meadows[i])
+        if !odd.is_empty() { complain(mut why, "Meadow $i $odd.") }
+    }
+    p.meadows.retain { n => odd_net(n).is_empty() }
+    if p.meadows.len() > 4 { complain(mut why, "The picture has ${p.meadows.len()} meadows, and only the first four are painted. Paint those near the camera.") ; p.meadows.truncate(4) }
+    why
+}
 fn Picture.mend_limbs(mut p: Picture) -> str {
     let why = ""
     for l in p.limbs {

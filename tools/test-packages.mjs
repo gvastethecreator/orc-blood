@@ -5,12 +5,13 @@
 import path from 'node:path';
 import { inLine } from '../cli/lib/line.mjs';
 import { bringPackages } from '../cli/lib/project.mjs';
-import { runBlood, systemClang } from '../cli/lib/tools.mjs';
+import { judgeClang, runBlood } from '../cli/lib/tools.mjs';
 import { fromBlood, slowest, withoutSlowest } from './slow-tests.mjs';
 
 const root = path.join(import.meta.dirname, '..');
 const stop = (what, fix) => { console.error(`test-packages: ${what}. ${fix}`); process.exit(2); };
-if (systemClang() < 16) stop('this computer has no clang 16 or newer', 'Install it; `orc doctor` names the command for this computer');
+const clang = judgeClang();
+if (!clang.ok) stop(clang.found ? `${clang.found} is older than ${clang.floor} (needs ${clang.need})` : `this computer has no ${clang.need}`, 'Install it; `orc doctor` names the command for this computer');
 try {
   const code = await inLine(root, 'test-packages', async () => {
     await bringPackages(root);

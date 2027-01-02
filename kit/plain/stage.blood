@@ -39,9 +39,11 @@ priv fn Stage.scan_first<G: kit.Game>(mut s: Stage<G>) {
     if G.wall_mirrors() && !first.mirrors.is_empty() { s.painter.prepare_walls() }
     if G.decals() && !first.decals.is_empty() && !s.painter.decal_room { s.painter.prepare_decals() }
     if G.pools() { if first.sea is .Some(w) { if w.surf > 0.0 && !s.painter.surf_room { s.painter.prepare_surf() } } }
+    if G.meadows() && !first.meadows.is_empty() && !s.painter.meadow_room.ready { s.painter.prepare_meadows() }
     if G.pools() && !first.pools.is_empty() && !s.painter.pool_room { s.painter.prepare_pools() }
     if G.highlights() && (first.things.any { t => t.highlight.is_some() }) { s.painter.prepare_marks() }
     if G.highlights() && !G.figures().is_empty() && marked_actors(first) { s.cast[0].prepare_highlights(mut s.painter) }
+    if !G.figures().is_empty() { s.cast[0].ready_to_open(first, mut s.painter) }
     if first.pictured { for t in first.things { if look_of(t) == t.stuff.code() { s.painter.needs(t.stuff) } } }
 }
 
@@ -59,6 +61,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     if G.pools() { painter.caustics = CAUSTIC_WGSL.clone() ; painter.below = BELOW_WGSL.clone() }
     if G.soft_shadows() { painter.soft = SOFT_WGSL.clone() }
     if G.harms() { painter.has_harms() }
+    painter.keeps_whole = G.refracts() || G.harms()
     if G.filters() { painter.has_filters() }
     if G.highlights() { painter.has_heat() }
     if G.ripples() { painter.has_ripples() }
@@ -459,6 +462,17 @@ fn Stage.stats_json<G: kit.Game>(s: Stage<G>) -> str {
             if n > instances { instances = n }
             triangles += (s.painter.counts[idx].to_u64() / 3) * n.to_u64()
         }
+        // the same model is drawn cut for some things and whole for others: one counts each once
+        let (whole, cut) = (0u32, 0u32)
+        for m in s.painter.models[i] { if s.painter.homes[m.to_u64()].0 != m { let n = s.painter.last_counts.get(m.to_u64()) ?? 0 ; if n > cut { cut = n } } }
+        for m in s.painter.wholes[i] {
+            let n = s.painter.last_counts.get(m.to_u64()) ?? 0
+            if n == 0 || own.contains(m) { continue }
+            if !bufs.contains(MESHES + m * 2) { bufs.push(MESHES + m * 2) }
+            if n > whole { whole = n }
+            triangles += (s.painter.counts[m.to_u64()].to_u64() / 3) * n.to_u64()
+        }
+        if whole + cut > instances { instances = whole + cut }
         if !bufs.is_empty() {
             let name = if i < s.files.len() { s.files[i].clone() } else { "model $i" }
             write_item(mut w, name, bufs.view_of(), instances, triangles)
@@ -468,6 +482,10 @@ fn Stage.stats_json<G: kit.Game>(s: Stage<G>) -> str {
         for f in s.cast[0].drawn_items() {
             write_item(mut w, f.file, [f.buffer], f.instances, f.triangles)
         }
+    }
+    if G.meadows() {
+        let (plots, triangles) = s.painter.grass_count()
+        if plots > 0 { write_item(mut w, "grass", [PLOTS], plots, triangles) }
     }
     w.end_array()
     if !s.painter.hint.is_empty() { w.field_str("hint", s.painter.hint) }

@@ -294,7 +294,7 @@ fn sun_looks(s: Surface) -> i32 { return select(i32(sun.maps.y), min(4, i32(sun.
 fn hidden(p: Point) -> bool {
   if (frame.wet.z > 2.5) { return dot(frame.see.xyz, p.place) + frame.see.w < 0.004; }
   if (frame.wet.z > 1.5) { return p.place.y < frame.wet.x + 0.004; }
-  return (p.kind.w & 2u) != 0u && opens_here(p.place, p.at.xy);
+  return (p.kind.w & 2u) != 0u && opens_here(p.place, p.at.xy, p.kind.x == SKIN);
 }
 
 fn light_at(p: Point) -> vec4f {

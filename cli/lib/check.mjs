@@ -20,7 +20,7 @@ import { noLink, options, stopped } from './say.mjs';
 import { emptiness } from './see.mjs';
 import { heardOf } from './sound.mjs';
 import { Stage } from './stage.mjs';
-import { BLOOD, runBlood, systemClang } from './tools.mjs';
+import { BLOOD, judgeClang, runBlood } from './tools.mjs';
 import { VERSION, changesSince, engine as thisEngine, named as versionOf, newer, stands } from './version.mjs';
 import { weighModels, weightHints } from './weight.mjs';
 
@@ -377,11 +377,11 @@ export async function judge(game, quick, onlyTests = false, { anew = false, save
   if (quick) return answer(rest('left out by --quick'));
   if (types.length) return answer(rest('the game doesn\'t build yet'));
   // The unit tests run without the browser's module.
-  const clang = systemClang() >= 16, tests = filesIn(path.join(game, 'game')).filter((f) => f.endsWith('.blood') && /^\s*test\s+"/m.test(fs.readFileSync(path.join(game, 'game', f), 'utf8')));
+  const clang = judgeClang(), tests = filesIn(path.join(game, 'game')).filter((f) => f.endsWith('.blood') && /^\s*test\s+"/m.test(fs.readFileSync(path.join(game, 'game', f), 'utf8')));
   const tested = (unit) => { problems.push(...unit); add('unit tests', unit, tests.map((f) => `game/${f}`).join(', ')); };
   if (onlyTests) {
     if (!tests.length) throw stopped('the game has no unit tests', 'Write one: test "NAME" { ... } in a file in game/. A unit test needs no picture and no browser.');
-    if (!clang) throw stopped('the game\'s unit tests need clang 16 or newer, and this computer has none', 'Install clang. Everything else works without it: orc check');
+    if (!clang.ok) throw stopped(`the game's unit tests need ${clang.need}, and ${clang.found ? `this computer has ${clang.found}` : 'this computer has none'}`, 'Install clang. Everything else works without it: orc check');
     tested(await unitTests(game));
     return answer([`files, shaders, sounds and ${p.good.length} kept plays: left out by --tests`, ...never]);
   }
@@ -416,7 +416,7 @@ export async function judge(game, quick, onlyTests = false, { anew = false, save
   const [ran, seen, unit] = await Promise.all([
     ranPromise,
     pictures(game, made.bytes, { checkpoints: plansPromise, scenes: about.scenes ?? [], saveShots, compareShots, threshold, openStage }).catch((e) => { if (e.name !== 'Stopped') throw e; return { stop: e }; }),
-    clang && tests.length ? unitTests(game) : null,
+    clang.ok && tests.length ? unitTests(game) : null,
   ]);
   if (seen.stop) {
     notes.push(`shaders and files: ${seen.stop.message}. ${seen.stop.fix}`);
@@ -452,7 +452,7 @@ export async function judge(game, quick, onlyTests = false, { anew = false, save
       }
     }
   }
-  if (unit) tested(unit); else notes.push(tests.length ? 'the game\'s unit tests: this computer has no clang 16 or newer' : 'unit tests: the game has none');
+  if (unit) tested(unit); else notes.push(tests.length ? `the game's unit tests: ${clang.found ? `${clang.found} is older than ${clang.floor} (needs ${clang.need})` : `this computer has no ${clang.need}`}` : 'unit tests: the game has none');
   // The same mistake shows in every play: say it once.
   const told = new Set(problems.map((x) => `${x.where} ${x.what}`));
   // What the plays asked of people has to stand on their cards, or a real voice has nothing to go by. A game without any card has none on purpose.

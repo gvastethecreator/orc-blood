@@ -111,10 +111,14 @@ fn threads(at: vec3f, layers: i32) -> f32 {
 fn with_nebula(sky: vec3f, way: vec3f, much: f32) -> vec3f {
   // it lies in a part of the sky and leaves the rest dark, or nothing would stand out before it
   let where_ = smoothstep(0.40, 0.68, billows(way * 1.15 + 50.0, 2));
+  // all that follows would be times nothing
+  if (where_ <= 0.0) { return sky * 0.6; }
   // bent only a little: more of it smears everything into streaks
   let bend = vec3f(billows(way * 2.3 + 3.0, 3), billows(way * 2.3 + 11.0, 3), billows(way * 2.3 + 23.0, 3)) - 0.5;
   let at = way * 3.0 + bend * 1.0;
   let gas = billows(at, 7);
+  // no cloud and no thread either, both begin above this
+  if (gas <= 0.40) { return sky * 0.6; }
   let veil = billows(way * 5.2 - bend * 0.8 + 31.0, 6);
   let cloud = pow(smoothstep(0.44, 0.84, gas), 1.7);
   let thread = threads(at * 2.1 + 13.0, 6) * smoothstep(0.40, 0.66, gas);

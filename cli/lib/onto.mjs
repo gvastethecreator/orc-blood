@@ -12,7 +12,7 @@ import { options, stopped, tell } from './say.mjs';
 import { MAX_GLB_BYTES, MOVE_GENERATOR, applyMoves, encodeRest, readSkeleton } from './skeleton.mjs';
 import { pointsList, pointsPicture } from './points.mjs';
 import { decodeStill, dressed, encodeSkin, inOrder, misplaced, putUp, standing } from './still.mjs';
-import { BLOOD, clangHints, installs, runBlood, systemClang } from './tools.mjs';
+import { BLOOD, clangHints, installs, judgeClang, runBlood } from './tools.mjs';
 
 export const help = `orc move NAME --onto FILE.glb [--json]
   Puts the movements from models/NAME.blood onto FILE.glb and writes assets/NAME.glb. If the file has no skeleton, it gets one
@@ -145,7 +145,8 @@ export async function moveOnto(argv) {
   if (!named.onto) throw stopped('it needs --onto FILE.glb', `For example: orc move ${name} --onto raw/${name}.glb`);
   if (!/^[a-z][a-z0-9_]*$/.test(name) || /__|_$/.test(name)) throw stopped(`${name} is no name for a figure`, 'Small letters, digits and _, as in guard_man. Without .blood.');
   if (there.includes('package')) throw stopped('models/package.blood can\'t be there', 'orc move writes that file itself. A figure needs another name.', 'models/package.blood');
-  if (systemClang() < 16) throw stopped('moving a model needs clang 16 or newer, and this computer has none', `Install it: ${installs('clang')}`, 'clang');
+  const clang = judgeClang();
+  if (!clang.ok) throw stopped(`moving a model needs ${clang.need}, and ${clang.found ? `this computer has ${clang.found}` : 'this computer has none'}`, `Install it: ${installs('clang')}`, 'clang');
 
   const target = path.join(game, 'assets', `${name}.glb`);
   if (!there.includes(name)) return unwritten(game, name, named.onto, target, there);

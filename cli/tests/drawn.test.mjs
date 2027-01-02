@@ -7,10 +7,10 @@ import zlib from 'node:zlib';
 import { flatten, measure, readGlb } from '../lib/glb.mjs';
 import { SHEETS, isDrawn, mendOf } from '../lib/make.mjs';
 import { dotsOf } from '../lib/png.mjs';
-import { systemClang } from '../lib/tools.mjs';
+import { judgeClang } from '../lib/tools.mjs';
 import { game, says } from './kit.mjs';
 
-const GUIDE = fs.readFileSync(path.join(import.meta.dirname, '../../docs/models.md'), 'utf8'), ORC = /```blood drawn\n([^]*?)```/.exec(GUIDE)[1], skip = systemClang() < 16 && 'no clang 16 here';
+const GUIDE = fs.readFileSync(path.join(import.meta.dirname, '../../docs/models.md'), 'utf8'), ORC = /```blood drawn\n([^]*?)```/.exec(GUIDE)[1], clang = judgeClang(), skip = !clang.ok && `needs ${clang.need}`;
 const TABLE = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
 const chunk = (name, body) => { const b = Buffer.concat([Buffer.from(name, 'latin1'), body]), size = Buffer.alloc(4), sum = Buffer.alloc(4); size.writeUInt32BE(body.length); let c = 0xffffffff; for (const x of b) c = TABLE[(c ^ x) & 255] ^ (c >>> 8); sum.writeUInt32BE((c ^ 0xffffffff) >>> 0); return Buffer.concat([size, b, sum]); };
 /** A PNG whose rows go through the filters 0 to 4 in turn. `n`: 3 channels or 4. */

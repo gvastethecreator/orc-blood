@@ -16,7 +16,6 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `turn_to_eye.blood` | The turn that shows a thing's front to the camera | `kit.turn_to_eye(at, p.camera)` for a tree, `kit.turn_to_eye(at, p.camera, false)` for a name plate seen from above. Only for drawing. For a flat thing, `casts: false`. |
 | `solid.blood`, `apart.blood` | Ball, block, cylinder and capsule, turned any way, and ramps; touching, distance, rays, and balls that fly | `coin.touches(hero.body())`, `kit.ray(eye, way).first(level, 50.0)`, `ray.first_where(level, 50.0, { (k, s) => s.surface.tag != 2 })`, `ray.all(level, 80.0)`, `ray.all_spans(level, 80.0)`, `ray.at_height(0.0)`, `ray.at_plane(point, normal)`, `kit.ray(shot, way).first_ball(0.1, level, 0.5)`, `ray.all_balls(0.1, level, 0.5)` |
 | `pose.blood` | Place and turn of a group, with no size | `kit.pose(at, turn)`, `here.point(local)`, `here.unpoint(world)`, `here.child(part)`, `a.mix(b, k)`. Write the parts once around their own middle and put the group wherever you want. |
-| `solid.blood`, `apart.blood` | Ball, block, cylinder and capsule, turned any way, and ramps; touching, distance, rays, and balls that fly | `coin.touches(hero.body())`, `kit.ray(eye, way).first(level, 50.0)`, `ray.all(level, 80.0)`, `ray.all_spans(level, 80.0)`, `ray.at_height(0.0)`, `ray.at_plane(point, normal)`, `kit.ray(shot, way).first_ball(0.1, level, 0.5)`, `ray.all_balls(0.1, level, 0.5)` |
 | `overlaps.blood` | All solids that a ball touches, and how far | `for o in kit.overlaps(bomb.at, 5.0, g.crates) { let much = 1.0 - (o.far / 5.0).clamp(0.0, 1.0) ; g.hurt(o.which, much * 80.0) }`. One pass through the list, for a bang or a few magnets. Walls don't shield: cast a `kit.ray` to `o.at`. |
 | `dungeon.blood` | Connected rooms, doors, corridors and spawn points from a seed | `let d = kit.dungeon(seed, kit.Plan {})`, `d.solids()`, `d.rooms[d.start].middle` |
 | `tile_fit.blood` | Which piece of a path fits its neighbours | `kit.tile_fit(ahead, right, back, left)`, `kit.TileForm`, `kit.TileFit`. Six models, one line. |
@@ -64,6 +63,7 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `trail.blood` | Footprints and wheel tracks | `kit.Trail`, `kit.trail(64, 720)`, `tracks.coat(tag, steps)`, `tracks.stamp(at, way, tag, left)`, `tracks.step()`, `tracks.marks()`, `tracks.seen_by(eyes, at, yaw, level)` |
 | `spacing.blood` | Places at even distances along the way | `kit.spacing(0.5)`, `g.dust.step(g.cart.at)`, `g.dust.jump_to(at)`. Shortening `every` keeps the distance left over without repeating marks. |
 | `mesh.blood` | Box, ball, cylinder, plane, and own shapes, as triangles | `m.quad(a, b, c, d)` |
+| `meadow.blood` | Grass that covers ground, lies down where somebody goes, and can be mown or burnt | `kit.meadow(corner, 60.0, 40.0, turf)`, `g.grass.press(g.hero.at, 0.5, g.hero.steer.velocity)`, `g.grass.step()`, `p.meadow(g.grass)`: see "Grass that lies down" |
 | `leaves.blood` | Hedges, bushes, treetops, ivy and grass out of real leaves | `kit.leaves_on(body, kit.Leaf { long: 0.2, many: 60.0 }, 7)` |
 | `season.blood` | Leaves that come down from trees, and those that lie under them | `p.leaves_fall(..)`, `p.leaves_lie(..)`, `kit.falling(g.season)` |
 | `wind.blood` | Wind in gusts, for plants and for their sound | `p.wind = kit.Wind { strong: 0.6 }`, `p.wind.at(ears, p.time)` |
@@ -91,7 +91,6 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `mix_scene.blood` | Fade the four mix channels together | `kit.mix_fade(CALM)`, `g.mix.go(FIGHT, 45)`, `g.mix.step(mut s)` |
 | `heard.blood` | Sound through a wall or a partly open door | `kit.heard(ear, at, walls, open).from(kit.How { loud: 0.6 })` |
 | `color.blood`, `dice.blood` | Colours, chance with a name | `kit.rgb(0xFFC928)`, `kit.hsv(0.0, 1.0, 1.0)`, `c.hsv()`, `c.shifted(0.5)`. A coat: `let coat = kit.rgb(0xC03028)`, `coat.shifted(0.5)` another team, `coat.shifted(0.0, 0.6)` tired. `kit.dice(seed, "stones")`, `kit.pick(mut g.loot, [70, 28, 2])`, `kit.pick(mut g.words, [1, 1, 1, 1, 1, 1], g.said)`. Each use wants a `dice` with a name of its own. |
-| `color.blood`, `dice.blood` | Colours, chance with a name | `kit.rgb(0xFFC928)`, `kit.dice(seed, "stones")`, `kit.pick(mut g.loot, [70, 28, 2])`, `kit.pick(mut g.words, [1, 1, 1, 1, 1, 1], g.said)`. Each use wants a `dice` with a name of its own. |
 | `gradient.blood` | A colour that changes in several stages | `kit.gradient([kit.ColorStop { at: 0.0, color: kit.rgb(0xFFF6D0) }, kit.ColorStop { at: 1.0, color: kit.rgb(0x401008).faded(0.0) }])`, `g.fire.at(age)` |
 | `breath.blood` | Sprint until out of breath, then recover | `kit.breath(10.0)`, `breath.step(wants_to_run)`, `breath.share()` |
 | `rail.blood` | Ladders, ropes and wires | `kit.Rail`, `kit.RailKind`, `kit.RailRider`, `kit.ladder`, `kit.rope`, `kit.rappel`, `kit.traverse_rail`, `kit.zipline`, `kit.rail_rider()`, `rider.grab_nearest`, `rider.active()`, `rider.rail_index()`, `rider.step`, `rider.release()` |
@@ -1623,10 +1622,25 @@ p.wreck(g.w)
 - **Saves:** `g.w.save(mut s, "wreck")` in `save`, `g.w.load(s, "wreck")` in `load`, after `start` has put the things up. What lay lies there again, what flew flies on. A thing is known again by its cut and its place, so new things and another order do no harm; one that was moved stands whole, and `w.missing` counts it. One that was cut anew with `orc crack` since is open where it was open, and what had fallen lies about where it lay, in the new pieces: its rules file keeps the earlier cuts for that, so leave it there when you cut anew. `load` is false only when the save itself is damaged. Whole things cost nothing, a broken one some 2 KB of the 200 that a save may have.
 - **Only what is closed can break.** `--close` shuts flat holes, such as an open bottom; `--thick 0.005` gives a sheet a back. A file of many solids is cut one by one, and those that touch hold together there.
 - At most 60 pieces a thing, and none ever gets smaller than it was prepared. Crumbs and dust are yours, from `news`. A thing is of one stuff: a door with iron bands is a door and bands.
-- The pieces know nothing of `kit.Solid` and the walker: he walks through what lies there. Put a solid where a whole thing stands, and take it away when it broke, `!w.whole(thing)`. A crack alone breaks nothing.
 - `w.piece(thing, piece, p.between)` says where the thing's own space went with one piece, for something that sticks to it.
 - **Shapes that the game makes itself** in place of a file: `w.kind(bits, .Own(5))`, and in `meshes` from number 5 on the whole thing, then its pieces in their order, all in the thing's own space. Fill `kit.Bits` in code for that, with `corners`, 32 of the real corners of each piece, or none and its boxes do.
 - For a new room begin a new `kit.wreck`: broken things keep their numbers for ever, and each piece in sight is drawn by itself. Some twenty broken things in one place are fine, two hundred aren't.
+
+### Through a broken wall
+
+Keep the number that `stand` gave the wall in `g.wall`. Leave the wall out of `g.level`, or its old box will still block the hole. Build the walker's list after `g.w.step()`.
+
+```blood
+let level = g.level.clone()
+for box in g.w.solids(g.wall) { level.push(box) }   // once for each thing in the way
+for box in g.w.lying() { level.push(box) }          // once for the whole wreck
+g.hero.step(want, jump, held, level)
+```
+
+- `solids` gives one box until the first crack, then one per piece still in place, in piece order. An unknown number gives none.
+- `lying` gives what came to rest, even a thing that fell whole, in order of things and pieces. Ask after each `w.step()` while things can move. A piece that wakes leaves the list, and whoever stood on it falls.
+- Neither gives what flies, what went to dust or a `w.block`. The heap's boxes turn with the pieces and can reach past the edge of a shard.
+- If the box under the walker goes away or changes number, set `g.hero.stands_on = .None` before the walker steps. Otherwise the box that took its number carries the walker along.
 
 ## Looking around during a shot
 
@@ -1893,6 +1907,30 @@ p.add(kit.Thing { shape: .Model(0), at, harm: kit.Harm { burnt: g.burnt, embers:
 
 **Plants:** a hedge that is only a box with a pattern has the outline of a box. Make a rough body and grow leaves on it, both in `meshes`: `let body = ..` and `kit.leaves_on(body, kit.Leaf { long: 0.25, many: 60.0 }, 7)`. Draw the body with `stuff: .Leaves` in a dark green, the leaves at the same place with `stuff: .Leaves`, `thin: true`, `color: kit.rgb(0xFFFFFF)` and `casts: false`: the body throws the shadow, and the sun shines through the leaves. `kit.ivy_along(mut m, path, out, leaf, seed)` grows ivy along a wall, `kit.tuft(..)` grass in a joint or on a meadow. A leaf is two triangles (`fine: true` makes it four, rounder, for what stands right in front of the camera), and one call grows at most 200,000 of them. So make a second mesh for what is far away, with leaves twice as long and a fifth as many, and make a long hedge out of several pieces, so that those out of sight cost less.
 
+**Grass that lies down.** Blades all over the ground that bend where somebody goes, rolls or lands, and stand up again after three seconds. Say `fn meadows() -> bool { true }` in `impl kit.Game`.
+
+```blood
+// in `start`: how it grows in each place. None on the path
+let grass = kit.meadow(kit.vec3(-30.0, 0.0, -20.0), 60.0, 40.0, { (x: f32, z: f32) -> kit.Turf =>
+    kit.Turf { ground: 0.0, high: if x.abs() < 1.2 { 0.0 } else { 0.45 } }
+})
+// in `step`, for everybody who goes there, with the place of the feet
+g.grass.press(g.hero.at, 0.5, g.hero.steer.velocity)
+g.grass.step()
+// in `draw`
+p.meadow(g.grass)
+```
+
+- On hills `ground` is the height of your land there: `g.land.height(x, z)`. `color` is that of the tips. Paint the ground below dark and in the same colour, for grass throws no shadow on it.
+- `g.grass.cut(at, 0.8)` mows a circle and returns how many square metres of it were still to be mown, for a harvest or a score. `g.grass.burn(at, 1.5)` leaves short black stalks. It stays so, unless `grows` says in how many seconds it comes back. `stands` is the time for what lies flat.
+- `g.grass.high(at)` is how high it stands there now, in metres: to hide somebody in it, to slow them down, or to choose the sound of a step. What is pressed, mown or burnt counts.
+- Who jumps presses nothing while they are above the tips, and who walks on a bridge over the grass doesn't either.
+- It goes with `p.wind`, in gusts over the whole field. A step costs only what lies or grows back.
+- One meadow has up to 256 by 256 metres, or as much in another shape. Up to 64 by 64 metres its traces are 25 cm fine, in the largest a metre, and there whoever goes presses at least a metre round. Up to four in one picture.
+- A save doesn't keep what lies, is mown or is burnt: after loading it stands as in `start`. Keep the places that matter yourself, and call `cut` there again.
+- One sees blades up to 32 metres on the low level, 48 on medium and 70 on high, fewer and wider ones with distance; farther away only your ground. Mirrors, wet floors and monitors don't show them.
+- What lies in the grass, such as a ball or a dropped key, is hidden by it as in a real meadow: shorten it there with `high`, or mow it.
+
 **Weather.** Start with `let sky = kit.weather(seed)`. Set `sky.set(.Storm, kit.steps_of(15.0))` once and call `sky.step()` every step. `sky.thunder` lasts one step. Use `.Clear`, `.Overcast`, `.Rain`, `.Storm`, `.Snow` or `.Blizzard`. In draw, after daylight and the camera, use `let at = p.camera.at` and `sky.apply(mut p, at)`. Set `sky.ground_level` to the height of the floor. `apply` keeps a wet floor and wind already set. Clouds dim the sun and stars and soften shadows. Over a painted sky set `p.painted.mix = 1.0 - sky.cloudy`, or one sees neither the clouds nor the lightning. Calm pictures have fewer drops or flakes and no flash. Rain and snow fall through roofs, so indoors skip `apply` or set `rain` and `snow` to zero on a copy. From the first drops a wet floor costs what the section 'What these two cost' describes.
 
 For rain alone use `p.precipitation(seed, .Rain, at, kit.vec3(16.0, 10.0, 16.0), 400, sky.wind, kit.rgb(0xBECFE0))`. The box may follow the camera.
@@ -1992,7 +2030,7 @@ p.reflect = .Some(kit.Reflect { room: .Some(room) })
 
 **Lamps:** what glows lights what is near it, by itself, so a gate, a flame or a lamp in a model needs nothing more. The light grows with the size of what glows: a small lantern that is to light the ground needs a lamp beside it. `p.lamp(at, color, reach, bright)` is for light without a body; reach in metres. With `bright` 1 its light has half its greatest strength 2.5 m away, with 2 at 3.6 m and with 4 at 5 m; it ends at `reach`, so make that at least twice as far. More than `bright` 1 makes the lit ground wider, hardly brighter in its middle. In a figure's hand it is `p.lamp_on(g.man, "hand.L", kit.Lamp { .. })`, because only the picture knows where the hand is; its `at` is by the same axes as in `p.hangs`. Put it 0.2 m further out from the body than the lantern, or the outer side of the arm stays dark. The sixteen lights that count most for what the camera sees are used, twelve on the medium level and four on low. They throw no shadow unless they are told to.
 
-**What the camera can't see** isn't painted: neither in the picture nor in a wet floor's mirror, and you do nothing for it. Figures are tested in their pose, except those with changes of shape (morph targets), which are always drawn. It goes by whole things: a level that is one large mesh is always painted whole, so make it out of pieces of a room's or a street corner's size. Whatever you put into the picture still throws its shadow and its light from behind the camera, so leave that in: what is too far away for its shadow to fall near the camera is left out of the shadows by itself. `orc see` says how many things were in sight, `5/220 things in sight`. The sun's shadow maps leave out what can't throw its shadow into the picture or the wet floor's mirror, so a wood behind the player costs little when the sun stands in front of them. To look at it: `orc see --left-out --from 0,60,0.1 --to 0,0,0` shows from above what the player's own camera keeps, `orc see --whole` leaves out nothing, and `orc see --unseen` says how many of the things and triangles that went to the card are seen, and why the rest isn't: outside, smaller than a point, turned away or behind others.
+**What the camera can't see** isn't painted: neither in the picture nor in a wet floor's mirror, and you do nothing for it. Figures are tested in their pose, except those with changes of shape (morph targets), which are always drawn. It goes by whole things: a level that is one large shape of your own (`Game.meshes`) is always painted whole, so make it out of pieces of a room's or a street corner's size. A large model from a file is cut for you: what has more than 4,096 triangles of one material on more than 16 metres is painted in pieces, and only those in sight. Its glass stays whole, and so does a copy that bends light (`refract`) or that is harmed. Whatever you put into the picture still throws its shadow and its light from behind the camera, so leave that in: what is too far away for its shadow to fall near the camera is left out of the shadows by itself. `orc see` says how many things were in sight, `5/220 things in sight`. The sun's shadow maps leave out what can't throw its shadow into the picture or the wet floor's mirror, so a wood behind the player costs little when the sun stands in front of them. To look at it: `orc see --left-out --from 0,60,0.1 --to 0,0,0` shows from above what the player's own camera keeps, `orc see --whole` leaves out nothing, and `orc see --unseen` says how many of the things and triangles that went to the card are seen, and why the rest isn't: outside, smaller than a point, turned away or behind others.
 
 **A light that must not go out:** many things that glow near the camera can push a lamp out of those four on the low level, a red warning light too. `priority: true` on a `kit.Lamp` keeps it: lamps with priority come before everything else, and of more of them than there is room for, those that count most for what the camera sees. A lamp with `casts: true` has priority by itself. A lamp whose reach lies wholly behind the camera keeps no priority place, so torches in another room don't push out what is seen. For the other side, `lights: false` on a `kit.Thing` or a `kit.Actor` keeps its glow and its bloom, and lets it light nothing: panels, signs and screens that are only to be seen. A glowing model is up to six lights; with `lights: false` it is none. `orc see` shows how many lights were kept, how many were left out, and whether any with priority were left out.
 

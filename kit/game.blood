@@ -29,6 +29,8 @@ pub trait Game {
     fn meshes_change() -> bool { false }
     /// ... The same for marks on whatever is there (`Picture.decal`), ...
     fn decals() -> bool { false }
+    /// ... for grass that covers ground and lies down where somebody goes (`Picture.meadow`), ...
+    fn meadows() -> bool { false }
     /// ... for lamps that shine in one direction (`Lamp.cone`), ...
     fn cones() -> bool { false }
     /// ... for smoke that takes light from lamps, and from the sun or the moon behind it (`Look.Smoke`), ...
@@ -550,6 +552,7 @@ pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32) -> Picture {
     if !G.depth_of_field() && p.sharp_at > 0.0 { r.note(unsaid("uses `sharp_at`", "depth_of_field")) ; p.sharp_at = 0.0 }
     if G.meshes_change() { r.note(p.mend_meshes()) } else if !p.mesh_updates.is_empty() { r.note(unsaid("changes a shape", "meshes_change")) ; p.mesh_updates.clear() }
     if G.decals() { r.note(p.mend_decals()) } else if !p.decals.is_empty() { r.note(unsaid("has a mark", "decals")) ; p.decals.clear() }
+    if G.meadows() { r.note(p.mend_meadows()) } else if !p.meadows.is_empty() { r.note(unsaid("has a meadow", "meadows")) ; p.meadows.clear() }
     if G.monitors() { r.note(p.mend_screens()) } else if !p.screens.is_empty() { r.note(unsaid("has a monitor", "monitors")) ; p.screens.clear() }
     if G.wall_mirrors() { r.note(p.mend_mirrors()) } else if !p.mirrors.is_empty() { r.note(unsaid("has a mirror on a wall", "wall_mirrors")) ; p.mirrors.clear() }
     if G.refracts() { r.note(p.mend_warps()) } else if !p.warps.is_empty() || (p.things.any { t => t.refract > 0.0 }) || (p.held.any { h => h.thing.refract > 0.0 }) {

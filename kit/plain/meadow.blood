@@ -1,0 +1,213 @@
+/// Paints meadows (kit/meadow.blood). The ground is cut into plots of four metres, and only those in sight are drawn: the near ones with more blades
+/// and more corners in each. A plot is one copy of the same triangles, and the shader finds the blades. Nothing is on the card before the first meadow.
+namespace plain
+
+priv const MEADOW_LAYOUT: u32 = 6060
+priv const MEADOW_SHADER: u32 = 6061
+priv const MEADOW_FORM_SHADER: u32 = 6067
+priv const MEADOW_FORM: u32 = 6062
+priv const MEADOW_LIGHT: u32 = 6063
+priv const BLADES: u32 = 6065
+priv const PLOTS: u32 = 6066
+/// A net for each meadow, and its group.
+priv const NETS: u32 = 6070
+priv const NET_GROUPS: u32 = 6080
+priv const MOST_MEADOWS: u64 = 4
+priv const PLOT_BYTES: u64 = 64
+/// Plots of all meadows in one picture.
+priv const MOST_PLOTS: u64 = 2048
+/// Metres across a plot.
+priv const PLOT: f32 = 4.0
+/// Corners of a blade, and up to how many metres from the eye it has so many.
+priv const RINGS: [(u32, f32); 3] = [(7, 9.0), (5, 22.0), (3, 1.0e9)]
+/// By the level: blades on a square metre where they stand closest, up to how many metres, and how far one sees any.
+priv const THICK: [(f32, f32, f32); 3] = [(36.0, 5.0, 32.0), (64.0, 7.0, 48.0), (96.0, 9.0, 70.0)]
+
+/// What lies on the card of a meadow.
+struct Sown { stamp: u64, marks: Vec<u32>, plots: Vec<Bed> }
+/// A plot: where it begins in the world, how large it is, from where to where its blades reach while they stand, and its number. `lean`: so far
+/// they reach out of it when they lie, and `lift` higher or lower, for they follow the slope.
+@derive(Copy)
+struct Bed { x: f32, z: f32, wide: f32, deep: f32, low: f32, high: f32, lean: f32, lift: f32, number: u32 }
+/// So many copies of a blade with so many corners.
+@derive(Copy)
+struct Mowing { meadow: u64, ring: u64, blades: u32, first: u32, plots: u32 }
+struct MeadowRoom { ready: bool = false, sown: Vec<Sown> = [], draws: Vec<Mowing> = [] }
+
+fn Painter.prepare_meadows(mut p: Painter) {
+    p.meadow_room.ready = true
+    p.out.layout(MEADOW_LAYOUT, [.Uniform, .Storage])
+    p.meadow_pipelines()
+    if p.own_light.both { p.own_light.again = true ; p.meadow_pipelines() ; p.own_light.again = false }
+    // the same blades for every plot, and neighbours share their corners, so that the card works each out once
+    let most = blades_on(PLOT * PLOT, p.level)
+    let b = std.bytes.Bytes.new()
+    for (corners, _) in RINGS {
+        for i in 0..most {
+            let first = i * corners
+            for k in 0..corners - 2 { for c in (if k % 2 == 0 { [0u32, 1, 2] } else { [1u32, 0, 2] }) { b.push_u32_le(first + k + c) } }
+        }
+    }
+    p.out.buffer(BLADES, b.len(), render.INDEX)
+    p.out.write_buffer(BLADES, 0, b.view_of())
+    p.out.buffer(PLOTS, MOST_PLOTS * PLOT_BYTES, render.VERTEX)
+}
+/// It runs a second time if a game has both the usual and painted light (own_light.blood).
+fn Painter.meadow_pipelines(mut p: Painter) {
+    let thing = THING_WGSL.replace("@vertex fn vs(", "@vertex fn stiff(").replace("@fragment fn fs(", "@fragment fn solid(")
+    p.shader(MEADOW_SHADER, "$FRAME_WGSL$WIND_WGSL${sun.WGSL}$AIR_WGSL$STUFF_WGSL$LAID_WGSL$thing$MEADOW_WGSL$MEADOW_LIGHT_WGSL")
+    p.shader(MEADOW_FORM_SHADER, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}$MEADOW_WGSL$MEADOW_FORM_WGSL")
+    let slot = render.VertexSlot { stride: PLOT_BYTES.to_u32(), per_instance: true, attrs: [(0, 0, .F32x4), (1, 16, .F32x4), (2, 32, .F32x4), (3, 48, .F32x4)] }
+    let lit = render.Pipeline { shader: MEADOW_SHADER, layouts: [MEADOW_LAYOUT, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT], slots: [slot.clone()], targets: [.Rgba16Float], depth: .Some(.GreaterEqual), depth_write: false, cull: 0 }
+    p.pipeline(MEADOW_LIGHT, lit)
+    p.pipeline(MEADOW_FORM, render.Pipeline { shader: MEADOW_FORM_SHADER, layouts: [MEADOW_LAYOUT], slots: [slot], targets: p.form_targets(), depth: .Some(.Greater), cull: 0 })
+}
+priv fn blades_on(ground: f32, level: u32) -> u32 { (ground * THICK[level.to_u64()].0).ceil().to_u32() }
+
+/// Brings the nets to the card, as much of them as changed, and finds the plots that the camera sees. Before the first pass.
+fn Painter.mow(mut p: Painter, picture: kit.Picture, view: View) {
+    p.meadow_room.draws.clear()
+    if picture.meadows.is_empty() { return }
+    if !p.meadow_room.ready { p.prepare_meadows() }
+    let (_, full, end) = THICK[p.level.to_u64()]
+    let eye = picture.camera.at
+    let pixel = 2.0 * (picture.camera.lens * 0.5).tan() / p.inner.1.to_f32().max(1.0)
+    let bytes = std.bytes.Bytes.new()
+    let plots = 0u64
+    for n in 0..std.num.min(picture.meadows.len(), MOST_MEADOWS) {
+        p.sow(n, picture.meadows[n])
+        let (corner, apart, wide, deep) = picture.meadows[n].form()
+        // near ones first, and of each ring as many blades as its nearest plot needs
+        let near: Vec<(f32, u64)> = []
+        for i in 0..p.meadow_room.sown[n].plots.len() {
+            let a = p.meadow_room.sown[n].plots[i]
+            let off = kit.vec3(eye.x - eye.x.clamp(a.x, a.x + a.wide), eye.y - eye.y.clamp(a.low, a.high), eye.z - eye.z.clamp(a.z, a.z + a.deep)).length()
+            if off >= end { continue }
+            let half = kit.vec3(a.wide * 0.5, (a.high - a.low) * 0.5, a.deep * 0.5)
+            let lean = kit.vec3(half.x + a.lean, half.y + a.lift, half.z + a.lean)
+            let block = Block { middle: kit.vec3(a.x + half.x, a.low + half.y, a.z + half.z), halves: [kit.vec3(lean.x, 0.0, 0.0), kit.vec3(0.0, lean.y, 0.0), kit.vec3(0.0, 0.0, lean.z)] }
+            if view.sees(block) { near.push((off, i)) }
+        }
+        near.sort_by { (a: (f32, u64), b: (f32, u64)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { a.1.cmp(b.1) } }
+        for (off, i) in near {
+            if plots == MOST_PLOTS { p.says("More than $MOST_PLOTS plots of grass are in sight. Make the meadows smaller.") ; break }
+            let a = p.meadow_room.sown[n].plots[i]
+            let ring = 0u64
+            while off >= RINGS[ring].1 { ring += 1 }
+            let share = full / off.max(full)
+            let thick = a.wide * a.deep / (PLOT * PLOT)
+            let blades = blades_on(PLOT * PLOT * share * share.sqrt(), p.level)
+            let _ = put(mut bytes, [
+                a.x - eye.x, a.z - eye.z, a.wide, a.deep,
+                (a.x - corner.x) / apart.x, (a.z - corner.z) / apart.z, wide.to_f32(), deep.to_f32(),
+                apart.x, apart.z, a.number.to_f32(), RINGS[ring].0.to_f32(),
+                blades_on(PLOT * PLOT, p.level).to_f32() * thick, full, end, pixel,
+            ])
+            // a step finer than a ring: within one the far half needs far fewer
+            let last = p.meadow_room.draws.len()
+            if last > 0 {
+                let d = p.meadow_room.draws[last - 1]
+                if d.meadow == n && d.ring == ring && blades * 3 > d.blades * 2 { p.meadow_room.draws[last - 1].plots += 1 ; plots += 1 ; continue }
+            }
+            p.meadow_room.draws.push(Mowing { meadow: n, ring, blades, first: plots.to_u32(), plots: 1 })
+            plots += 1
+        }
+    }
+    if plots > 0 { p.out.write_buffer(PLOTS, 0, bytes.view_of()) }
+}
+/// Of its length in the net a blade grows to at most 1.24 (meadow.wgsl `high`), and it is as wide as a fifth of that.
+priv const GROWS: f32 = 1.3
+priv const SPREADS: f32 = 1.56
+
+/// The net of the meadow with this number: all of it when it is another one, else the rows whose marks changed.
+priv fn Painter.sow(mut p: Painter, n: u64, m: kit.MeadowNet) {
+    let (_, _, wide, deep) = m.form()
+    let (marks, count) = (m.traces(), m.heights().len())
+    let id = NETS + n.to_u32()
+    if n >= p.meadow_room.sown.len() || p.meadow_room.sown[n].stamp != m.number() || p.meadow_room.sown[n].marks.len() != count {
+        if n < p.meadow_room.sown.len() && p.meadow_room.sown[n].marks.len() != count { p.out.free(NET_GROUPS + n.to_u32()) ; p.out.free(id) }
+        if n >= p.meadow_room.sown.len() || p.meadow_room.sown[n].marks.len() != count {
+            p.out.buffer(id, count * 12, render.STORAGE)
+            p.out.group(NET_GROUPS + n.to_u32(), MEADOW_LAYOUT, [(.Uniform, FRAME), (.Storage, id)])
+        }
+        let b = std.bytes.Bytes.with_capacity(count * 12)
+        for v in m.heights() { b.push_u32_le(v.to_bits()) }
+        for v in m.blades() { b.push_u32_le(v) }
+        for v in marks { b.push_u32_le(v) }
+        p.out.write_buffer(id, 0, b.view_of())
+        let sown = Sown { stamp: m.number(), marks: [v for v in marks], plots: plots_of(m) }
+        if n < p.meadow_room.sown.len() { p.meadow_room.sown[n] = sown } else { p.meadow_room.sown.push(sown) }
+        return
+    }
+    // rows that lie together go in one piece
+    let begun: Option<u64> = .None
+    for z in 0..=deep {
+        let other = false
+        if z < deep { for i in z * wide..(z + 1) * wide { if marks[i] != p.meadow_room.sown[n].marks[i] { other = true ; break } } }
+        if other { if begun is .None { begun = .Some(z) } ; continue }
+        let .Some(from) = begun else { continue }
+        begun = .None
+        let b = std.bytes.Bytes.with_capacity((z - from) * wide * 4)
+        for i in from * wide..z * wide { b.push_u32_le(marks[i]) ; p.meadow_room.sown[n].marks[i] = marks[i] }
+        p.out.write_buffer(id, ((count * 2 + from * wide) * 4).to_u32(), b.view_of())
+    }
+}
+/// The plots where anything grows.
+fn plots_of(m: kit.MeadowNet) -> Vec<Bed> {
+    let out: Vec<Bed> = []
+    let (corner, apart, across, along) = m.form()
+    let (ground, looks) = (m.heights(), m.blades())
+    let (wide, deep) = ((across - 1).to_f32() * apart.x, (along - 1).to_f32() * apart.z)
+    let (nx, nz) = ((wide / PLOT).ceil().max(1.0).to_u64(), (deep / PLOT).ceil().max(1.0).to_u64())
+    for z in 0..nz {
+        for x in 0..nx {
+            let (x0, z0) = (x.to_f32() * PLOT, z.to_f32() * PLOT)
+            let (dx, dz) = ((wide - x0).min(PLOT), (deep - z0).min(PLOT))
+            if dx <= 0.0 || dz <= 0.0 { continue }
+            let (low, high, most, steep_x, steep_z) = (std.f32.INFINITY, -std.f32.INFINITY, 0.0f32, 0.0f32, 0.0f32)
+            let (last_x, last_z) = (std.num.min(((x0 + dx) / apart.x).ceil().to_u64(), across - 1), std.num.min(((z0 + dz) / apart.z).ceil().to_u64(), along - 1))
+            for j in (z0 / apart.z).floor().to_u64()..=last_z {
+                for i in (x0 / apart.x).floor().to_u64()..=last_x {
+                    let at = j * across + i
+                    let long = (looks[at] >> 16).to_f32() / 16383.0
+                    most = most.max(long)
+                    low = low.min(ground[at])
+                    high = high.max(ground[at] + long * GROWS)
+                    if i < last_x { steep_x = steep_x.max((ground[at + 1] - ground[at]).abs() / apart.x) }
+                    if j < last_z { steep_z = steep_z.max((ground[at + across] - ground[at]).abs() / apart.z) }
+                }
+            }
+            let lift = kit.vec3(steep_x, 0.0, steep_z).length() * most * GROWS
+            // and a hand more, for a blade far away is as wide as a pixel
+            if most > 0.0 { out.push(Bed { x: corner.x + x0, z: corner.z + z0, wide: dx, deep: dz, low, high, lean: most * SPREADS + 0.1, lift, number: (z * nx + x).to_u32() }) }
+        }
+    }
+    out
+}
+
+/// Plots and triangles of grass in the last picture, for `orc see` and `orc speed --prices`, which know it by the buffer PLOTS.
+fn Painter.grass_count(p: Painter) -> (u32, u64) {
+    let (plots, triangles) = (0u32, 0u64)
+    for d in p.meadow_room.draws { plots += d.plots ; triangles += d.plots.to_u64() * (d.blades * (RINGS[d.ring].0 - 2)).to_u64() }
+    (plots, triangles)
+}
+
+/// In the pass that is open: the one for the depth, or the one for the light. It gives the frame's own group back.
+fn Painter.paint_meadows(mut p: Painter, form: bool) {
+    if p.meadow_room.draws.is_empty() { return }
+    p.out.use_pipeline(if form { MEADOW_FORM } else { p.lit_by(MEADOW_LIGHT) })
+    if !form {
+        p.out.use_group(2, NO_PICTURES)
+        p.out.use_group(3, if p.ease.corners { SEEN_GROUP } else { OPEN_GROUP })
+    }
+    p.out.vertices(0, PLOTS, 0)
+    p.out.indices(BLADES, 0)
+    let most = blades_on(PLOT * PLOT, p.level)
+    for d in p.meadow_room.draws {
+        p.out.use_group(0, NET_GROUPS + d.meadow.to_u32())
+        let before = 0u32
+        for r in 0..d.ring { before += most * (RINGS[r].0 - 2) * 3 }
+        p.out.draw_indexed(d.blades * (RINGS[d.ring].0 - 2) * 3, d.plots, before, 0, d.first)
+    }
+    p.out.use_group(0, FRAME_GROUP)
+}
