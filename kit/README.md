@@ -627,7 +627,7 @@ p.ripples(g.rings)                                                     // in `dr
 - **`speed`** of a splash is how fast it falls in, metres a second, up or down. For something loose ask once, in the step in which `barrel.float_in(..)` is no longer 0.
 - **In a stream** the rings drift with `current`, and the wake goes by the speed against the water. What only drifts has none, and a post has one: `g.rings.wake(water, post, 0.3, kit.Vec3 {})`.
 - **Foam** comes with fast and large things. On a sea it goes by `Sea.foam`. Mud has none, and its rings are soon gone.
-- At most 64 are there at once, and a new one takes the place of the one that is nearly gone. A swimmer or a boat at full speed has about twenty.
+- At most 64 are there at once, and a new one takes the place of the one that is nearly gone. A swimmer or a boat at full speed has about twenty, so with more than three ask only for those near the camera: otherwise the wakes cut each other short.
 - They are light and foam on a flat surface. The water stays as high as it is, nothing is pushed, and rings don't come back from a wall. They lie on the sea, also seen from below, and on pools, but not in the mirror of a wet floor. They don't belong in a save.
 
 ## A camera with weight
