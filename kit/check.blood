@@ -250,7 +250,7 @@ priv fn odd_ripple(r: Ripple) -> bool {
 fn Picture.mend_rings(mut p: Picture) -> str {
     let why = ""
     for i in 0..p.rings.len() {
-        if odd_ripple(p.rings[i]) { complain(mut why, "Ring $i on the water needs finite numbers, none below 0, and waves that are longer than 0. Check at, radius, long, steep and foam.") }
+        if odd_ripple(p.rings[i]) { complain(mut why, "Ring $i on the water can't be painted. All its numbers must be finite, `radius`, `steep` and `foam` 0 or more, and `long` 0.001 or more.") }
     }
     // one that has only begun, or is nearly gone, can have nothing to see: no fault, and no place taken from another
     p.rings.retain { r => !odd_ripple(r) && (r.steep > 0.0 || r.foam > 0.0) }

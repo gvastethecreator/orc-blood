@@ -129,13 +129,17 @@ test "ripples: a pool above the sea has a wake of its own in the same step" {
 
 test "ripples: a ring that can't be one is said, and takes no place from one that can" {
     let good = Ripple { at: vec3(1.0, 0.0, 0.0), radius: 1.0, long: 0.5, steep: 0.2 }
-    for (radius, long, steep, foam) in [(-1.0f32, 0.5f32, 0.2f32, 0.0f32), (1.0, 0.0, 0.2, 0.0), (1.0, -0.5, 0.2, 0.0), (1.0, 0.5, -0.1, 0.0), (1.0, 0.5, 0.2, -0.1), (std.f32.NAN, 0.5, 0.2, 0.0)] {
+    for (radius, long, steep, foam) in [(-1.0f32, 0.5f32, 0.2f32, 0.0f32), (1.0, 0.0, 0.2, 0.0), (1.0, -0.5, 0.2, 0.0), (1.0, 0.0005, 0.2, 0.0), (1.0, 0.5, -0.1, 0.0), (1.0, 0.5, 0.2, -0.1), (std.f32.NAN, 0.5, 0.2, 0.0)] {
         let bad = Ripple { at: Vec3 {}, radius, long, steep, foam }
         let p = Picture.new()
         for _ in 0..64u32 { p.rings.push(bad) }
         p.rings.push(good)
         assert p.mend_rings().contains("Ring 0 on the water") && p.rings.len() == 1 && p.rings[0] == good
     }
+    // the shortest waves there are, west of the middle of the world
+    let least = Picture.new()
+    least.rings.push(Ripple { at: vec3(-1.0, 0.0, 0.0), radius: 0.0, long: 0.001, steep: 0.2 })
+    assert least.mend_rings().is_empty() && least.rings.len() == 1
     // nothing to see yet is no fault
     let p = Picture.new()
     for _ in 0..64u32 { p.rings.push(Ripple { at: Vec3 {}, radius: 1.0, long: 0.5, steep: 0.0 }) }
