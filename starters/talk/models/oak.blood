@@ -1,3 +1,0 @@
-/// The old oak behind the hives, and far off the edge of the wood. `orc make oak` grows it, with a leaf and a patch of leaves that this game doesn't use.
-namespace models
-pub fn oak() -> carve.Tree { carve.Tree { seed: 41, high: 8.5, wide: 10.0, thick: 0.75, clear: 2.0, twigs: 900, cards: 560, card: 0.9, shoots: 80 } }

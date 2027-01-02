@@ -20,6 +20,9 @@ pub trait Game {
     /// Whether anything in it can look old (`wear` in kit.Picture and kit.Thing, or the stuff `.Plaster`): `fn wears() -> bool { true }`. A function of
     /// its own for the same reason: a game that doesn't say so carries nothing of it.
     fn wears() -> bool { false }
+    /// Beside `wears`: on the low level old surfaces may take 24 MB on the card in place of 16, from the start on. They are as sharp there as they are seen, and
+    /// each picture takes longer: for games in which a slow card has time left. The other levels stay as they are.
+    fn wears_sharp() -> bool { false }
     /// Whether its things may look burnt, wet or frozen (`kit.Harm`). As with `figures`, a game that doesn't say so has nothing of it to load.
     fn harms() -> bool { false }
     /// Whether shapes of its own change while it runs (`Picture.update_mesh`). As with `figures`, a game that doesn't say so has nothing of it to load. ...

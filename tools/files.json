@@ -66,7 +66,5 @@
   "starters/space/assets/flint.glb": { "from": "made here", "licence": "MIT OR Apache-2.0" },
   "starters/space/assets/schist.glb": { "from": "made here", "licence": "MIT OR Apache-2.0" },
   "starters/space/assets/slate.glb": { "from": "made here", "licence": "MIT OR Apache-2.0" },
-  "starters/space/assets/music.mp3": { "from": "made here", "licence": "MIT OR Apache-2.0" },
-  "starters/talk/assets/oak.glb": { "from": "made here", "licence": "MIT OR Apache-2.0", "large": "One tree in three forms by distance, with the engine's own pictures of bark and leaves in it: the only tree of the place, near and as the wood's edge." },
-  "starters/talk/assets/person.glb": { "from": "made here", "licence": "MIT OR Apache-2.0" }
+  "starters/space/assets/music.mp3": { "from": "made here", "licence": "MIT OR Apache-2.0" }
 }

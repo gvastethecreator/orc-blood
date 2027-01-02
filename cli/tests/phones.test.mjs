@@ -281,6 +281,20 @@ test('after a lost card a save that crashes the game is still found out', async 
   } finally { await v.close(); }
 });
 
+test('every phone makes only a few pipelines at once before the first picture, whichever WebGPU it has, and a computer as many as it likes', async () => {
+  const iPhone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1', mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+  const android = 'Mozilla/5.0 (Linux; Android 16; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Mobile Safari/537.36', linux = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36';
+  for (const [ua, fingers, few] of [[iPhone, 5, true], [android, 5, true], [mac, 5, true], [mac, 0, false], [linux, 10, false]]) {
+    const v = await visit({ on: { newContext: (o) => browser.newContext({ ...o, userAgent: ua }) }, before: async (page) => {
+      await page.addInitScript((n) => { Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => n }); }, fingers);
+      await page.route('**/host.js', async (r) => { const a = await r.fetch(), text = await a.text(), at = 'async pipelineSoon(o) {'; assert.equal(text.split(at).length, 2); await r.fulfill({ response: a, body: text.replace(at, `${at} globalThis.places ??= this.places;`) }); });
+    } });
+    try {
+      await v.begun();
+      assert.equal(await v.page.evaluate(() => (window.places === Infinity ? 'all' : window.places)), few ? 4 : 'all', `${ua.slice(13, 40)}, ${fingers}`);
+    } finally { await v.close(); }
+  }
+});
 test('no second card for the lower quality, and one that is lost while the game begins or begins again: it never stays at the loading page', async () => {
   const short = await visit({ before: async (page) => { await cardsOf(page, [2, 3, 4, 5, 6]); await page.addInitScript(() => { const pop = GPUDevice.prototype.popErrorScope; GPUDevice.prototype.popErrorScope = async function own() { await pop.call(this); return new GPUOutOfMemoryError('out of space'); }; }); } });
   try {
@@ -311,6 +325,38 @@ test('no second card for the lower quality, and one that is lost while the game 
       assert.deepEqual([...new Set(await full.page.evaluate(() => window.made))], ['createRenderPipelineAsync 1', 'createRenderPipeline 2'], goes ? 'it goes' : 'it says so');
     } finally { await full.close(); }
   }
+});
+
+test('with less room for old surfaces the game begins once and never again, however often the card refuses, also after a lost card', async () => {
+  // `first`: how many beginnings have no room. From `window.full` on no other one has any, either.
+  const poor = (first, told) => async (page) => {
+    page.on('console', (m) => { const k = /Trying once (.*)\.$/.exec(m.text()); if (k) told.push(k[1]); });
+    await cardsOf(page);
+    await page.addInitScript((first) => {
+      const pop = GPUDevice.prototype.popErrorScope;
+      let begins = 0;
+      GPUDevice.prototype.popErrorScope = async function own() { const e = await pop.call(this); begins += 1; return window.full || begins <= first ? new GPUOutOfMemoryError('out of space') : e; };
+    }, first);
+  }, both = ['at low quality', 'with less room for old surfaces'], rest = () => new Promise((r) => { setTimeout(r, 2000); });
+  const never = [], v = await visit({ about: { store: true }, before: poor(99, never) });
+  try {
+    assert.ok(await until(v.stopped), 'it says so');
+    await rest();
+    assert.match(await v.page.locator('#stop').innerText(), /memory/i);
+    assert.equal(await v.page.evaluate(() => window.cards), 4, 'medium, medium with one pipeline after the other, low, low with less room, and then no more');
+    assert.deepEqual(never, both);
+  } finally { await v.close(); }
+  const once = [], w = await visit({ about: { store: true }, before: poor(3, once) });
+  try {
+    await w.begun();
+    assert.equal(await w.page.evaluate(() => window.cards), 4);
+    // It remembers that there is little room: on a new card it doesn't try the usual size first, and not the smaller one a second time.
+    await w.page.evaluate(() => { window.full = true; window.lose(); });
+    assert.ok(await until(w.stopped), 'it says so');
+    await rest();
+    assert.equal(await w.page.evaluate(() => window.cards), 5);
+    assert.deepEqual(once, both);
+  } finally { await w.close(); }
 });
 
 test('whoever makes the game reads at once why it crashed, and what fails before the first step isn\'t tried again', async () => {

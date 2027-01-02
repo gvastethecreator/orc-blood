@@ -878,6 +878,8 @@ impl Others for Cast {
             for i in 0..g.actors.len() {
                 let tris = g.shown_triangles(parts, i)
                 let (_, orig_idx) = g.actors[i]
+                // what came off a figure is no actor, and stands in neither list
+                if orig_idx >= picture.actors.len() + picture.actors_on.len() { continue }
                 let (s, casts) = if orig_idx < picture.actors.len() {
                     let a = picture.actors[orig_idx]
                     (a.seen(picture.between), a.casts)

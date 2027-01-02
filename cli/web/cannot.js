@@ -1,13 +1,16 @@
 // What a player reads where the browser or the device can't draw the game: what helps there, in one sentence. Pure JS (no DOM).
 // It goes by the kind of device and by what is missing, never by a version in the browser's name: those are frozen in many browsers.
 
+/** Whether it is a phone, a tablet or a headset. An iPad calls itself a Mac, and no Mac has a screen to touch. */
+export const handheld = ({ ua = '', touch = 0 }) => /iPhone|iPod|iPad|Android|Quest|OculusBrowser/.test(ua) || (/Macintosh/.test(ua) && touch > 1);
+
 /** `ua`, `touch`: navigator.userAgent and navigator.maxTouchPoints. `none`: the browser has no WebGPU at all; else it has it and finds nothing to draw with. */
 export function cannotDraw({ ua = '', touch = 0, none = true } = {}) {
   // An iPad calls itself a Mac, and no Mac has a screen to touch. A Quest calls itself Linux, or Android.
   const mac = /Macintosh/.test(ua), ipad = /iPad/.test(ua) || (mac && touch > 1), iphone = /iPhone|iPod/.test(ua), android = /Android/.test(ua);
   const headset = /Quest|OculusBrowser/.test(ua), chromebook = /CrOS/.test(ua);
   if (!none) {
-    if (ipad || iphone || android || headset) return `This device can’t run the game yet: open this page on ${headset ? 'a computer.' : 'a newer one, or on a computer.'}`;
+    if (handheld({ ua, touch })) return `This device can’t run the game yet: open this page on ${headset ? 'a computer.' : 'a newer one, or on a computer.'}`;
     const linux = /Linux/.test(ua) ? ' On Linux, Chrome may also need this: open chrome://flags, set “Unsafe WebGPU Support” and “Vulkan” to Enabled, and start it again.' : '';
     // On these two the driver comes with the system.
     const last = mac ? 'macOS' : chromebook ? 'ChromeOS' : 'the graphics driver';

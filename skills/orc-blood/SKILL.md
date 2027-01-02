@@ -48,12 +48,12 @@ Full language traps: [references/blood-traps.md](references/blood-traps.md).
 ```sh
 git clone https://github.com/TheOrcDev/orc-blood
 node orc-blood/cli/orc.mjs doctor --install            # once: fetches 480 MB into one folder (1 GB on disk; Windows: 950 MB, 1.2 GB), tries everything
-node orc-blood/cli/orc.mjs new my-game --from space    # or: --from arena, --from talk
+node orc-blood/cli/orc.mjs new my-game --from space    # or: --from arena
 cd my-game
 ```
 - The repo is public and needs no login. If the clone fails, it is the network or Git on this computer: say what Git said. ORC BLOOD comes from this repo only, not from npm.
 - `npm install -g ./orc-blood/cli` makes the command `orc`, as it is called from here on. Without it write `node PATH/orc-blood/cli/orc.mjs`.
-- `space` is Slipstream (ship flying through gates). `arena` is Sun Court (fox running over a court and jumping beams). `talk` is Maren's Orchard (one place and one person to talk to, with ready questions and a line to type into; its `PERSON.md` says how to put somebody else there). Pick the nearest one and make it your own; there is no empty starter. All bring the same engine, including skeleton figures.
+- `space` is Slipstream (ship flying through gates). `arena` is Sun Court (fox running over a court and jumping beams). Pick the nearer one and make it your own; there is no empty starter. Both bring the same engine, including skeleton figures. For a game with a person to talk to, the person comes from `engine/kit/README.md`, "People who talk": a whole short one stands there.
 - Make the game in a folder of its own, never inside the engine's repo.
 - Write in `game/`, `assets/`, `plays/`, `models/`, `art/` and, for people who talk, `talk/`. Leave `engine/` and `game/web.blood` alone.
 - A starter is a whole game with its models and plays. Before changing rules, let go of what isn't yours: `AGENTS.md` says how under "Make the starter your own" (`orc play --forget plays/*.play` first, never edit `plays/kept.json`).
@@ -62,7 +62,7 @@ cd my-game
 | `orc` | What it is for |
 |---|---|
 | `doctor` | What is missing on this computer; `--install` brings it |
-| `new` | Begins a game from a starter (`--from space`, `--from arena` or `--from talk`) |
+| `new` | Begins a game from a starter (`--from space` or `--from arena`) |
 | `check` | Types, files, shaders, sounds, unit tests, every named scene (1 s + draw) and all kept plays. `--quick` checks types and rules in seconds; `--tests` adds unit tests |
 | `see` | Pictures, a strip of pictures or a film, without a window or GPU (`--at`, `--from`, `--to`, `--strip`, `--film`, `--scene`) |
 | `sense` | Says in words, without a browser, what the player has before them, and goes on with the player's own keys (`--at`, `--do "look round"`, `--find`, `--map`, `--try`) |

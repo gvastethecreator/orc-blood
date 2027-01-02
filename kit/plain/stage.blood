@@ -31,6 +31,9 @@ priv fn Stage.scan_first<G: kit.Game>(mut s: Stage<G>) {
     s.drawn_bars.clear()
     s.drawn_arrows.clear()
     s.painter.wants_pictured(first.pictured)
+    // Who wants the larger store has it made here, also where nothing is old yet, such as behind a menu: if the card has no room for it, the page hears it
+    // before anybody plays and begins anew.
+    if G.wears() && G.wears_sharp() && s.painter.level == 0 { s.painter.prepare_worn() }
     if G.refracts() && (!first.warps.is_empty() || first.things.any({ t => t.refract > 0.0 })) { s.painter.prepare_glass() }
     if G.monitors() && !first.screens.is_empty() { s.painter.prepare_screens() }
     if G.wall_mirrors() && !first.mirrors.is_empty() { s.painter.prepare_walls() }
@@ -43,9 +46,11 @@ priv fn Stage.scan_first<G: kit.Game>(mut s: Stage<G>) {
 }
 
 fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
-    let l = std.num.min(level, 2)
+    // 4: low, and the card had no room for the larger store of old surfaces (`wears_sharp`), so the usual one (store_fill.blood)
+    let l = if level == 4 { 0 } else { std.num.min(level, 2) }
     let run = kit.run<G>(seed, l)
     let painter = Painter.new(l)
+    painter.stored.larger = G.wears() && G.wears_sharp() && level == 0
     // shaders take seconds on a first visit: only those of the light that the game opens with
     painter.own_light.first = run.preview(1.0).painted_light
     if G.cones() { painter.has_cones() }
@@ -280,7 +285,11 @@ fn Stage.file<G: kit.Game>(mut s: Stage<G>, i: u64, ok: bool, bytes: [u8]) {
     }
 }
 
-pub fn about<G: kit.Game>(mut out: [u8]) -> u32 { give(mut out, std.bytes.of_str(G.about().json_with_scenes(G.scenes()))) }
+pub fn about<G: kit.Game>(mut out: [u8]) -> u32 {
+    let text = G.about().json_with_scenes(G.scenes())
+    // the page then knows that on the low level there is a store that can be smaller
+    give(mut out, std.bytes.of_str(if G.wears() && G.wears_sharp() { "{\"store\":true,${text[1..]}" } else { text }))
+}
 pub fn new_game<G: kit.Game + std.Storable>(seed: u64, level: u32) -> u64 { std.hot.box_new(open<G>(seed, level)) }
 /// Sets up a named scene right after `new_game`, before the first step. Invalid UTF-8 is passed over.
 pub fn scene<G: kit.Game + std.Storable>(h: u64, name: [u8]) {

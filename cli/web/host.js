@@ -23,6 +23,8 @@ const LEAST = [, 3, 1, 3, 7, , 7, 5, 2, 1, 2, 13, 3, 1, 2, 3, 2, 4, 5, 0, 4, 8, 
 const IN_PASS = (op) => op >= 13 && op <= 19;
 const FOR_PIPELINES = (op) => op === 8 || op === 9 || op === 11;      // shaders, layouts and the pipelines themselves: these need nothing else of a stream
 const LIFECYCLE = new Set([1, 2, 4, 7, 8, 9, 10, 11, 20, 21, 22]);
+/** So many pipelines are made side by side on a phone. Each takes room as long, and a page that a phone closes for want of it can't mend itself. */
+export const FEW = 4;
 /** Stands in a pipeline's description until its shader is made. */
 const LATER = {};
 /** The first line of a shader whose pipelines nobody has to wait for: they are made beside the game, and until all of them are there each is drawn with the
@@ -161,7 +163,7 @@ export class Host {
     this.later = [];               // the pipelines that are being made beside the game, and how many of them are still to come
     this.missing = 0;
     this.together = null;          // a list as long as nothing is drawn yet: the pipelines that are being made side by side, until `ahead`
-    this.places = older ? 4 : Infinity;      // how many more of these may be under way. Each takes room as long, and a page that an older phone closes for want of it can't mend itself
+    this.places = older ? FEW : Infinity;      // how many more of these may be under way; the page says `FEW` on every phone, whichever WebGPU it has
     this.line = [];                // those that wait for a place
     this.textureBytes = 0;
     this.screenBytes = 0;
@@ -176,7 +178,9 @@ export class Host {
       if (this.oom) return;
       const memory = error?.name === 'GPUOutOfMemoryError' || error?.constructor?.name === 'GPUOutOfMemoryError' || !!(globalThis.GPUOutOfMemoryError && error instanceof GPUOutOfMemoryError);
       if (memory) this.oom = true;
-      onProblem({ kind: 'card', ...(memory && { memory: true }), text: error?.message || (memory ? 'out of graphics memory' : 'graphics card error') });
+      // So a card says it, too, that has no room left for a pipeline.
+      const inside = error?.constructor?.name === 'GPUInternalError';
+      onProblem({ kind: 'card', ...(memory && { memory: true }), ...(inside && { inside: true }), text: error?.message || (memory ? 'out of graphics memory' : 'graphics card error') });
     });
   }
   /** Enables pipeline spec capture for `orc speed --prices`. Left off in normal play and ordinary `orc speed`. */
