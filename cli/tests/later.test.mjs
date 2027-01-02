@@ -1,4 +1,5 @@
-// Pipelines that are made beside the game (their shader says `// beside: -N` or `+N`, or names each in `// meanwhile: N>M`), with a pretended card. Needs no tools.
+// Pipelines that are made beside the game (their shader says `// beside: -N` or `+N`, or names each in `// meanwhile: N>M`), and those that are made
+// side by side before the first picture, with a pretended card. Needs no tools.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { Host } from '../web/host.js';
@@ -19,7 +20,7 @@ const pipeline = (id, by) => [11, id, ...spec(by)];
 const target = [4, 50, 8, 8, 1, 1, 1, 0x10], picture = (...ids) => [[12, 1, 0, 50, 0, 0, 0, 0, 0, 0, 0, 0], ...ids.map((id) => [13, id]), [19]];
 
 /** A host whose card makes pipelines beside the game only when the test says so. */
-function stage(beside) {
+function stage(beside, older = null) {
   const s = { used: [], bound: [], waits: [], told: [] };
   let layouts = 0;
   const device = {
@@ -34,7 +35,7 @@ function stage(beside) {
     createCommandEncoder: () => ({ beginRenderPass: () => ({ setPipeline: (p) => s.used.push(p.at), setBindGroup: (_, g) => s.bound.push(g.layout.n), end() {} }), finish: () => ({}) }),
     queue: { submit() {} },
   };
-  s.host = new Host(device, null, (p) => s.told.push(p));
+  s.host = new Host(device, null, (p) => s.told.push(p), older);
   s.host.beside = beside;
   s.draw = (...ids) => { s.used = []; s.host.run(words(...picture(...ids))); return s.used; };
   s.host.run(words(target, shader(1), shader(2, '// beside: -10\nfn a() {}'), pipeline(10, 1), pipeline(11, 1), pipeline(20, 2), pipeline(21, 2)));
@@ -131,6 +132,105 @@ test('one with a layout of its own names what stands for it, and its group is ex
   await soon();
   assert.deepEqual(draw([13, 40], bind(63), [13, 30], bind(63)), [['beside', 'beside'], [2, 2]]);
   assert.deepEqual(s.told, []);
+});
+
+/** The same card, and a game that asks for two pipelines before its first picture, which wants a third. */
+function early(older = null) {
+  const s = stage(true, older);
+  s.host.clear();
+  s.waits.length = 0;
+  s.host.together = [];
+  s.host.run(words(target, shader(1), pipeline(10, 1), pipeline(11, 1)));
+  const [begin, end] = picture();
+  s.first = words(begin, [13, 10], end, shader(3), pipeline(12, 3), begin, [13, 11], [13, 12], end);
+  s.show = async (stream = s.first) => { const left = await s.host.ahead(stream); s.used = []; s.host.run(stream, left); return s.used; };
+  return s;
+}
+test('before the first picture all are asked for at once, its own as well, and it waits for the last', async () => {
+  const s = early();
+  let seen = null;
+  const shown = s.show().then((used) => { seen = used; });
+  assert.equal(s.waits.length, 3, 'none waits for another');
+  s.waits[2].ok();
+  s.waits[1].ok();
+  await soon();
+  assert.equal(seen, null);
+  s.waits[0].ok();
+  await shown;
+  assert.deepEqual(seen, ['beside', 'beside', 'beside']);
+  // a later picture can't wait
+  s.host.run(words(pipeline(13, 1)));
+  assert.equal(s.waits.length, 3);
+  assert.deepEqual(s.draw(13), ['once']);
+});
+test('one that is refused then is made in the usual way, so the browser says what is wrong with it, and the page goes on', async () => {
+  const s = early(), shown = s.show();
+  s.waits[0].no(new Error('no such entry point'));
+  s.waits[1].ok();
+  s.waits[2].ok();
+  assert.deepEqual(await shown, ['once', 'beside', 'beside']);
+  assert.deepEqual(s.told, []);
+});
+test('a pass that comes before they are there is drawn all the same', async () => {
+  const s = early();
+  assert.deepEqual(s.draw(10), ['once']);
+  const shown = s.show();
+  for (const one of s.waits) one.ok();
+  assert.deepEqual(await shown, ['once', 'beside', 'beside'], 'it is not exchanged once more');
+});
+test('a number in it that nothing has is told at its command, as always', () => {
+  const wrong = pipeline(12, 3).with(11, 1);      // one layout
+  assert.throws(() => early().host.run(words(shader(3), [...wrong, 99])), /drawing command pipeline can't be followed/);
+});
+const OLDER = { olderShader: (code) => code }, five = [12, 13, 14, 15, 16].map((id) => pipeline(id, 3));
+test('on an older phone no more than four are under way at once, and one that is there, refused or wanted sooner makes room for the next', async () => {
+  const s = early(OLDER), [begin, end] = picture(), shown = s.show(words(shader(3), ...five, begin, ...[10, 11, 12, 13, 14, 15, 16].map((id) => [13, id]), end));
+  assert.equal(s.waits.length, 4);
+  assert.deepEqual(s.draw(16), ['once'], 'a pass can not wait for the last in the line');
+  s.waits[1].no(new Error('no such entry point'));
+  await soon();
+  assert.equal(s.waits.length, 5);
+  for (const i of [0, 2, 3, 4, 5]) { s.waits[i].ok(); await soon(); }
+  assert.equal(s.waits.length, 6, 'and that one is not asked for a second time');
+  assert.deepEqual(await shown, ['beside', 'once', 'beside', 'beside', 'beside', 'beside', 'once']);
+  assert.deepEqual(s.told, []);
+});
+test('a number that the first picture frees and gives anew stays in its order', async () => {
+  const s = early(), [begin, end] = picture(), shown = s.show(words(begin, [13, 10], end, [2, 10], pipeline(10, 1), begin, [13, 10], [13, 11], end));
+  for (const one of s.waits) one.ok();
+  assert.deepEqual(await shown, ['beside', 'once', 'beside']);
+});
+test('what stands in for a pipeline beside the game may itself be one of those', async () => {
+  const s = early();
+  s.host.run(words(shader(2, '// beside: -10\n'), pipeline(20, 2), shader(4, '// beside: +10\n'), pipeline(9, 1), pipeline(21, 2)));
+  assert.equal(s.waits.length, 4, 'of the two beside the game only one is begun');
+  const shown = s.show();
+  for (const i of [0, 1, 2, 4]) s.waits[i].ok();      // all but those two
+  await shown;
+  assert.deepEqual(s.draw(20, 21), ['beside', 'beside']);
+  const late = s.host.objects.get(20);
+  assert.equal(late.pipeline, null, 'it is on its way still');
+  assert.equal(late.instead.pipeline, s.host.objects.get(10).pipeline);
+  s.waits[3].ok();
+  s.waits[5].ok();
+  await soon();
+  assert.notEqual(late.pipeline, null);
+  assert.deepEqual(s.told, []);
+});
+test('a game that ends meanwhile leaves the next one alone', async () => {
+  const s = early(), old = s.waits.slice();
+  s.host.clear();
+  s.host.run(words(target, shader(1), pipeline(10, 1)));
+  for (const one of old) one.ok();
+  await soon();
+  assert.deepEqual(s.draw(10), ['once']);
+  // those that still wait for a place are not asked for any more, and whoever waits for them doesn't hang
+  const p = early(OLDER), ahead = p.host.ahead(words(shader(3), ...five));
+  p.host.clear();
+  for (const one of p.waits) one.ok();
+  await ahead;
+  assert.equal(p.waits.length, 4);
+  assert.deepEqual(p.told, []);
 });
 test('one that is described wrongly is refused before anything waits for it', async () => {
   const s = stage(true);

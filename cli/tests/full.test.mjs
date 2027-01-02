@@ -508,8 +508,13 @@ test('Game.give tracks loadedFiles separately from wants(), labels in-flight fai
   } finally { g.end(); }
 });
 
-test('browser stop screen renders clickable lower-quality link on simulated GPUOutOfMemoryError (and none on low)', async () => {
-  const g = game(), browser = await launch();
+/** A game that says its level and its steps, open in `orc open`, and a browser for it: `work({ url, browser })`. */
+async function opened(work) {
+  const g = game(({ swap }) => {
+    swap('game/game.blood', '    pub steps: u32 = 0', '    pub steps: u32 = 0\n    pub level: u32 = 0');
+    swap('game/web.blood', 'std.hot.box_new(Game.new())', 'let g = Game.new() ; g.level = _level ; std.hot.box_new(move g)');
+    swap('game/web.blood', 'place ${g.x}', 'level ${g.level} steps ${g.steps}');
+  }), browser = await launch();
   const c = spawn(process.execPath, [ORC, 'open', '--json'], { cwd: g.at, ...APART, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ORC_NO_BROWSER: '1' } });
   const over = new Promise((done) => { c.on('close', done); });
   try {
@@ -518,72 +523,111 @@ test('browser stop screen renders clickable lower-quality link on simulated GPUO
       c.stdout.on('data', (d) => { out += d; try { done(JSON.parse(out).url); } catch { /* partial */ } });
       over.then(() => fail(Error(`orc open ended early: ${out}`)));
     });
-    const hookOom = () => {
-      const orig = GPUAdapter.prototype.requestDevice;
-      GPUAdapter.prototype.requestDevice = async function hooked(...args) {
-        const dev = await orig.apply(this, args);
-        const origAdd = dev.addEventListener.bind(dev);
-        const listeners = [];
-        dev.addEventListener = (type, fn, opts) => { if (type === 'uncapturederror') listeners.push(fn); return origAdd(type, fn, opts); };
-        window.__fireOom = () => {
-          class GPUOutOfMemoryError { constructor(m) { this.message = m; } }
-          for (const fn of listeners) fn({ error: new GPUOutOfMemoryError('Simulated VRAM exhaustion') });
-        };
-        return dev;
-      };
-    };
-
-    // High quality with extra query params -> clickable link with level=low preserving seed & keep, staying in its own frame.
-    const highPage = await browser.newPage();
-    await highPage.addInitScript(hookOom);
-    await highPage.goto(`${url}?seed=42&level=high&keep=yes`);
-    await highPage.waitForFunction(() => typeof window.__fireOom === 'function' && !document.querySelector('#loading'), null, { timeout: 20000 });
-    await highPage.evaluate(() => window.__fireOom());
-    await highPage.locator('#stop').waitFor({ state: 'visible', timeout: 5000 });
-    const highTitle = await highPage.locator('#stop h1').textContent();
-    const highText = await highPage.locator('#stop p').textContent();
-    const linkHref = await highPage.locator('#stop a').getAttribute('href');
-    const linkTarget = await highPage.locator('#stop a').getAttribute('target');
-    const linkLabel = await highPage.locator('#stop a').textContent();
-    assert.equal(highTitle, 'Not enough graphics memory');
-    assert.doesNotMatch(highText, /\?level=low/);
-    assert.equal(linkLabel, 'Open in lower quality');
-    assert.equal(linkTarget, null, 'link must stay in its own frame');
-    assert.equal(linkHref, `${url}?seed=42&level=low&keep=yes`);
-    await highPage.close();
-
-    // Already on low -> no link, close other tabs guidance.
-    const lowPage = await browser.newPage();
-    await lowPage.addInitScript(hookOom);
-    await lowPage.goto(`${url}?seed=42&level=low`);
-    await lowPage.waitForFunction(() => typeof window.__fireOom === 'function' && !document.querySelector('#loading'), null, { timeout: 20000 });
-    await lowPage.evaluate(() => window.__fireOom());
-    await lowPage.locator('#stop').waitFor({ state: 'visible', timeout: 5000 });
-    assert.equal(await lowPage.locator('#stop h1').textContent(), 'Not enough graphics memory');
-    assert.match(await lowPage.locator('#stop p').textContent(), /Close other tabs and programs and try again\./);
-    assert.equal(await lowPage.locator('#stop a').count(), 0);
-
-    // Real worker.js with a 524 MB worker module whose orc_run_job traps with code 7 preserves memory: true.
-    const workerMsg = await lowPage.evaluate(async (bytes) => {
-      const mod = await WebAssembly.compile(new Uint8Array(bytes));
-      const w = new Worker('worker.js', { type: 'module' });
-      return new Promise((done) => {
-        w.onmessage = ({ data }) => { w.terminate(); done(data); };
-        w.postMessage({ module: mod });
-        w.postMessage({ job: new Uint8Array([1, 2, 3, 4]) });
-      });
-    }, [...trappingWorkerBytes(8000)]);
-    assert.equal(workerMsg.memory, true, JSON.stringify(workerMsg));
-    assert.ok(workerMsg.wasmBytes >= WASM_MEMORY_HIGH, JSON.stringify(workerMsg));
-    assert.match(workerMsg.error, /ran out of memory inside orc_run_job/);
-    await lowPage.close();
+    await work({ url, browser });
   } finally {
     await browser.close();
     interrupt(c);
     await over;
     g.end();
   }
-});
+}
+/** A page whose card says that it has no room when `__fireOom` is called, and with `still` no frame comes after a first picture, so that no step runs. */
+async function roomless(browser, { still = false } = {}) {
+  const page = await browser.newPage(), anew = [];
+  page.on('console', (m) => { if (/Beginning once more, one after the other/.test(m.text())) anew.push(m.text()); });
+  await page.addInitScript((still) => {
+    const orig = GPUAdapter.prototype.requestDevice, frame = window.requestAnimationFrame, mark = performance.mark;
+    window.__pictures = 0;
+    performance.mark = function (name, ...a) { if (name === 'orc-first-picture') window.__pictures += 1; return mark.call(this, name, ...a); };
+    window.requestAnimationFrame = (f) => (still && window.__pictures ? 0 : frame.call(window, f));
+    GPUAdapter.prototype.requestDevice = async function hooked(...args) {
+      const dev = await orig.apply(this, args);
+      const origAdd = dev.addEventListener.bind(dev);
+      const listeners = [];
+      dev.addEventListener = (type, fn, opts) => { if (type === 'uncapturederror') listeners.push(fn); return origAdd(type, fn, opts); };
+      window.__fireOom = () => {
+        class GPUOutOfMemoryError { constructor(m) { this.message = m; } }
+        for (const fn of listeners) fn({ error: new GPUOutOfMemoryError('Simulated VRAM exhaustion') });
+      };
+      return dev;
+    };
+  }, still);
+  return { page, anew, steps: () => page.evaluate(() => Number(/steps (\d+)/.exec(document.querySelector('#words').innerText)?.[1] ?? 0)) };
+}
+/** The stop page is there within 5 s and says all that it has to: with high quality a link to low that keeps the rest of the address, and on low none. */
+async function saysNoRoom(page, url, level) {
+  await page.locator('#stop').waitFor({ state: 'visible', timeout: 5000 });
+  assert.equal(await page.locator('#stop h1').textContent(), 'Not enough graphics memory');
+  const text = await page.locator('#stop p').textContent();
+  if (level === 'high') {
+    // Clickable link with level=low preserving seed & keep, staying in its own frame.
+    assert.doesNotMatch(text, /\?level=low/);
+    assert.equal(await page.locator('#stop a').textContent(), 'Open in lower quality');
+    assert.equal(await page.locator('#stop a').getAttribute('target'), null, 'link must stay in its own frame');
+    assert.equal(await page.locator('#stop a').getAttribute('href'), `${url}?seed=42&level=low&keep=yes`);
+  } else {
+    // Already on low -> no link, close other tabs guidance.
+    assert.match(text, /Close other tabs and programs and try again\./);
+    assert.equal(await page.locator('#stop a').count(), 0);
+  }
+}
+const ADDRESS = { high: '?seed=42&level=high&keep=yes', low: '?seed=42&level=low' };
+
+test('browser stop screen renders clickable lower-quality link on simulated GPUOutOfMemoryError after the first step (and none on low)', () => opened(async ({ url, browser }) => {
+  for (const level of ['high', 'low']) {
+    const { page, anew, steps } = await roomless(browser);
+    await page.goto(url + ADDRESS[level]);
+    await page.waitForFunction(() => typeof window.__fireOom === 'function' && !document.querySelector('#loading') && /steps [1-9]/.test(document.querySelector('#words').innerText), null, { timeout: 20000 });
+    assert.ok(await steps() > 0);
+    // Somebody plays: said once it is enough, and the page never begins anew by itself.
+    await page.evaluate(() => window.__fireOom());
+    await saysNoRoom(page, url, level);
+    assert.equal(await page.evaluate(() => window.__pictures), 1);
+    assert.deepEqual(anew, []);
+    if (level === 'low') {
+      // Real worker.js with a 524 MB worker module whose orc_run_job traps with code 7 preserves memory: true.
+      const workerMsg = await page.evaluate(async (bytes) => {
+        const mod = await WebAssembly.compile(new Uint8Array(bytes));
+        const w = new Worker('worker.js', { type: 'module' });
+        return new Promise((done) => {
+          w.onmessage = ({ data }) => { w.terminate(); done(data); };
+          w.postMessage({ module: mod });
+          w.postMessage({ job: new Uint8Array([1, 2, 3, 4]) });
+        });
+      }, [...trappingWorkerBytes(8000)]);
+      assert.equal(workerMsg.memory, true, JSON.stringify(workerMsg));
+      assert.ok(workerMsg.wasmBytes >= WASM_MEMORY_HIGH, JSON.stringify(workerMsg));
+      assert.match(workerMsg.error, /ran out of memory inside orc_run_job/);
+    }
+    await page.close();
+  }
+}));
+
+test('a card that has no room before the first step gets one more beginning at the same level, and then the same stop screen', () => opened(async ({ url, browser }) => {
+  const one = async (level, again) => {
+    const { page, anew, steps } = await roomless(browser, { still: again }), what = `${level}, ${again ? 'no room again' : 'room the second time'}`;
+    // The first refusal comes with the first picture itself, so no step can be before it.
+    if (!again) await page.addInitScript(() => { const own = performance.mark; performance.mark = function (name, ...a) { const r = own.call(this, name, ...a); if (name === 'orc-first-picture' && window.__pictures === 1) window.__fireOom(); return r; }; });
+    await page.goto(url + ADDRESS[level]);
+    const pictures = (n) => page.waitForFunction((n) => window.__pictures === n && !document.querySelector('#loading'), n, { timeout: 20000, polling: 50 });
+    if (again) {
+      await pictures(1);
+      assert.equal(await steps(), 0, what);
+      await page.evaluate(() => window.__fireOom());
+    }
+    await pictures(2);
+    assert.equal(await page.locator('#stop').isVisible(), false, what);
+    assert.equal(anew.length, 1, `${what}: it says so to whoever makes the game`);
+    if (!again) await page.waitForFunction((n) => new RegExp(`level ${n} steps [1-9]`).test(document.querySelector('#words').innerText), { high: 2, low: 0 }[level], { timeout: 20000 });
+    else assert.equal(await steps(), 0, what);
+    await page.evaluate(() => window.__fireOom());
+    await saysNoRoom(page, url, level);
+    assert.equal(await page.evaluate(() => window.__pictures), 2, `${what}: no third beginning`);
+    assert.equal(anew.length, 1, what);
+    await page.close();
+  };
+  await Promise.all([one('high', true), one('low', true), one('high', false), one('low', false)]);
+}));
 
 test('oneFileWithReport bundles cli/web/memory.js cleanly with main.js and worker.js', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orc-onefile-mem-'));

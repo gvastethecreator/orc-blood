@@ -414,11 +414,11 @@ function stepped(piece, strips, back) {
 /** All pieces of a solid: [{ at, tris }], each closed, `cut` of a triangle saying through which other piece's side it was made. */
 function solidPieces(net, { as, pieces: many, grain, seed }) {
   const r = dice(seed * 7919 + 17), axis = { x: 0, y: 1, z: 2 }[grain], spread = sub(net.hi, net.lo), bends = as === 'stone';
-  const waves = bends ? Array.from({ length: 5 }, () => { const k = [0, 1, 2].map(() => (r() - 0.5) * 22 / net.size); return { k, f: r() * 6.283, way: [0, 1, 2].map(() => (r() - 0.5) * 0.5 / (len(k) * 5 || 1)) }; }) : [];
+  const waves = bends ? Array.from({ length: 5 }, () => { const k = [0, 1, 2].map(() => (r() - 0.5) * 22 / net.size); return { k, f: r() * 6.283, way: [0, 1, 2].map(() => (r() - 0.5) * 0.2 / (len(k) * 5 || 1)) }; }) : [];
   // along the grain everything is squeezed, so pieces come out long; cut there, and measured here
   const bent = (p) => { const o = [0, 0, 0]; for (const w of waves) { const h = Math.sin(dot(p, w.k) + w.f); for (let k = 0; k < 3; k++) o[k] += w.way[k] * h; } return o; }, squeezed = as === 'wood' ? Math.max(3, spread[axis] / Math.max(...spread.filter((_, k) => k !== axis)) * 5) : 1;
   // stone breaks in a rough line, too. Each of the three numbers of a place is shifted by where it lies by the other two, one after the other: so the way back is exact
-  const jag = (o, k) => { const a = o.map((x, e) => (e === k ? 0 : x / net.size)); return net.size * (0.011 * wavy(a.map((x) => x / 0.075), 11 + k) + 0.006 * wavy(a.map((x) => x / 0.032), 14 + k)); };
+  const jag = (o, k) => { const a = o.map((x, e) => (e === k ? 0 : x / net.size)); return net.size * (0.014 * wavy(a.map((x) => x / 0.075), 11 + k) + 0.009 * wavy(a.map((x) => x / 0.032), 14 + k)); };
   // Wood tears in strips: each ends at another height than the one beside it, with straight sides along the grain. That only shifts a place along the grain, by where it is
   // across it, so the way back is exact. And between two scores the shift is even, so a cut through triangles that end at them is exact as well
   const strips = as === 'wood' ? stripsOf(net, axis, seed) : null;
@@ -736,7 +736,19 @@ function patternOf(wide, high, [cx, cy], r, most) {
       ring = next;
     }
   }
-  return shards.slice(0, most);
+  // what reaches the frame breaks off again shortly before it, askew: the frame keeps a tooth, and the long rest comes down
+  let many = shards.length;
+  const edges = [[[1, 0], wide / 2], [[-1, 0], wide / 2], [[0, 1], high / 2], [[0, -1], high / 2]];
+  return shards.slice(0, most).flatMap((s) => {
+    const on = edges.map(([n, d]) => s.poly.flatMap((p, i) => { const q = s.poly[(i + 1) % s.poly.length], at = (x) => Math.abs(x[0] * n[0] + x[1] * n[1] - d) < 1e-6; return at(p) && at(q) ? [{ n, p, q, l: Math.hypot(q[0] - p[0], q[1] - p[1]) }] : []; })).flat().sort((a, b) => b.l - a.l)[0], [often, where, deep, side, askew] = [r(), r(), r(), r(), r()];
+    if (!on || on.l < small * 0.05 || often < 0.1 || many >= most) return [s];
+    // flat along a long side, so that the tooth is a narrow wedge there and not half the shard
+    const far = small * (0.035 + 0.085 * deep), lean = (side < 0.5 ? -1 : 1) * Math.min(0.2 + 0.55 * askew, Math.atan(2.6 * far / on.l)), n = [on.n[0] * Math.cos(lean) - on.n[1] * Math.sin(lean), on.n[0] * Math.sin(lean) + on.n[1] * Math.cos(lean)], mid = mixed(on.p, on.q, 0.3 + 0.4 * where), d = (mid[0] - on.n[0] * far) * n[0] + (mid[1] - on.n[1] * far) * n[1];
+    const rest = clip2(s.poly, n, d), tooth = clip2(s.poly, [-n[0], -n[1]], -d);
+    if (rest.length < 3 || tooth.length < 3 || area2(rest) < small * small * 4e-4 || area2(tooth) < small * small * 4e-4) return [s];
+    many++;
+    return [{ ...s, poly: rest }, { ...s, poly: tooth }];
+  });
 }
 function panePieces(net, { seed }) {
   const spread = sub(net.hi, net.lo), thin = spread.indexOf(Math.min(...spread)), [ax, ay] = [[2, 1], [0, 2], [0, 1]][thin], wide = spread[ax], high = spread[ay], thick = spread[thin], mid = [0, 1, 2].map((k) => (net.lo[k] + net.hi[k]) / 2);
@@ -769,7 +781,7 @@ function panePieces(net, { seed }) {
   }
   const flip = (ax + 1) % 3 !== ay, m = net.tris[0].m, axis = (s) => { const n = [0, 0, 0]; n[thin] = s; return n; };
   const face = (list, n, mat) => list.map((v) => ({ places: flip ? [v[0], v[2], v[1]] : v, n: [n, n, n], uv: [[0, 0], [0, 0], [0, 0]], m: mat }));
-  const wideLine = Math.max(0.0015, Math.min(wide, high) * 0.0036);
+  const wideLine = Math.max(0.0015, Math.min(wide, high) * 0.0042);
   return {
     sets, joints,
     // where a mirrored piece of the file goes: about the pane's middle
@@ -784,7 +796,17 @@ function panePieces(net, { seed }) {
       }
       return { ...p, tris };
     }),
-    lines: joints.map(({ ends: [a, b] }) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]), o = [(b[1] - a[1]) / l * wideLine / 2, (a[0] - b[0]) / l * wideLine / 2], e = (p, s, z) => spot([p[0] + o[0] * s, p[1] + o[1] * s], z); return [1, -1].flatMap((z) => { const h = z * (thick / 2 + 0.0004), q = [e(a, 1, h), e(b, 1, h), e(b, -1, h), e(a, -1, h)], t = [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]; return t.map((v) => { const n = cross(sub(v[1], v[0]), sub(v[2], v[0])); return { places: n[thin] * z > 0 ? v : [v[0], v[2], v[1]], n: axis(z) }; }); }); }),
+    // a broken edge catches the light in a broad place here and a narrow one there: so each side of a line has its own width at each end, and a long one a bend between
+    lines: joints.map(({ ends: [a, b] }) => {
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]), o = [(b[1] - a[1]) / l, (a[0] - b[0]) / l], steps = l > 0.09 ? 2 : 1;
+      const half = (p, s) => { const x = Math.sin(p[0] * 917.3 + p[1] * 473.1 + s * 57.7) * 43758.5; return wideLine / 2 * (0.25 + 1.6 * (x - Math.floor(x)) ** 1.5); };
+      const at = Array.from({ length: steps + 1 }, (_, k) => mixed(a, b, k === 0 ? 0 : k === steps ? 1 : 0.5 + 0.3 * Math.sin(a[0] * 311 + b[1] * 173)));
+      return [1, -1].flatMap((z) => [1, -1].flatMap((s) => at.slice(1).flatMap((to, k) => {
+        const from = at[k], h = z * (thick / 2 + 0.0004), e = (p, w) => spot([p[0] + o[0] * s * w, p[1] + o[1] * s * w], h), q = [e(from, half(from, s)), e(to, half(to, s)), e(to, 0), e(from, 0)];
+        const bevel = axis(z).map((x) => x * 0.8); bevel[ax] = o[0] * s * 0.6; bevel[ay] = o[1] * s * 0.6;
+        return [[q[0], q[1], q[2]], [q[0], q[2], q[3]]].map((v) => { const n = cross(sub(v[1], v[0]), sub(v[2], v[0])); return { places: n[thin] * z > 0 ? v : [v[0], v[2], v[1]], n: bevel }; });
+      })));
+    }),
   };
 }
 
@@ -799,8 +821,8 @@ function written(glb, whole, bits, lines, kind, same = { bits: [], lines: [] }) 
   for (const v of kept) if (!viewOf.has(v)) { const old = json.bufferViews[v], from = put(Buffer.from(bin.subarray(old.byteOffset ?? 0, (old.byteOffset ?? 0) + old.byteLength))); viewOf.set(v, views.length); views.push({ buffer: 0, byteOffset: from, byteLength: old.byteLength }); }
   const materials = [...(json.materials ?? [])], own = materials.length, dark = own + 1, plainOne = own + 2, { inside } = KINDS[kind];
   materials.push({ name: inside.name, pbrMetallicRoughness: { baseColorFactor: [...inside.color, 1], roughnessFactor: inside.rough, metallicFactor: 0 } });
-  // In glass it is see-through, so that it is drawn among the panes: a solid line would lie half behind the glass of its own shard, darkened by it, and half beside it
-  materials.push(kind === 'glass' ? { name: 'crack', alphaMode: 'BLEND', pbrMetallicRoughness: { baseColorFactor: [0.8, 0.9, 0.88, 0.85], roughnessFactor: 0.4, metallicFactor: 0 } } : { name: 'crack', pbrMetallicRoughness: { baseColorFactor: [0.015, 0.012, 0.01, 1], roughnessFactor: 1, metallicFactor: 0 } });
+  // In glass it is a cut edge, which mirrors the sky at one turn of the shard and little at the next; the light that runs inside the glass comes out there, too, so it is never dark. And it is see-through, so that it is drawn among the panes: a solid line would lie half behind the glass of its own shard, darkened by it, and half beside it
+  materials.push(kind === 'glass' ? { name: 'crack', alphaMode: 'BLEND', pbrMetallicRoughness: { baseColorFactor: [0.92, 1, 0.97, 0.68], roughnessFactor: 0.16, metallicFactor: 0.9 }, emissiveFactor: [0.028, 0.036, 0.034] } : { name: 'crack', pbrMetallicRoughness: { baseColorFactor: [0.015, 0.012, 0.01, 1], roughnessFactor: 1, metallicFactor: 0 } });
   materials.push({ name: 'plain', pbrMetallicRoughness: { baseColorFactor: [0.7, 0.7, 0.7, 1], roughnessFactor: 0.7, metallicFactor: 0 } });
   const cornerRows = [], orders = [], cornerView = views.length, orderView = views.length + 1;
   let cornersLong = 0, ordersLong = 0;
@@ -932,7 +954,6 @@ export function cornersOf(points, many = CORNERS) {
 
 // ---- the command
 const round = (x) => { const s = String(Number(x.toPrecision(6))); return /[.e]/.test(s) ? s.replace(/^(-?\d+)e/, '$1.0e') : `${s}.0`; };
-/** The rules' half, as a file of the game: plain numbers, so that a game never waits for the model to know how its things break. */
 /** The cuts that a rules file knows, the oldest first and its own last: their rows as they stand there, sign for sign, for a save knows a thing again by every digit of them. */
 export function cutsIn(file, name) {
   const text = file.replaceAll('\r\n', '\n'), big = name.toUpperCase(), rows = (what) => text.match(new RegExp(`^priv const ${big}_${what}: \\[f32; (\\d+)\\] = \\[\\n([^\\]]*)\\n\\]$`, 'm')), out = [];
@@ -945,6 +966,7 @@ export function cutsIn(file, name) {
   if (own.every(Boolean)) out.push(own.map(([, many, text]) => ({ many: Number(many), text })));
   return out;
 }
+/** The rules' half, as a file of the game: plain numbers, so that a game never waits for the model to know how its things break. */
 export function rulesOf(name, bits, glb, source = null, before = []) {
   const v = (p) => `kit.vec3(${p.map(round).join(', ')})`, rows = (all) => all.map((r) => `    ${r.map(round).join(', ')},`).join('\n');
   const pieces = bits.pieces.map((p) => [...p.mid, ...p.half, ...p.turn, p.kg, p.held ? 1 : 0]), joints = bits.joints.map((j) => [j.a, j.b, ...j.at, ...j.normal, j.area]), sets = bits.sets.map((s) => [...s.at, ...s.pieces, ...s.joints]), big = name.toUpperCase(), corners = bits.pieces.map((p) => (p.corners ?? []).flat());

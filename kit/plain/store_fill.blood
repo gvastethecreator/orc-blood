@@ -2,7 +2,7 @@
 /// at half the size of the other, drawn by wear_fill.wgsl and read by
 /// wear_read.wgsl. What is drawn in one picture is limited, so nobody waits for it when somebody turns round or comes through a door.
 ///
-/// On the card at most, with the patterns: 32 MB on the medium level, 16 on the low one. The high level has no store: it works everything out anew.
+/// On the card at most, with the patterns: 32 MB on the medium level, 16 on the low one, 24 there in a game that says `wears_sharp`. The high level has no store: it works everything out anew.
 namespace plain
 
 priv const STORE_TABLE: u32 = 6008
@@ -34,7 +34,7 @@ priv const FILL_BYTES: u32 = 112
 priv const ANEW: u64 = 6
 
 struct Stored {
-    /// Empty until something old comes (`prepare_store`): a game without any pays nothing for it.
+    /// Empty until something old comes (`prepare_store`), on the low level from the start on in a game that says `wears_sharp`: a game without any pays nothing for it.
     tiles: Tiles = Tiles {}
     sheets: Vec<Sheet> = []
     slots: Slots = Slots {}
@@ -53,22 +53,26 @@ struct Stored {
     ahead: kit.Vec3 = kit.Vec3 {}
     /// A tool looks (`orc see`): it draws one picture of a moment and not many one after another, so that one has to be finished.
     finish: bool = false
+    /// Only on the low level: the game says `wears_sharp`, and the card has room for it (`rows_of`).
+    larger: bool = false
     /// A game was loaded or another scene begins (`arrives` in wear.blood).
     arrives: bool = false
     /// The game's time when a tool looked last.
     looked: f32 = 0.0
 }
 fn Painter.stores(p: Painter) -> bool { p.level < 2 }
-priv fn rows_of(level: u32) -> u32 { if level == 0 { 10 } else { 34 } }
+/// With 10 rows the walls of a whole room are a blur on the low level. With 26 (`larger`) they aren't, but on a Radeon 610M 45 of 100 pictures then took longer than
+/// a sixtieth of a second on a walk through an old room, in place of 12: so a game has to ask for it. 13 rows looked no better than 10, and 16 were too slow, too.
+priv fn rows_of(level: u32, larger: bool) -> u32 { if level > 0 { 34 } else if larger { 26 } else { 10 } }
 
 priv fn fill_slot(move attrs: Vec<(u32, u32, render.Attr)>) -> Vec<render.VertexSlot> { [render.VertexSlot { stride: FILL_BYTES, per_instance: true, attrs }] }
 /// Everything but the patterns and what lights things.
 fn Painter.prepare_store(mut p: Painter) {
-    let many = (TILES_WIDE * rows_of(p.level)).to_u64()
+    let many = (TILES_WIDE * rows_of(p.level, p.stored.larger)).to_u64()
     p.stored.tiles = Tiles.new(many)
     p.out.buffer(STORE_TABLE, (many * 256 + MOST_ENTRIES) * 4, render.STORAGE)
     p.out.sampler(STORE_SAMPLER, true, false, .None, 4)
-    let (wide, high) = (TILES_WIDE * TILE, rows_of(p.level) * TILE)
+    let (wide, high) = (TILES_WIDE * TILE, rows_of(p.level, p.stored.larger) * TILE)
     p.out.texture(STORE_A, wide, high, 1, STORE_SIZES, .Rgba8, render.SAMPLED | render.TARGET)
     p.out.texture(STORE_B, wide / 2, high / 2, 1, TINT_SIZES, .Rgba8, render.SAMPLED | render.TARGET)
     for id in [FRESH_A, FRESH_B] { p.out.texture(id, TILE * 8, TILE * 8, 1, 1, .Rgba8, render.SAMPLED | render.TARGET) }
@@ -90,7 +94,7 @@ fn Painter.prepare_store(mut p: Painter) {
         let tint = n >= STORE_SIZES
         let word = if tint { "true" } else { "false" }
         let looks = 1u32 << (if tint { n - STORE_SIZES + 1 } else { n })
-        p.out.shader(KEEP_SHADERS + n, WEAR_KEEP_WGSL.replace("const LOOKS = 1;", "const LOOKS = ${looks};").replace("const TINT = false;", "const TINT = ${word};").replace("const HIGH = 21.0;", "const HIGH = ${rows_of(p.level)}.0;"))
+        p.out.shader(KEEP_SHADERS + n, WEAR_KEEP_WGSL.replace("const LOOKS = 1;", "const LOOKS = ${looks};").replace("const TINT = false;", "const TINT = ${word};").replace("const HIGH = 21.0;", "const HIGH = ${rows_of(p.level, p.stored.larger)}.0;"))
         p.out.pipeline(KEEP_PIPELINES + n, render.Pipeline { shader: KEEP_SHADERS + n, layouts: [FINISH_LAYOUT], slots: fill_slot([(11, 96, .F32x4)]), targets: [.Rgba8], cull: 0 })
     }
 }
@@ -174,7 +178,9 @@ fn Painter.fill_store(mut p: Painter, picture: kit.Picture, aspect: f32, high: u
     let share = if early { 0.25f32 } else { 1.0 }
     let all: Vec<Watch> = [Watch { sight: sight_of(matrix, c.at), pixels: pixels * share }]
     for o in others { all.push(Watch { sight: Sight { eye: o.sight.eye, bounds: o.sight.bounds.clone() }, pixels: o.pixels * share }) }
+    if p.stored.larger { for w in mut all { w.behind = BEHIND_LARGER } }
     let wants = choose_for(sheets, all, p.stored.tiles.room())
+    if p.stored.larger { in_view_first(mut wants) }
     // somebody who walks wants a few new tiles all the time: then the patterns have every other picture, or they would never be done
     let strip = early && p.stored.made > SOFT_STEPS && p.stored.tiles.now % 2 == 0
     let tiles = p.stored.tiles.all.len()

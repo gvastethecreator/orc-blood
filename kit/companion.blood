@@ -1,0 +1,247 @@
+/// Somebody who keeps the hero company: beside them, out of the player's view of them where there is room, by the hero's own way round every corner.
+///
+///     friend: kit.companion(), dog: kit.walker(at)            // in `start`
+///
+///     // in every step, after the camera's own
+///     let go = g.friend.step(g.dog.at, g.hero.at, g.eye.seen(1.0), g.level)
+///     g.dog.step(go, false, false, g.level)
+///     if g.friend.lost() { .. }                               // it can't come after: put it where nobody looks, see `kit.Unseen`
+///
+/// It needs no map: it remembers where the hero walked. It doesn't jump, and it never walks into a gap. Give its walker a little more speed than the
+/// hero's, or it can't catch up, and the same `radius` as here.
+namespace kit
+
+pub struct Companion {
+    /// So far from the hero is its place, metres. More for a large one: with a radius of over a metre it is in the view at 1.6.
+    pub beside: f32 = 1.6
+    /// Half as wide as what it is, the same as its walker's, and how high, metres.
+    pub radius: f32 = 0.4
+    pub high: f32 = 1.8
+    /// It stays where it is, and keeps in mind which way the hero goes.
+    pub stays: bool = false
+    /// Lost: so many steps without getting on, or so many metres from the hero.
+    pub patience: u32 = 180
+    pub leash: f32 = 40.0
+    /// Where the hero walked and it has not been yet, the oldest first.
+    priv trail: Vec<Vec3> = []
+    /// The ground under the hero.
+    priv foot: Vec3 = Vec3 {}
+    /// Where the hero and it were a step ago: a leap means that the game put one of them elsewhere.
+    priv hero_was: Option<Vec3> = .None
+    priv was: Option<Vec3> = .None
+    /// Which of SPOTS it has, and for how many steps.
+    priv spot: u32 = 0
+    priv held: u32 = LONG_AGO
+    priv sets_out: bool = false
+    /// Where it last got on, steps since then, and metres to the hero.
+    priv got_to: Vec3 = Vec3 {}
+    priv tries: u32 = 0
+    priv off: f32 = 0.0
+}
+
+/// Places round the hero, radians from where the player looks: a little ahead at the right and the left, then further back.
+priv const SPOTS: [f32; 4] = [-1.4, 1.4, -2.2, 2.2]
+/// So many steps it keeps to one of them at least.
+priv const KEEPS_SPOT: u32 = 30
+/// Further than this in one step nobody goes by themselves, metres.
+priv const LEAP: f32 = 3.0
+/// The hero's way: a place each so many metres, and at most so many of them.
+priv const FOOTSTEP: f32 = 0.5
+priv const FOOTSTEPS: u64 = 128
+/// A walker rolls over an edge up to this share of its radius. A higher one is a wall to it.
+priv const ROLLS_OVER: f32 = 1.0 - EDGE_NORMAL
+/// So near the line from the eye to the hero it is in the way, metres beside its own width.
+priv const SIGHT: f32 = 0.35
+
+pub fn companion() -> Companion { Companion {} }
+
+/// One step. Which way it goes, at most 1 long: for `Walker.step`. `at` is where it stands and `view` the camera as it is now.
+pub fn Companion.step(mut c: Companion, at: Vec3, hero: Vec3, view: Camera, solids: [Solid]) -> Vec3 { c.step_on(at, hero, view, solids, EmptyGround {}) }
+
+/// As step, with hills or a mesh of triangles to walk on.
+pub fn Companion.step_on<G: Ground>(mut c: Companion, at: Vec3, hero: Vec3, view: Camera, solids: [Solid], land: G) -> Vec3 {
+    if !at.is_finite() || !hero.is_finite() { return Vec3 {} }
+    c.remember(hero, solids, land)
+    if c.was is .Some(p) { if at.far_from(p) > LEAP { c.begin_here(at, solids, land) } }
+    c.was = .Some(at)
+    c.held = later(c.held)
+    c.off = at.far_from(hero)
+    if c.stays { c.sets_out = false ; c.got_to = at ; c.tries = 0 ; return Vec3 {} }
+    let (beside, radius) = (c.own_beside(), c.own_radius())
+    let off = at.minus(hero).level().length()
+    // at rest it stays as long as it stands well, also when the player looks round
+    let well = off <= beside * 1.6 && off >= radius + 0.35 && (at.y - hero.y).abs() < 2.0 && !c.in_the_way(at, hero, view) && c.by_the_hero(at, hero, solids, land)
+    if !c.sets_out && well { c.got_to = at ; c.tries = 0 ; return Vec3 {} }
+    c.sets_out = true
+    if at.far_from(c.got_to) > 0.5 { c.got_to = at ; c.tries = 0 } else { c.tries = later(c.tries) }
+    // the hero has not touched the ground yet
+    if c.trail.is_empty() { return Vec3 {} }
+    let foot = c.foot
+    if c.place_by(at, foot, view, solids, land) is .Some(place) {
+        if c.walks_to(at, place, solids, land) {
+            // straight there, and nothing of the way behind counts any more
+            c.forget(c.trail.len() - std.num.min(c.trail.len(), 1))
+            let to = place.minus(at).level()
+            if to.length() < 0.2 { c.sets_out = false ; c.tries = 0 ; return Vec3 {} }
+            return c.round_hero(at, foot, to, solids, land).times(2.0).at_most(1.0)
+        }
+    }
+    // by the hero's own way: on to the next footstep as soon as the one after it can be reached
+    if c.trail.len() > 1 && (c.walks_to(at, c.trail[1], solids, land) || at.far_from(c.trail[0]) < 0.3) { c.forget(1) }
+    let to = c.trail[0].minus(at).level()
+    // behind the hero where there is no room beside them: near enough
+    if c.trail.len() <= 2 && at.far_from(foot) < beside { c.tries = 0 ; return Vec3 {} }
+    // before a gap that the hero jumped over: it waits, and is lost after a time
+    if !has_floor(at, c.trail[0], solids, land) { return Vec3 {} }
+    c.round_hero(at, foot, to, solids, land).times(2.0).at_most(1.0)
+}
+
+/// Whether it can't come after the hero: it has not got on for some time, or is too far off. Put its walker somewhere near, and it isn't lost any more.
+pub fn Companion.lost(c: Companion) -> bool { !c.stays && (c.tries >= std.num.max(c.patience, 1) || c.off > c.leash) }
+
+/// Puts the hero's place at the end of their way, where the ground under them is.
+priv fn Companion.remember<G: Ground>(mut c: Companion, hero: Vec3, solids: [Solid], land: G) {
+    if c.hero_was is .Some(p) { if hero.far_from(p) > LEAP { c.trail.clear() } }
+    c.hero_was = .Some(hero)
+    let .Some(h) = meet_land(land, hero.plus(UP.times(OVER_STEP)), 0.0, DOWN, OVER_STEP + 30.0, solids, .None) else { return }
+    let foot = vec3(hero.x, hero.y + OVER_STEP - h.far, hero.z)
+    let over = h.far - OVER_STEP
+    let many = c.trail.len()
+    if many == 0 { if over > 1.0 { return } } else {
+        // over a ditch or past an edge: nobody walked down there
+        if over > OVER_STEP && c.trail[many - 1].y - foot.y > 0.6 { return }
+        let gone = foot.far_from(c.trail[many - 1])
+        if (gone < FOOTSTEP && many > 1) || gone < 0.01 { c.foot = foot ; return }
+    }
+    c.foot = foot
+    if c.trail.len() >= FOOTSTEPS { c.forget(1) }
+    c.trail.push(foot)
+}
+priv const OVER_STEP: f32 = 0.3
+
+/// The game put it elsewhere: of the hero's way counts only what begins at the last footstep that it can reach from here.
+priv fn Companion.begin_here<G: Ground>(mut c: Companion, at: Vec3, solids: [Solid], land: G) {
+    c.tries = 0
+    c.got_to = at
+    let k = c.trail.len()
+    if k == 0 { return }
+    while k > 0 { k -= 1 ; if c.walks_to(at, c.trail[k], solids, land) { c.forget(k) ; return } }
+    c.forget(c.trail.len() - 1)
+}
+
+/// Takes the first so many off the hero's way.
+priv fn Companion.forget(mut c: Companion, many: u64) {
+    if many == 0 { return }
+    let left = c.trail.len() - std.num.min(many, c.trail.len())
+    for i in 0..left { c.trail[i] = c.trail[i + many] }
+    c.trail.truncate(left)
+}
+
+/// Its place beside the hero: the one it had while that will do, or the first that does. Best one that it needn't go through the hero for.
+priv fn Companion.place_by<G: Ground>(mut c: Companion, at: Vec3, hero: Vec3, view: Camera, solids: [Solid], land: G) -> Option<Vec3> {
+    let ahead = yaw_of(view.ahead.level().unit_or(view.up.level().unit_or(AHEAD)))
+    let behind: Option<(u32, Vec3)> = .None
+    for n in 0..5u32 {
+        let k = if n == 0 { c.spot } else { n - 1 }
+        if n > 0 && (k == c.spot || (c.held < KEEPS_SPOT && behind.is_none())) { continue }
+        let way = way_of(ahead + SPOTS[k.to_u64()], 0.0)
+        let place = hero.plus(way.times(c.own_beside()))
+        if floor_at(hero, place, solids, land) is .Some(y) {
+            let there = vec3(place.x, y, place.z)
+            if c.walks_to(hero, there, solids, land) {
+                if c.meets(at, there, hero) { if behind.is_none() { behind = .Some((k, there)) } ; continue }
+                if k != c.spot { c.spot = k ; c.held = 0 }
+                return .Some(there)
+            }
+        }
+    }
+    let .Some(far) = behind else { return .None }
+    if far.0 != c.spot { c.spot = far.0 ; c.held = 0 }
+    .Some(far.1)
+}
+
+/// So near the hero's middle it doesn't go.
+priv fn Companion.berth(c: Companion) -> f32 { (c.own_radius() + 0.45).min(c.own_beside() * 0.7) }
+/// Whether the hero stands in the way from here to there. Who is too near already may go away from them.
+priv fn Companion.meets(c: Companion, at: Vec3, to: Vec3, hero: Vec3) -> bool {
+    from_line(hero.level(), at.level(), to.level()) < c.berth().min(at.minus(hero).level().length() * 0.9)
+}
+/// The way `to`, led round the hero when they stand in it.
+priv fn Companion.round_hero<G: Ground>(c: Companion, at: Vec3, hero: Vec3, to: Vec3, solids: [Solid], land: G) -> Vec3 {
+    if !c.meets(at, at.plus(to), hero) { return to }
+    let (ahead, off) = (to.unit_or(AHEAD), hero.minus(at).level())
+    // the way ends before it comes to them
+    if off.dot(ahead) >= to.length() { return to }
+    let right = ahead.cross(UP).unit_or(RIGHT)
+    // past them on the side where the way goes by already
+    let first: f32 = if off.dot(right) > 0.0 { -1.0 } else { 1.0 }
+    for side in [first, -first] {
+        let past = off.plus(right.times(side * c.berth() * 1.3))
+        // on a slope the ground there is higher or lower
+        let .Some(y) = floor_at(at, at.plus(past), solids, land) else { continue }
+        if c.walks_to(at, vec3(at.x + past.x, y, at.z + past.z), solids, land) { return past }
+    }
+    // no room on either side: as near as its place would be, and no further
+    if off.length() > c.own_beside() { to } else { Vec3 {} }
+}
+/// Whether no wall stands between it and the hero.
+priv fn Companion.by_the_hero<G: Ground>(c: Companion, at: Vec3, hero: Vec3, solids: [Solid], land: G) -> bool {
+    let (from, to) = (at.plus(UP.times(c.own_high() * 0.7)), hero.plus(UP.times(1.2)))
+    let far = from.far_from(to)
+    far < 0.01 || meet_land(land, from, 0.05, to.minus(from).times(1.0 / far), far, solids, .None).is_none()
+}
+
+/// Whether it stands between the player and the hero, or in the middle of what they look at close by.
+priv fn Companion.in_the_way(c: Companion, at: Vec3, hero: Vec3, view: Camera) -> bool {
+    let room = c.own_radius() + SIGHT
+    let chest = hero.plus(UP.times(1.2))
+    let on = view.at.plus(view.ahead.times(view.at.far_from(chest) + 2.0))
+    let high = c.own_high()
+    for k in 0..5u32 {
+        let p = at.plus(UP.times(high * k.to_f32() / 4.0))
+        // nobody is in the way who stands further off than the hero, seen from the eye
+        if from_line(p, view.at, chest) < room || from_line(p, view.at, on) < room { return true }
+    }
+    false
+}
+priv fn from_line(p: Vec3, a: Vec3, b: Vec3) -> f32 {
+    let way = b.minus(a)
+    let long = way.dot(way)
+    if !(long > 0.0) { return p.far_from(a) }
+    p.far_from(a.plus(way.times((p.minus(a).dot(way) / long).clamp(0.0, 1.0))))
+}
+
+/// Whether it can walk straight from here to there: nothing in between, and ground all along.
+priv fn Companion.walks_to<G: Ground>(c: Companion, from: Vec3, to: Vec3, solids: [Solid], land: G) -> bool {
+    let way = to.minus(from)
+    let far = way.length()
+    if far < 0.01 { return true }
+    if far > 30.0 { return false }
+    let radius = c.own_radius()
+    // over a slope the ball lies higher above the feet than on the flat
+    let lift = radius * (ROLLS_OVER + 1.0 / (way.level().length() / far).max(GROUND_NORMAL))
+    meet_land(land, from.plus(UP.times(lift)), radius, way.times(1.0 / far), far, solids, .None).is_none() && has_floor(from, to, solids, land)
+}
+/// Whether the ground goes on all the way there, without a gap or a ledge.
+priv fn has_floor<G: Ground>(from: Vec3, to: Vec3, solids: [Solid], land: G) -> bool {
+    match floor_at(from, to, solids, land) { .Some(y) => (y - to.y).abs() < 0.6, .None => false }
+}
+/// The height of the ground there, followed from here, and none where it doesn't go on all the way.
+priv fn floor_at<G: Ground>(from: Vec3, to: Vec3, solids: [Solid], land: G) -> Option<f32> {
+    let many = (to.minus(from).level().length() / FOOTSTEP).ceil().clamp(1.0, 60.0).to_u32()
+    let y = from.y
+    for k in 1..many + 1 {
+        let .Some(next) = floor_by(from.mix(to, k.to_f32() / many.to_f32()), y, solids, land) else { return .None }
+        y = next
+    }
+    .Some(y)
+}
+/// The height of the ground at this place, next to ground of height `y`.
+priv fn floor_by<G: Ground>(at: Vec3, y: f32, solids: [Solid], land: G) -> Option<f32> {
+    let .Some(h) = meet_land(land, vec3(at.x, y + 0.6, at.z), 0.0, DOWN, 1.4, solids, .None) else { return .None }
+    if h.far <= 0.0 || h.normal.y < GROUND_NORMAL { .None } else { .Some(y + 0.6 - h.far) }
+}
+
+priv fn Companion.own_beside(c: Companion) -> f32 { if c.beside.is_finite() { c.beside.clamp(0.8, 20.0) } else { 1.6 } }
+priv fn Companion.own_radius(c: Companion) -> f32 { if c.radius.is_finite() { c.radius.clamp(0.05, 5.0) } else { 0.4 } }
+priv fn Companion.own_high(c: Companion) -> f32 { if c.high.is_finite() { c.high.clamp(0.2, 20.0) } else { 1.8 } }

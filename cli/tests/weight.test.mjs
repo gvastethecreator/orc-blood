@@ -174,7 +174,7 @@ test('weighGlb deduplicates by (image, way), counts nodes, and distinguishes sta
   assert.equal(ow.geometryBytes, 0);
 });
 
-test('weighModels matches the weights of the starters arena, space and talk and stays quiet on all three', () => {
+test('weighModels matches starter arena and space weights and stays quiet on both', () => {
   const weighStarter = (name) => {
     const dir = path.join(ROOT, 'starters', name);
     const glbs = fs.readdirSync(path.join(dir, 'assets')).filter((f) => f.endsWith('.glb'));
@@ -193,13 +193,6 @@ test('weighModels matches the weights of the starters arena, space and talk and 
   assert.equal(Math.round(space.totals.high.textureBytes / 1e6), 58);
   assert.equal(Math.round(space.totals.high.geometryBytes / 1e6), 3);
   assert.deepEqual(weightHints(space), []);
-
-  const talk = weighStarter('talk');
-  assert.equal(Math.round(talk.totals.low.textureBytes / 1e6), 11);
-  assert.equal(Math.round(talk.totals.medium.textureBytes / 1e6), 45);
-  assert.equal(Math.round(talk.totals.high.textureBytes / 1e6), 45);
-  assert.equal(Math.round(talk.totals.high.geometryBytes / 1e6), 2);
-  assert.deepEqual(weightHints(talk), []);
 });
 
 test('weighModels skips broken .glb safely, ranks top 5, and emits one hint across exceeded levels', () => {

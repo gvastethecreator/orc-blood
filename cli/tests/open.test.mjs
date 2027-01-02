@@ -598,9 +598,11 @@ test('what is made beside the game is all begun behind the loading page, and in 
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 180 } });
     await page.addInitScript(() => {
-      const own = GPUDevice.prototype.createRenderPipelineAsync;
+      // The game's own pipelines are asked for in the same way before the first picture. Those beside the game say so in their shader.
+      const D = GPUDevice.prototype, { createShaderModule: read, createRenderPipelineAsync: own } = D, beside = new WeakSet();
       window.begun = [];
-      GPUDevice.prototype.createRenderPipelineAsync = function make(...a) { window.begun.push([!!document.querySelector('#loading'), document.timeline.currentTime]); return own.apply(this, a); };
+      D.createShaderModule = function reads(d) { const module = read.call(this, d); if (d.code.startsWith('// meanwhile: ')) beside.add(module); return module; };
+      D.createRenderPipelineAsync = function make(d) { if (beside.has(d.vertex.module)) window.begun.push([!!document.querySelector('#loading'), document.timeline.currentTime]); return own.call(this, d); };
     });
     await page.goto(o.url);
     await comesUp(page, () => wordsOf(page));
@@ -1235,18 +1237,18 @@ test('thumbs: a stick, keys and the view for several fingers, and none of them i
       const touch = (type, ...at) => line.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y, id]) => ({ x, y, id })) }), still = () => new Promise((done) => { setTimeout(done, 700); });
       // The same game once more, as if it had been made for the arrow and one finger.
       if (mouse === 'point') await page.route('**/game.js', async (r) => { const a = await r.fetch(), text = await a.text(); assert.equal(text.split('return a;').length, 2); await r.fulfill({ response: a, body: text.replace('return a;', 'a.mouse = "point"; a.touch = true; return a;') }); });
-      // The first picture runs out of memory and the page starts over at low quality.
+      // The first picture runs out of memory twice, and the page starts over at low quality.
       if (mouse === 'point') await page.addInitScript(() => {
         const pop = GPUDevice.prototype.popErrorScope;
         window.starts = 0;
         GPUDevice.prototype.popErrorScope = async function () {
           const error = await pop.call(this);
-          return ++window.starts === 1 ? new GPUOutOfMemoryError('out of space') : error;
+          return ++window.starts <= 2 ? new GPUOutOfMemoryError('out of space') : error;
         };
       });
       await page.goto(o.url);
       await begun();
-      if (mouse === 'point') assert.equal(await page.evaluate(() => window.starts), 2);
+      if (mouse === 'point') assert.equal(await page.evaluate(() => window.starts), 3);
       assert.equal(await page.locator('#thumbs').count(), 1);
       const readDiscs = () => page.locator('#thumbs > div').evaluateAll((all) => all.map((e) => { const r = e.getBoundingClientRect(); return { says: e.textContent, x: r.x + r.width / 2, y: r.y + r.height / 2, r: r.width / 2 }; }));
       const discs = await readDiscs(), key = (says) => discs.find((d) => d.says === says), [jump, fire] = [key('jump'), key('fire')], before = (await told()).point;
@@ -1573,11 +1575,11 @@ test('low needs no more memory for its pictures than it did, by hand, by the pag
     const hand = await open('?level=low', 0);
     assert.deepEqual(await taken(hand), good, 'low by hand');
     await hand.close();
-    // the card of the first try has to be given back before the second one begins
-    const own = await open('', 1);
-    assert.deepEqual(await taken(own), { ...good, ended: 1 }, 'the page\'s own second try');
+    // the card of each try has to be given back before the next one begins
+    const own = await open('', 2);
+    assert.deepEqual(await taken(own), { ...good, ended: 2 }, 'the page\'s own third try');
     await own.close();
-    const asked = await open('?level=medium', 1), link = asked.locator('#stop a', { hasText: 'Open in lower quality' });
+    const asked = await open('?level=medium', 2), link = asked.locator('#stop a', { hasText: 'Open in lower quality' });
     await link.waitFor({ timeout: 60000 });
     await link.click();
     await asked.waitForURL(/level=low/);
@@ -1592,7 +1594,98 @@ test('only an unrequested level may fall back, once, before the first step', asy
     swap('game/web.blood', 'place ${g.x}', 'level ${g.level} steps ${g.steps}');
   }), browser = await launch(), o = await start(g);
   try {
-    for (const [query, failures, count, level] of [['', 1, 2, 0], ['', 2, 2, null], ['?level=medium', 1, 1, null], ['?level=high', 1, 1, null], ['?level=low', 1, 1, null], ['', 0, 1, 1]]) {
+    for (const [query, failures, count, level] of [['', 1, 2, 1], ['', 2, 3, 0], ['', 3, 3, null], ['?level=medium', 2, 2, null], ['?level=high', 2, 2, null], ['?level=low', 2, 2, null], ['', 0, 1, 1]]) {
+      const page = await browser.newPage({ viewport: { width: 320, height: 180 } });
+      await page.addInitScript((times) => {
+        window.starts = 0;
+        const pop = GPUDevice.prototype.popErrorScope;
+        GPUDevice.prototype.popErrorScope = async function () {
+          const error = await pop.call(this);
+          window.card = this;
+          return ++window.starts <= times ? new GPUOutOfMemoryError('out of space') : error;
+        };
+      }, failures);
+      await page.goto(o.url + query);
+      if (level === null) {
+        assert.ok(await until(() => page.locator('#stop').isVisible()));
+        assert.match(await page.locator('#stop').innerText(), /memory/i);
+      } else {
+        const words = new RegExp('level ' + level + ' steps [1-9]');
+        assert.ok(await until(async () => words.test(await page.locator('#words').innerText())));
+        if (!failures) {
+          await page.evaluate(() => window.card.dispatchEvent(new GPUUncapturedErrorEvent('uncapturederror', { error: new GPUOutOfMemoryError('out of space') })));
+          assert.ok(await until(() => page.locator('#stop').isVisible()));
+        }
+      }
+      assert.equal(await page.evaluate(() => window.starts), count);
+      await page.close();
+    }
+  } finally { await browser.close(); await o.end(); g.end(); }
+});
+
+// A game on cards that fail in some `ways`, without a level in the address and with each of the three.
+const roomless = async (ways) => {
+  const g = game(({ swap }) => {
+    swap('game/game.blood', '    pub steps: u32 = 0', '    pub steps: u32 = 0\n    pub level: u32 = 0');
+    swap('game/web.blood', 'std.hot.box_new(Game.new())', 'let g = Game.new() ; g.level = _level ; std.hot.box_new(move g)');
+    swap('game/web.blood', 'place ${g.x}', 'level ${g.level} steps ${g.steps}');
+  }), browser = await launch(), o = await start(g);
+  // Four ways in which a card says so: with the first picture, by itself, by itself for a pipeline, and by going away.
+  const one = async (query, level, way) => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 180 } });
+    try {
+      await page.addInitScript((way) => {
+        const D = GPUDevice.prototype, A = GPUAdapter.prototype, ask = A.requestDevice, pop = D.popErrorScope;
+        let card = 0, lose = null, done = false;
+        Object.assign(window, { made: [], notices: 0 });
+        A.requestDevice = async function (...a) {
+          const d = await ask.apply(this, a);
+          card += 1;
+          if (way === 'goes' || way === 'seen' || (way === 'twice' && card === 2)) Object.defineProperty(d, 'lost', { value: new Promise((gone) => { lose = () => gone({ reason: 'unknown', message: 'gone' }); }) });
+          if (way === 'twice' && card === 2) lose();
+          return d;
+        };
+        const fails = { itself: (d) => d.dispatchEvent(new GPUUncapturedErrorEvent('uncapturederror', { error: new GPUOutOfMemoryError('out of space') })), pipeline: (d) => d.dispatchEvent(new GPUUncapturedErrorEvent('uncapturederror', { error: new GPUInternalError('no pipeline') })), goes: () => lose() };
+        for (const name of ['createRenderPipeline', 'createRenderPipelineAsync']) {
+          const own = D[name];
+          D[name] = function (spec) { window.made.push(`${name} ${card}`); if (!done && fails[way]) { done = true; setTimeout(() => fails[way](this)); } return own.call(this, spec); };
+        }
+        D.popErrorScope = async function () { const first = card === 1, error = await pop.call(this); return (way === 'picture' || way === 'twice') && first ? new GPUOutOfMemoryError('out of space') : error; };
+        addEventListener('DOMContentLoaded', () => new MutationObserver(() => { if (document.querySelector('#again')) window.notices += 1; }).observe(document.body, { childList: true, subtree: true }));
+        // Nobody looks after the first picture, so no step comes, and the card goes: the curtain is gone by then and has to be there again until the second picture.
+        if (way !== 'seen') return;
+        const mark = performance.mark, frame = requestAnimationFrame, covers = () => !!document.querySelector('#loading');
+        let pictures = 0;
+        window.covers = [];
+        window.requestAnimationFrame = function (f) { return pictures === 1 ? 0 : frame.call(window, f); };
+        performance.mark = function (name, ...a) { if (name === 'orc-first-picture') { pictures += 1; window.covers.push(covers()); if (pictures === 1) setTimeout(() => { window.covers.push(covers()); lose(); }, 50); } return mark.call(this, name, ...a); };
+      }, way);
+      await page.goto(o.url + query);
+      const words = new RegExp(`level ${level} steps [1-9]`), what = `${query || 'no level'}, ${way}`;
+      assert.ok(await until(async () => words.test(await page.locator('#words').innerText())), `${what}: ${await page.locator('#stop').innerText()}`);
+      const seen = await page.evaluate(() => ({ made: [...new Set(window.made)], notices: window.notices, begun: performance.getEntriesByName('orc-first-picture').length, covers: window.covers, fell: performance.getEntriesByName('orc-fell').length, stopped: !document.querySelector('#stop').hidden }));
+      const late = way === 'seen';
+      assert.ok(late ? seen.notices > 0 : !seen.notices, `${what}: ${seen.notices} notices`);
+      assert.deepEqual(seen, { made: ['createRenderPipelineAsync 1', `createRenderPipeline ${way === 'twice' ? 3 : 2}`], notices: seen.notices, begun: late ? 2 : 1, covers: late ? [true, false, true] : undefined, fell: 0, stopped: false }, what);
+    } finally { await page.close(); }
+  };
+  try {
+    for (const way of ways) await Promise.all([['', 1], ['?level=low', 0], ['?level=medium', 1], ['?level=high', 2]].map(([query, level]) => one(query, level, way)));
+  } finally { await browser.close(); await o.end(); g.end(); }
+};
+test('a card without room for pipelines side by side gets them one after the other, at the same level, and the game begins once', () => roomless(['picture', 'itself', 'pipeline', 'goes']));
+test('a card that goes between the first picture and the first step: the curtain comes back until the game has begun anew', () => roomless(['seen']));
+test('a card without room for pipelines side by side whose next card goes while the game begins again gets one more', () => roomless(['twice']));
+
+test('on low a card without room for the store of old surfaces gets a smaller one before the page gives up', async () => {
+  const g = game(({ swap }) => {
+    swap('game/game.blood', '    pub steps: u32 = 0', '    pub steps: u32 = 0\n    pub level: u32 = 0');
+    swap('game/game.blood', 'r#"{"name"', 'r#"{"store": true, "name"');
+    swap('game/web.blood', 'std.hot.box_new(Game.new())', 'let g = Game.new() ; g.level = _level ; std.hot.box_new(move g)');
+    swap('game/web.blood', 'place ${g.x}', 'level ${g.level} steps ${g.steps}');
+  }), browser = await launch(), o = await start(g);
+  try {
+    for (const [query, failures, count, level] of [['', 2, 3, 0], ['', 3, 4, 4], ['', 99, 4, null], ['?level=medium', 99, 2, null], ['?level=low', 1, 2, 0], ['?level=low', 2, 3, 4], ['?level=low', 99, 3, null], ['?level=high', 99, 2, null], ['', 0, 1, 1]]) {
       const page = await browser.newPage({ viewport: { width: 320, height: 180 } });
       await page.addInitScript((times) => {
         window.starts = 0;
