@@ -33,6 +33,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc move --onto` names lines that lie across the body of an animal on four legs, as when `faces` is wrong by a quarter turn. Such a figure staggers, and passed without a word before.
 - Of a large model, such as a whole town, track or cave in one `.glb`, only the pieces in sight are painted, and only those that matter go into each shadow map. Until now all of it went to the graphics card in every pass, also what lay behind the camera. It looks the same and there is nothing to write. A model below 4,096 triangles of one material, or narrower than 16 metres, is one draw as before.
 - Figures give way in front of the hero, as roofs and trees do: `opens: true` on a `kit.Actor` opens it where it stands between the eye and `Picture.see`. A thin veil of it stays, and its whole shadow.
+- Grass that covers ground and lies down where somebody goes: `g.grass = kit.meadow(corner, 60.0, 40.0, turf)` in `start`, `g.grass.press(g.hero.at, 0.5, g.hero.steer.velocity)` and `g.grass.step()` in every step, `p.meadow(g.grass)` in `draw`, in a game that says `fn meadows() -> bool { true }`. It stands up again, sways in the wind, can be mown (`cut`) or burnt (`burn`), and `high(at)` says how high it stands, to hide in it. `orc help tall grass`.
 
 ### Mended
 

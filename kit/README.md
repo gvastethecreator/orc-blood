@@ -62,6 +62,7 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `trail.blood` | Footprints and wheel tracks | `kit.Trail`, `kit.trail(64, 720)`, `tracks.coat(tag, steps)`, `tracks.stamp(at, way, tag, left)`, `tracks.step()`, `tracks.marks()`, `tracks.seen_by(eyes, at, yaw, level)` |
 | `spacing.blood` | Places at even distances along the way | `kit.spacing(0.5)`, `g.dust.step(g.cart.at)`, `g.dust.jump_to(at)`. Shortening `every` keeps the distance left over without repeating marks. |
 | `mesh.blood` | Box, ball, cylinder, plane, and own shapes, as triangles | `m.quad(a, b, c, d)` |
+| `meadow.blood` | Grass that covers ground, lies down where somebody goes, and can be mown or burnt | `kit.meadow(corner, 60.0, 40.0, turf)`, `g.grass.press(g.hero.at, 0.5, g.hero.steer.velocity)`, `g.grass.step()`, `p.meadow(g.grass)`: see "Grass that lies down" |
 | `leaves.blood` | Hedges, bushes, treetops, ivy and grass out of real leaves | `kit.leaves_on(body, kit.Leaf { long: 0.2, many: 60.0 }, 7)` |
 | `season.blood` | Leaves that come down from trees, and those that lie under them | `p.leaves_fall(..)`, `p.leaves_lie(..)`, `kit.falling(g.season)` |
 | `wind.blood` | Wind in gusts, for plants and for their sound | `p.wind = kit.Wind { strong: 0.6 }`, `p.wind.at(ears, p.time)` |
@@ -1884,6 +1885,30 @@ p.add(kit.Thing { shape: .Model(0), at, harm: kit.Harm { burnt: g.burnt, embers:
 - One picture shows at most about 4,000 harmed parts; more than that are drawn unharmed, and `orc check` has a hint then. A model has a part for each material with pictures.
 
 **Plants:** a hedge that is only a box with a pattern has the outline of a box. Make a rough body and grow leaves on it, both in `meshes`: `let body = ..` and `kit.leaves_on(body, kit.Leaf { long: 0.25, many: 60.0 }, 7)`. Draw the body with `stuff: .Leaves` in a dark green, the leaves at the same place with `stuff: .Leaves`, `thin: true`, `color: kit.rgb(0xFFFFFF)` and `casts: false`: the body throws the shadow, and the sun shines through the leaves. `kit.ivy_along(mut m, path, out, leaf, seed)` grows ivy along a wall, `kit.tuft(..)` grass in a joint or on a meadow. A leaf is two triangles (`fine: true` makes it four, rounder, for what stands right in front of the camera), and one call grows at most 200,000 of them. So make a second mesh for what is far away, with leaves twice as long and a fifth as many, and make a long hedge out of several pieces, so that those out of sight cost less.
+
+**Grass that lies down.** Blades all over the ground that bend where somebody goes, rolls or lands, and stand up again after three seconds. Say `fn meadows() -> bool { true }` in `impl kit.Game`.
+
+```blood
+// in `start`: how it grows in each place. None on the path
+let grass = kit.meadow(kit.vec3(-30.0, 0.0, -20.0), 60.0, 40.0, { (x: f32, z: f32) -> kit.Turf =>
+    kit.Turf { ground: 0.0, high: if x.abs() < 1.2 { 0.0 } else { 0.45 } }
+})
+// in `step`, for everybody who goes there, with the place of the feet
+g.grass.press(g.hero.at, 0.5, g.hero.steer.velocity)
+g.grass.step()
+// in `draw`
+p.meadow(g.grass)
+```
+
+- On hills `ground` is the height of your land there: `g.land.height(x, z)`. `color` is that of the tips. Paint the ground below dark and in the same colour, for grass throws no shadow on it.
+- `g.grass.cut(at, 0.8)` mows a circle and returns how many square metres of it were still to be mown, for a harvest or a score. `g.grass.burn(at, 1.5)` leaves short black stalks. It stays so, unless `grows` says in how many seconds it comes back. `stands` is the time for what lies flat.
+- `g.grass.high(at)` is how high it stands there now, in metres: to hide somebody in it, to slow them down, or to choose the sound of a step. What is pressed, mown or burnt counts.
+- Who jumps presses nothing while they are above the tips, and who walks on a bridge over the grass doesn't either.
+- It goes with `p.wind`, in gusts over the whole field. A step costs only what lies or grows back.
+- One meadow has up to 256 by 256 metres, or as much in another shape. Up to 64 by 64 metres its traces are 25 cm fine, in the largest a metre, and there whoever goes presses at least a metre round. Up to four in one picture.
+- A save doesn't keep what lies, is mown or is burnt: after loading it stands as in `start`. Keep the places that matter yourself, and call `cut` there again.
+- One sees blades up to 32 metres on the low level, 48 on medium and 70 on high, fewer and wider ones with distance; farther away only your ground. Mirrors, wet floors and monitors don't show them.
+- What lies in the grass, such as a ball or a dropped key, is hidden by it as in a real meadow: shorten it there with `high`, or mow it.
 
 **Weather.** Start with `let sky = kit.weather(seed)`. Set `sky.set(.Storm, kit.steps_of(15.0))` once and call `sky.step()` every step. `sky.thunder` lasts one step. Use `.Clear`, `.Overcast`, `.Rain`, `.Storm`, `.Snow` or `.Blizzard`. In draw, after daylight and the camera, use `let at = p.camera.at` and `sky.apply(mut p, at)`. Set `sky.ground_level` to the height of the floor. `apply` keeps a wet floor and wind already set. Clouds dim the sun and stars and soften shadows. Over a painted sky set `p.painted.mix = 1.0 - sky.cloudy`, or one sees neither the clouds nor the lightning. Calm pictures have fewer drops or flakes and no flash. Rain and snow fall through roofs, so indoors skip `apply` or set `rain` and `snow` to zero on a copy. From the first drops a wet floor costs what the section 'What these two cost' describes.
 

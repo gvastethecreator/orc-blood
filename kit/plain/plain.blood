@@ -183,6 +183,7 @@ struct Painter {
     sign_room: SignRoom = SignRoom {}
     decal_room: bool = false
     surf_room: bool = false
+    meadow_room: MeadowRoom = MeadowRoom {}
     harm_room: HarmRoom = HarmRoom {}
     /// What each mesh is made of by its material's name, for harm.
     stuffs: Vec<u32> = []
@@ -1000,6 +1001,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     }
     if G.highlights() && !p.marked_figures && marked_actors(picture) { others.prepare_highlights(mut p) }
     others.send(mut p)
+    if G.meadows() { p.mow(picture, camera) }
 
     // where the sun doesn't come
     p.light.reach_to(reaches(p.level, reach_of(picture, others.stand())))
@@ -1079,6 +1081,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     if !shown.is_empty() { p.out.vertices(1, THINGS, 0) }
     if G.wears() { p.form_worn(shown) } else { p.draw_things(shown, FORM) }
     others.form(camera, mut p)
+    if G.meadows() { p.paint_meadows(true) }
     p.out.end_pass()
     if p.seen is .Some(o) {
         let c = picture.camera
@@ -1111,6 +1114,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     }
     light_things<G>(mut p, shown, THING, FRAME_GROUP, HARM_GROUP)
     others.light(camera, mut p)
+    if G.meadows() { p.paint_meadows(false) }
     if G.monitors() && screens.0 > 0 { p.show_screens(screens.0) }
     if G.wall_mirrors() && walls.0 > 0 { p.show_walls(walls.0) }
     // only where nothing else is

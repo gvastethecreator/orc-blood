@@ -14,6 +14,7 @@ impl kit.Game for Everything {
     fn lit_smoke() -> bool { true }
     fn soft_shadows() -> bool { true }
     fn pools() -> bool { true }
+    fn meadows() -> bool { true }
     fn rooms() -> bool { true }
     fn monitors() -> bool { true }
     fn wall_mirrors() -> bool { true }

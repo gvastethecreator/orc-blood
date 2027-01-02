@@ -36,6 +36,7 @@ impl kit.Game for Play {
     fn lit_smoke() -> bool { true }
     fn soft_shadows() -> bool { true }
     fn pools() -> bool { true }
+    fn meadows() -> bool { true }
     fn rooms() -> bool { true }
     fn monitors() -> bool { true }
     fn wall_mirrors() -> bool { true }
@@ -84,6 +85,9 @@ impl kit.Game for Play {
         p.sign(kit.Sign { at: kit.vec3(0.0, 2.6, -1.0), wide: 1.6, high: 0.4, back: .Some(kit.rgb(0x0B1520)), text: "101.3 kPa" })
         p.screen(kit.Screen { at: kit.vec3(2.2, 2.7, 2.0), wide: 1.6, high: 0.9, camera: kit.camera(kit.vec3(-4.0, 2.0, 4.0), kit.vec3(0.0, 0.6, -1.0), 60.0), scanlines: 0.25 })
         p.mirror(kit.WallMirror { at: kit.vec3(-2.2, 2.9, 2.0), turn: kit.turn_about(kit.RIGHT, 0.7), wide: 1.4, high: 1.0, rough: 0.2, crack: 0.7 })
+        let grass = kit.meadow(kit.vec3(3.6, 0.0, 1.0), 3.0, 4.0, { (x: f32, z: f32) -> kit.Turf => kit.Turf { high: 0.4 } })
+        grass.press(kit.vec3(4.6, 0.0, 3.0), 0.5)
+        p.meadow(grass)
         p.decal(kit.Decal { at: kit.vec3(-0.6, 0.0, 3.0), size: kit.vec3(1.6, 0.3, 1.6), color: kit.rgb(0x8A1010) })
         p.add(kit.Thing { shape: .Ball, at: kit.vec3(0.9, 1.6, 3.4), size: kit.vec3(0.9, 0.9, 0.9), color: kit.rgb(0xDDF2FF), refract: 0.35 })
         p.warp(kit.Warp { at: kit.vec3(-0.8, 2.0, 3.6), kind: .Lens, radius: 0.35, strength: 0.8 })

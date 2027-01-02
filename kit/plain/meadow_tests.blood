@@ -1,0 +1,101 @@
+namespace plain
+
+priv fn field(wide: f32, deep: f32) -> kit.Meadow { kit.meadow(kit.vec3(-wide * 0.5, 0.0, -deep), wide, deep, { (x: f32, z: f32) -> kit.Turf => kit.Turf { high: 0.5 } }) }
+/// From the edge of a field over all of it.
+priv fn over(m: kit.Meadow) -> kit.Picture {
+    let q = kit.Picture.new()
+    q.camera = kit.camera(kit.vec3(0.0, 2.0, 1.0), kit.vec3(0.0, 0.0, -10.0), 50.0)
+    q.meadow(m)
+    q
+}
+priv fn sent(commands: [Command]) -> Vec<Vec<u32>> { [w.clone() for w in of(commands, 3) if w[0] >= NETS && w[0] < NETS + 4] }
+
+test "grass costs nothing until used, and is drawn once for the depth and once for the light" {
+    let p = ready([])
+    let none = painted(mut p, kit.Picture.new(), 640, 360)
+    assert !p.meadow_room.ready && of(none, 18).is_empty()
+    let all = painted(mut p, over(field(20.0, 20.0)), 640, 360)
+    assert p.wrong.is_empty() && p.meadow_room.sown[0].plots.len() == 25
+    let draws = [w.clone() for w in of(all, 18)]
+    let half = draws.len() / 2
+    assert half > 0 && draws.len() == half * 2
+    for i in 0..half { assert draws[i] == draws[half + i] }
+    // each plot in sight stands in one draw
+    let plots = 0u32
+    for i in 0..half { assert draws[i][4] == plots && draws[i][0] % 3 == 0 ; plots += draws[i][1] }
+    let rows = of(all, 3).filter { w => w[0] == PLOTS }
+    assert rows.len() == 1 && rows[0][2] == plots * 64
+    for i in 3..rows[0].len() { assert std.f32.from_bits(rows[0][i]).is_finite() }
+    // what `orc see` says it costs is what went to the card
+    let triangles = 0u64
+    for i in 0..half { triangles += (draws[i][0] / 3).to_u64() * draws[i][1].to_u64() }
+    assert p.grass_count() == (plots, triangles)
+}
+
+test "the net goes to the card once, and then only the rows where somebody went" {
+    let p = ready([])
+    let m = field(20.0, 20.0)
+    let first = sent(painted(mut p, over(m), 640, 360))
+    assert first.len() == 1 && first[0][1] == 0 && first[0][2] == (81 * 81 * 12)
+    assert sent(painted(mut p, over(m), 640, 360)).is_empty()
+    m.press(kit.vec3(0.0, 0.0, -10.0), 0.4)
+    m.press(kit.vec3(5.0, 0.0, -2.0), 0.4)
+    let rows = sent(painted(mut p, over(m), 640, 360))
+    assert rows.len() == 2 && rows.all { w => w[1] >= 81 * 81 * 8 && w[1] % 4 == 0 && w[2] % (81 * 4) == 0 && w[2] <= 81 * 4 * 3 }
+    assert p.meadow_room.sown[0].marks.view_of() == over(m).meadows[0].traces()
+    // another meadow in its place: of the same size, and of another
+    let other = kit.meadow(kit.vec3(-10.0, 0.0, -20.0), 20.0, 20.0, { (x: f32, z: f32) -> kit.Turf => kit.Turf { high: 0.3 } })
+    let all = painted(mut p, over(other), 640, 360)
+    assert sent(all).len() == 1 && sent(all)[0][1] == 0 && of(all, 1).is_empty() && of(all, 2).is_empty()
+    let all = painted(mut p, over(field(8.0, 8.0)), 640, 360)
+    assert of(all, 2).len() == 2 && of(all, 1).len() == 1 && p.wrong.is_empty()
+}
+
+test "only grass in sight is drawn, and the farther it is the fewer blades it has" {
+    let p = ready([])
+    let q = over(field(60.0, 60.0))
+    let triangles: fn([Mowing]) -> u32 = { draws => let n = 0u32 ; for d in draws { n += d.blades * d.plots * (RINGS[d.ring].0 - 2) } ; n }
+    let _ = painted(mut p, q, 640, 360)
+    let seen = triangles(p.meadow_room.draws)
+    let plots = 0u32
+    for d in p.meadow_room.draws { plots += d.plots }
+    assert plots > 20 && plots < 120 && seen > 0
+    let draws = p.meadow_room.draws.clone()
+    assert draws[0].ring == 0 && draws[draws.len() - 1].ring == 2 && draws[draws.len() - 1].blades * 4 < draws[0].blades
+    // the other way there is none
+    q.camera = kit.camera(kit.vec3(0.0, 2.0, 1.0), kit.vec3(0.0, 2.0, 20.0), 50.0)
+    let _ = painted(mut p, q, 640, 360)
+    assert p.meadow_room.draws.is_empty()
+    // bare ground has no plots at all
+    let bare = kit.meadow(kit.Vec3 {}, 40.0, 40.0, { (x: f32, z: f32) -> kit.Turf => kit.Turf { high: if x < 4.0 && z < 4.0 { 0.4 } else { 0.0 } } })
+    assert plots_of(over(bare).meadows[0]).len() == 1 && p.wrong.is_empty()
+}
+
+test "a plot holds all of its blades, whatever shape the field has" {
+    for (wide, deep) in [(0.3f32, 0.3f32), (9.5, 3.0), (200.0, 1.0), (256.0, 256.0)] {
+        let m = kit.meadow(kit.vec3(3.0, 1.0, 5.0), wide, deep, { (x: f32, z: f32) -> kit.Turf => kit.Turf { ground: x * 0.1, high: 0.5 } })
+        let all = 0.0f32
+        for a in plots_of(over(m).meadows[0]) {
+            all += a.wide * a.deep
+            assert a.wide > 0.0 && a.deep > 0.0 && a.low <= a.x * 0.1 + 0.001 && a.high >= (a.x + a.wide) * 0.1 + 0.5 - 0.001
+        }
+        assert (all - wide * deep).abs() < wide * deep * 0.001
+    }
+}
+
+test "long grass that lies towards the camera is drawn, though its plot stands beside what the camera sees" {
+    // blades of four metres from x = 0 on, and the camera looks along them from four metres beside: nothing there but what lies over
+    let tall: fn(f32) -> kit.Picture = { steep => let q = kit.Picture.new() ; q.camera = kit.camera(kit.vec3(-4.0, 1.0, 1.0), kit.vec3(-4.0, 1.0, -10.0), 10.0) ; q.meadow(kit.meadow(kit.vec3(0.0, 0.0, -8.0), 4.0, 4.0, { (x: f32, z: f32) -> kit.Turf => kit.Turf { ground: x * steep, high: 4.0 } })) ; q }
+    let p = ready([])
+    let _ = painted(mut p, tall(0.0), 640, 360)
+    assert p.meadow_room.draws.len() == 1
+    // what is short doesn't reach there
+    let q = tall(0.0)
+    q.meadows.clear()
+    q.meadow(kit.meadow(kit.vec3(0.0, 0.0, -8.0), 4.0, 4.0, { (x: f32, z: f32) -> kit.Turf => kit.Turf { high: 0.4 } }))
+    let _ = painted(mut p, q, 640, 360)
+    assert p.meadow_room.draws.is_empty()
+    // on a slope they reach as much higher or lower as the ground would be there
+    let a = plots_of(tall(1.0).meadows[0])[0]
+    assert a.lean > 4.9 && a.lift > 4.9 && plots_of(tall(0.0).meadows[0])[0].lift == 0.0
+}

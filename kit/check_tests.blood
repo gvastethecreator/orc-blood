@@ -404,6 +404,7 @@ priv fn all_parts(mut p: Picture) {
     p.thermal = 0.5
     p.update_mesh(0, plane_mesh())
     p.decal(Decal { at: UP })
+    p.meadow(meadow(Vec3 {}, 1.0, 1.0, { (x: f32, z: f32) -> Turf => Turf {} }))
     p.screen(Screen { at: UP, camera: camera(UP, Vec3 {}, 50.0) })
     p.mirror(WallMirror { at: UP })
     p.filter = .Some(ScreenFilter { vignette: 0.4 })
@@ -516,6 +517,7 @@ impl Game for Saying {
     fn cones() -> bool { true }
     fn soft_shadows() -> bool { true }
     fn pools() -> bool { true }
+    fn meadows() -> bool { true }
     fn rooms() -> bool { true }
     fn monitors() -> bool { true }
     fn wall_mirrors() -> bool { true }
@@ -560,7 +562,7 @@ test "a figure that lost something in a game without `severs` is told of once, a
 test "a part that the game doesn't say it uses is left out and told, and stays when it says so" {
     let r = run<Silent>(1, 1)
     let p = r.picture(1.0)
-    assert !p.has_room() && p.reflect.is_some() && p.pools.is_empty() && p.mesh_updates.is_empty() && p.decals.is_empty() && p.screens.is_empty() && p.mirrors.is_empty() && p.warps.is_empty() && p.filter.is_none()
+    assert !p.has_room() && p.reflect.is_some() && p.pools.is_empty() && p.mesh_updates.is_empty() && p.decals.is_empty() && p.meadows.is_empty() && p.screens.is_empty() && p.mirrors.is_empty() && p.warps.is_empty() && p.filter.is_none()
     assert p.lamps.len() == 1
     assert r.problem().contains("fn cones() -> bool { true }")
     assert p.sharp_at == 0.0
@@ -576,7 +578,7 @@ test "a part that the game doesn't say it uses is left out and told, and stays w
     let r = run<Saying>(1, 1)
     let p = r.picture(1.0)
     assert p.lamps.len() == 1 && p.lamps[0].cone == 0.6
-    assert p.has_room() && p.pools.len() == 1 && p.mesh_updates.len() == 1 && p.decals.len() == 1 && p.screens.len() == 1 && p.mirrors.len() == 1 && p.warps.len() == 1 && p.filter.is_some() && p.things[0].harm.shows() && p.sharp_at == 0.46 && p.things[0].refract == 0.5 && p.things[0].highlight.is_some() && p.thermal == 0.5
+    assert p.has_room() && p.pools.len() == 1 && p.mesh_updates.len() == 1 && p.decals.len() == 1 && p.meadows.len() == 1 && p.screens.len() == 1 && p.mirrors.len() == 1 && p.warps.len() == 1 && p.filter.is_some() && p.things[0].harm.shows() && p.sharp_at == 0.46 && p.things[0].refract == 0.5 && p.things[0].highlight.is_some() && p.thermal == 0.5
     assert r.problem().is_empty()
 }
 
