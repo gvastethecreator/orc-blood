@@ -6,7 +6,7 @@ This repo is a game engine in the language [Blood](https://blood-lang.org/) and 
 
 ```sh
 node cli/orc.mjs doctor --install            # once: what is missing, and brings it
-node cli/orc.mjs new ../my-game --from space    # or arena
+node cli/orc.mjs new ../my-game --from space    # or arena, or --empty
 ```
 
 `npm install -g ./cli` makes that `orc`, as it is called from here on.

@@ -55,6 +55,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     // shaders take seconds on a first visit: only those of the light that the game opens with
     painter.own_light.first = run.preview(1.0).painted_light
     if G.cones() { painter.has_cones() }
+    if G.lit_smoke() { painter.has_lit_smoke() }
     if G.rooms() { painter.room_text = ROOM_WGSL.clone() }
     if G.pools() { painter.caustics = CAUSTIC_WGSL.clone() ; painter.below = BELOW_WGSL.clone() }
     if G.soft_shadows() { painter.soft = SOFT_WGSL.clone() }
@@ -91,7 +92,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
 fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f32) {
     if width > 0 && height > 0 { s.aspect = width.to_f32() / height.to_f32() }
     let p = s.run.picture(between)
-    let places = if s.painter.store.rooms.is_empty() && !s.order.open.contains(true) { Vec.new<u64>() } else { places_in(p, s.files.len(), G.figures(), G.crowds()) }
+    let places = if s.painter.store.rooms.is_empty() && !s.order.open.contains(true) { Vec.new<u64>() } else { places_of<G>(p, s.files.len()) }
     s.order.shows(places)
     // It would have a hole. What came goes to the card all the same, and the page keeps the picture before.
     if !s.order.lacks.is_empty() { return }
@@ -117,9 +118,18 @@ fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f3
     } else {
         s.painter.held_from = .Some(p.things.len())
         s.cast[0].aspect = s.aspect
-        if G.severs() { s.cast[0].pose_with_limbs(mut p, mut s.painter) } else { s.cast[0].pose(mut p, mut s.painter) }
+        s.cast[0].pose_for<G>(mut p, mut s.painter)
         paint_game<G, Cast>(mut s.painter, mut s.cast[0], p, width, height)
     }
+}
+/// File numbers used by a picture, with the figures whose parts lie in it in a game that says `severs`.
+fn places_of<G: kit.Game>(p: kit.Picture, models: u64) -> Vec<u64> {
+    let figures = G.figures()
+    let places = places_in(p, models, figures, G.crowds())
+    if G.severs() {
+        for l in p.limbs { if figures.view_of().find_index({ f => f == l.limb.figure.seen(1.0).file }) is .Some(k) && !places.contains(models + k) { places.push(models + k) } }
+    }
+    places
 }
 /// File numbers used by a picture, including figures that only lend a joint to something else.
 fn places_in(p: kit.Picture, models: u64, figures: [str], crowds: [(str, str)]) -> Vec<u64> {
@@ -138,7 +148,6 @@ fn places_in(p: kit.Picture, models: u64, figures: [str], crowds: [(str, str)]) 
         used.push(h.by.seen(1.0).file.clone())
         used.push(h.carried.seen(1.0).file.clone())
     }
-    for l in p.limbs { used.push(l.limb.figure.seen(1.0).file.clone()) }
     for h in p.held { used.push(h.by.seen(1.0).file.clone()) }
     for b in p.borne { used.push(b.by.seen(1.0).file.clone()) }
     for s in p.signs_on { used.push(s.by.seen(1.0).file.clone()) }
@@ -155,7 +164,7 @@ pub fn spare<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     let w = std.json.Writer.new()
     w.begin_array()
     let figures = kit.Game.figures<G>()
-    let places = places_in(s.run.preview(1.0), s.files.len(), figures, kit.Game.crowds<G>())
+    let places = places_of<G>(s.run.preview(1.0), s.files.len())
     let used = [s.file_name(n) for n in places]
     for n in 0..s.files.len() + figures.len() {
         let f = s.file_name(n)

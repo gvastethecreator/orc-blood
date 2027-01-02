@@ -166,3 +166,54 @@ test "surround: the same calls give the same to the bit" {
     let _ = hunt(mut b, vec3(1.0, 0.0, 2.0), mut y, 700)
     assert x == y
 }
+
+test "surround: far foes give up the inner ring, while a step to the side keeps it" {
+    let at = round_about(13, 3.0)
+    let s = surround(0)
+    for _ in 0..30u32 { s.step(Vec3 {}, at.clone(), []) }
+    at.push(vec3(52.5, 0.0, 0.0))
+    s.step(vec3(50.0, 0.0, 0.0), at.clone(), [])
+    assert s.place(13).far_from(vec3(50.0, 0.0, 0.0)) < 3.1
+    let hold = surround(0)
+    let ring = [way_of(k.to_f32() * 2.4, 0.0).times(3.0) for k in 0..13u32]
+    for _ in 0..10u32 { hold.step(Vec3 {}, ring.clone(), []) }
+    ring[0] = ring[0].unit().times(3.2)
+    ring.push(vec3(2.9, 0.0, 0.0))
+    hold.step(Vec3 {}, ring.clone(), [])
+    assert hold.place(0).length() < 3.1 && hold.place(13).length() > 4.0
+}
+
+test "surround: briefly unable foes keep their ring, long-unable ones yield it" {
+    let at = [way_of(k.to_f32() * 2.4, 0.0).times(3.0) for k in 0..13u32]
+    at.push(vec3(3.1, 0.0, 0.0))
+    let s = surround(0)
+    for _ in 0..10u32 { s.step(Vec3 {}, at.clone(), []) }
+    assert s.place(0).length() < 3.1 && s.place(13).length() > 4.0
+    let hurt = Vec.filled(14, true)
+    hurt[0] = false
+    for _ in 0..20u32 {
+        s.step(Vec3 {}, at.clone(), hurt.clone())
+        assert s.place(0).length() < 3.1
+    }
+    let high = [way_of(k.to_f32() * 2.4, 0.0).times(2.0) for k in 0..13u32]
+    high.push(vec3(5.0, 0.0, 0.0))
+    let able = Vec.filled(14, false)
+    able[13] = true
+    let t = surround(0)
+    for _ in 0..65u32 { t.step(Vec3 {}, high.clone(), able.clone()) }
+    assert t.place(13).length() < 3.1
+    able[0] = true
+    t.step(Vec3 {}, high.clone(), able.clone())
+    assert t.place(0).length() < 3.1
+}
+
+test "surround: huge finite away and room stay finite across rings" {
+    let s = surround(0)
+    s.away = 5.0e37 ; s.room = 3.0e38
+    s.step(Vec3 {}, [vec3(3.0, 0.0, 0.0), vec3(-3.0, 0.0, 0.0)], [])
+    assert s.place(0).is_finite() && s.place(1).is_finite()
+    let far = surround(0)
+    far.away = 3.0e38
+    far.step(vec3(0.0, 0.0, -1.0e38), [vec3(0.0, 0.0, -1.0e38)], [])
+    assert far.place(0).is_finite()
+}

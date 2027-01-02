@@ -31,6 +31,8 @@ pub trait Game {
     fn decals() -> bool { false }
     /// ... for lamps that shine in one direction (`Lamp.cone`), ...
     fn cones() -> bool { false }
+    /// ... for smoke that takes light from lamps, and from the sun or the moon behind it (`Look.Smoke`), ...
+    fn lit_smoke() -> bool { false }
     /// ... for lamps whose shadows soften (`Lamp.size`), ...
     fn soft_shadows() -> bool { false }
     /// ... for pools, and the sea from below or with moving sunlight on its bottom (`Picture.pool`, `Sea.below`, `Sea.caustics`), and waves on a beach (`Sea.surf`), ...
@@ -47,7 +49,7 @@ pub trait Game {
     fn refracts() -> bool { false }
     /// ... for coloured shapes behind walls and for thermal vision (`highlight` and `heat` on a thing or an actor, `Picture.thermal`), ...
     fn highlights() -> bool { false }
-    /// ... for what falls off a figure, an arm, a leg or its head (`Actor.sever` and `Picture.limb`), ...
+    /// ... for what falls off a figure, an arm, a leg or its head (`Actor.sever`, `Actor.lose` and `Picture.limb`), ...
     fn severs() -> bool { false }
     /// ... and for colours and drops over the whole picture (`Picture.filter`).
     fn filters() -> bool { false }
@@ -562,7 +564,7 @@ pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32) -> Picture {
         for h in mut p.held { h.thing.highlight = .None }
     }
     if !G.harms() && (p.things.any { t => t.harm.shows() }) { r.note(unsaid("has a thing with `harm`", "harms")) ; for t in mut p.things { t.harm = Harm {} } }
-    if G.severs() { r.note(p.mend_limbs()) } else if !p.limbs.is_empty() { r.note(unsaid("has a part that came off a figure", "severs")) ; p.limbs.clear() }
+    if G.severs() { r.note(p.mend_limbs()) } else if !G.figures().is_empty() && p.has_cut() { r.note(unsaid("has a figure that lost a part", "severs")) ; p.limbs.clear() }
     // nothing has to be taken out: the painter doesn't look at it then, and draws plaster as paint
     if !G.wears() && p.has_wear() { r.note(unsaid("has something old or of .Plaster", "wears")) }
     if G.filters() { r.note(p.mend_filter()) } else if p.filter.is_some() { r.note(unsaid("has a filter", "filters")) ; p.filter = .None }

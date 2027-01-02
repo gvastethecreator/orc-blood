@@ -25,7 +25,7 @@ async function built(word, figures = '') {
 // The word, a name that only its shader has, and how many bytes (not packed) saying yes brings at least: about two thirds of what it was when
 // this was written, and more than the shader's text alone, or program code that is in every game wouldn't show. If every game carries the part, yes brings nothing any more, and this turns red: then somewhere a way into it
 // stands without the question `G.word()`, or the question is asked while the game runs. How to do it: `paint_game` in kit/plain/plain.blood.
-const PARTS = [['meshes_change', '', 6500], ['decals', 'fn mask(', 8500], ['cones', 'fn shaft(', 6500], ['soft_shadows', 'const LAMP_DISK', 1500], ['pools', 'struct Patch', 5000], ['rooms', 'fn wall_ray(', 1400], ['monitors', 'p: Display', 12000], ['wall_mirrors', 'fn env_uv(', 15500], ['refracts', 'fn behind(', 11600], ['depth_of_field', 'struct FocusPoint', 4000], ['filters', 'fn on_lens(', 28000], ['harms', 'fn harmed_by(', 42000], ['highlights', 'fn silhouette(', 6500], ['wears', 'fn aged(', 80000]];
+const PARTS = [['meshes_change', '', 6500], ['decals', 'fn mask(', 8500], ['cones', 'fn shaft(', 6500], ['lit_smoke', 'fn lamps_in_smoke(', 2000], ['soft_shadows', 'const LAMP_DISK', 1500], ['pools', 'struct Patch', 5000], ['rooms', 'fn wall_ray(', 1400], ['monitors', 'p: Display', 12000], ['wall_mirrors', 'fn env_uv(', 15500], ['refracts', 'fn behind(', 11600], ['depth_of_field', 'struct FocusPoint', 4000], ['filters', 'fn on_lens(', 28000], ['harms', 'fn harmed_by(', 42000], ['highlights', 'fn silhouette(', 6500], ['wears', 'fn aged(', 80000]];
 // What a part may add to a game that doesn't ask for it, packed (gzip, level 9), weighed by hand with and without the change on the same base,
 // for a test has no older engine to build: 500 bytes. One exception: for `wears` it is 1,380 bytes not packed and 850 packed, allowed for it alone
 // on 2027-01-01. `wear` is a field of every `kit.Thing`, because ageing one wall by itself is the point of it, and the painter keeps its lists for
@@ -39,11 +39,14 @@ for (const [word, name, least] of PARTS) {
     assert.ok(more >= least, `saying \`${word}\` brings only ${more} bytes, so all games carry it`);
   });
 }
-// This one is only for figures, so both games have one. What it brings is program code alone, no shader.
+// This one is only for figures, so both games have one. What it brings is program code alone, no shader. Two limits near to what it is, 14,443 bytes: less
+// means that games without the word carry some of it again (that was 2 KB once), more that a game which lets a limb go pays for something new. Is that
+// as it should be, set both anew.
 test('a game with figures that doesn\'t say `severs` has nothing of it', async (t) => {
   const figures = '    fn figures() -> Vec<str> { ["nobody.glb"] }\n', without = await built('', figures), by = await built('severs', figures), more = by.length - without.length;
-  t.diagnostic(`severs: ${more} bytes more with it (at least 4000)`);
-  assert.ok(more >= 4000, `saying \`severs\` brings only ${more} bytes, so all games with figures carry it`);
+  t.diagnostic(`severs: ${more} bytes more with it (13500 to 16000)`);
+  assert.ok(more >= 13500, `saying \`severs\` brings only ${more} bytes, so all games with figures carry some of it`);
+  assert.ok(more <= 16000, `saying \`severs\` costs a game ${more} bytes, and it was 14443: what is new in it?`);
 });
 
 test('no shader of old things is in a game that doesn\'t say `wears`, not even a function of one', async () => {

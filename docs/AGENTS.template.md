@@ -56,6 +56,8 @@ see won                                  # optional render checkpoint during orc
 
 ## Make the starter your own
 
+Began with `orc new --empty`? Then there is nothing to throw away: write your rules in `game/game.blood`, change `plays/start.play` with them (`orc play --forget plays/start.play` first when it no longer fits), and go on with step 4.
+
 The folder began as a whole game: code, models, plays that passed. If yours is another game:
 
 1. Let go of its plays before you change the rules: `orc play --forget plays/*.play`, then delete those files. `plays/kept.json` is orc's own list of the plays that passed; never write into it. A play that is gone but still on that list makes `orc check` fail.

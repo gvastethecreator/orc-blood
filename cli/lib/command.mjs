@@ -8,7 +8,7 @@ takeKeys();
 
 const COMMANDS = {
   doctor: ['is this computer ready?', async () => { const m = await import('./doctor.mjs'); return { run: m.doctor, help: m.help }; }],
-  new: ['begin a game from a starter', async () => { const m = await import('./new.mjs'); return { run: m.create, help: m.help }; }],
+  new: ['begin a game from a starter, or from nothing', async () => { const m = await import('./new.mjs'); return { run: m.create, help: m.help }; }],
   check: ['is anything wrong?', async () => { const m = await import('./check.mjs'); return { run: m.check, help: m.help }; }],
   see: ['what does it look like?', async () => { const m = await import('./see.mjs'); return { run: m.see, help: m.help }; }],
   sense: ['what does the player have before them, in words?', async () => { const m = await import('./sense.mjs'); return { run: m.sense, help: m.help }; }],

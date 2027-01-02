@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { asked, keyNameHints, namesIn, strangers } from '../lib/names.mjs';
+import { asked, keyNameHints, namesIn, partsWithoutWord, strangers } from '../lib/names.mjs';
 import { game } from './kit.mjs';
 
 const STRIDER = fs.readFileSync(path.join(import.meta.dirname, '../../figure/files/strider.glb'));
@@ -29,6 +29,32 @@ test('names in actor calls and picture sweeps are looked at', () => {
   const calls = [...kit.matchAll(/^pub fn (?:Actor|Picture)\.(\w+)\((?:mut )?(?:a: Actor|p: Picture), ([^)]*)\)/gm)].map(([, call, takes]) => ({ call, kinds: [...takes.matchAll(/(clip|joint|tip|root|name): str/g)].map((m) => (m[1] === 'name' ? 'shape' : m[1] === 'clip' ? 'clip' : 'joint')), takes }));
   for (const name of ['stride', 'sweep']) assert.ok(calls.some((c) => c.call === name));
   for (const { call, kinds, takes } of calls) assert.deepEqual(asked(`a.${call}(${takes.split(', ').map((t) => (/: str$/.test(t) ? '"A"' : '1.0')).join(', ')})`).map((a) => a.kind), kinds, call);
+});
+
+test('a game that takes parts off figures and doesn\'t say `severs` is told the place and the line', () => {
+  const game = (...lines) => [{ file: 'game/game.blood', text: lines.join('\n') }], into = 'impl kit.Game for G {', word = '    fn severs() -> bool { true }';
+  const told = partsWithoutWord(game('struct G {}', into, '}', 'fn f(mut a: kit.Actor) {', '    a.lose(joint)', '    if a.sever(mut g.h, "arm.R", at, size, fly) is .Some(arm) {}', '}'));
+  assert.equal(told.where, 'game/game.blood:5');
+  assert.match(told.what, /^`lose` takes a part off a figure, and so does 1 more place, and the game doesn't say `severs`/);
+  assert.equal(told.fix, 'Write `fn severs() -> bool { true }` into its `impl kit.Game`, game/game.blood:2.');
+  for (const call of ['a.lose("arm.R")', 'if g.orc.sever(mut g.h, "arm.R", at, size, fly) is .Some(arm) {}', 'g.orc.sever(']) assert.ok(partsWithoutWord(game(into, '}', call)), call);
+  // a word in a remark, or one that says no, is none
+  for (const no of ['// fn severs() -> bool { true }', 'fn severs() -> bool { false }']) assert.ok(partsWithoutWord(game(into, no, '}', 'a.lose("arm.R")')), no);
+  for (const [why, ...lines] of [
+    ['it says the word', into, word, '}', 'a.lose("arm.R")'],
+    ['nothing is taken off', into, '}', 'a.regrow("arm.R") ; if a.has_lost("arm.R") {}'],
+    ['a remark and a text', into, '}', '// a.lose("arm.R")', 'p.say("a.lose(x)")'],
+    ['somebody loses, not something', into, '}', 'g.lose()', 'g.life.lose( )'],
+    ['a method of its own', into, '}', 'fn Purse.lose(mut p: Purse, coins: u32) {}', 'g.purse.lose(3)'],
+    ['a function of its own in another namespace', 'namespace score', 'pub fn lose(mut g: Game, points: u32) { g.points -= points }', into, '}', 'score.lose(mut g, 10)'],
+    ['a raw text', into, '}', 'let help = r"', 'a.lose(x)', '"'],
+  ]) assert.equal(partsWithoutWord(game(...lines)), null, why);
+  // beside a raw text all counts as it does without one: the call, its line and the word
+  assert.equal(partsWithoutWord(game('const ABOUT: str = r#"{"a": [', ']}"#', into, '}', 'a.lose("arm.R")')).where, 'game/game.blood:5');
+  assert.equal(partsWithoutWord([...game('a.lose("arm.R")'), { file: 'game/looks.blood', text: `${into}\n${word}\n}\nlet t = r"\n"` }]), null);
+  // the word may stand in another file, and the tests of a game draw nothing
+  assert.equal(partsWithoutWord([...game('a.lose("arm.R")'), { file: 'game/looks.blood', text: `${into}\n${word}\n}` }]), null);
+  assert.equal(partsWithoutWord([{ file: 'game/game_tests.blood', text: 'a.lose("arm.R")' }]), null);
 });
 
 test('whatever isn\'t surely a name is passed over', () => {

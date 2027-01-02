@@ -196,6 +196,9 @@ test('a first visit finds other places, addresses from the top, missing files an
     assert.match((await visit(at)).problems[0].what, /asks another place: example\.com/);
     page('fetch("/top.txt"); fetch("gone.txt"); setTimeout(draw, 500);');
     assert.deepEqual((await visit(at)).problems.map((p) => p.where).sort(), ['/top.txt', 'gone.txt']);
+    // A page in the middle of being loaded anew: for a moment it has neither a place for words nor a picture, and that is no fault.
+    fs.writeFileSync(path.join(at, 'index.html'), `<!doctype html><body><script>setTimeout(() => { document.body.innerHTML = '<canvas width="640" height="360"></canvas><div id="words"></div><div id="stop" hidden></div>'; const g = document.querySelector('canvas').getContext('2d'); g.fillStyle = 'red'; g.fillRect(0, 0, 99, 99); }, 1200);</script>`);
+    assert.deepEqual((await visit(at)).problems, []);
   } finally { fs.rmSync(at, { recursive: true }); }
 });
 

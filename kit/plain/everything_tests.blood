@@ -11,6 +11,7 @@ impl kit.Game for Everything {
     fn meshes_change() -> bool { true }
     fn decals() -> bool { true }
     fn cones() -> bool { true }
+    fn lit_smoke() -> bool { true }
     fn soft_shadows() -> bool { true }
     fn pools() -> bool { true }
     fn rooms() -> bool { true }
@@ -28,6 +29,22 @@ impl kit.Game for Everything {
     fn numbers(g: Self, mut n: kit.Numbers) {}
     fn auto(g: Self) -> Option<kit.Moves> { .None }
 }
+/// A game with figures that asks for no part at all: in it everybody is whole.
+struct Plain {}
+impl kit.Game for Plain {
+    fn about() -> kit.About { kit.about("plain") }
+    fn meshes(level: u32) -> Vec<kit.Mesh> { [] }
+    fn start(seed: u64, level: u32) -> Self { Plain {} }
+    fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {}
+    fn draw(g: Self, mut p: kit.Picture) {}
+    fn state(g: Self) -> kit.State { .Playing }
+    fn numbers(g: Self, mut n: kit.Numbers) {}
+    fn auto(g: Self) -> Option<kit.Moves> { .None }
+}
+fn Cast.pose(mut c: Cast, mut picture: kit.Picture, mut p: Painter) { c.pose_for<Plain>(mut picture, mut p) }
+fn Cast.pose_with_limbs(mut c: Cast, mut picture: kit.Picture, mut p: Painter) { c.pose_for<Everything>(mut picture, mut p) }
+fn Cast.hand(mut c: Cast, by: kit.Actor, name: str, hangs: bool, between: f32) -> Option<(kit.Vec3, kit.Turn)> { c.hand_of<Plain>(by, name, hangs, between) }
+fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> { c.stand_up_for<Plain>(a, between) }
 fn Painter.paint(mut p: Painter, picture: kit.Picture, width: u32, height: u32) { let nobody = Nobody {} ; p.paint_with(mut nobody, picture, width, height) }
 fn Painter.paint_with<O: Others>(mut p: Painter, mut others: O, picture: kit.Picture, width: u32, height: u32) { paint_game<Everything, O>(mut p, mut others, picture, width, height) }
 

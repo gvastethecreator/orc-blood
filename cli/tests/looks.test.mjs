@@ -75,7 +75,7 @@ test('no name stands in two rows, and every part that a row sends to is there', 
 test('what a row names is in the kit, and a part that a game has to ask for comes with its word', () => {
   const kit = fs.readdirSync(path.join(repo, 'kit')).filter((f) => f.endsWith('.blood') && !f.endsWith('_tests.blood')).map((f) => read(`kit/${f}`)).join('\n');
   const words = { 'kit.Harm': 'harms', 'p.decal(': 'decals', 'p.filter ': 'filters', 'p.update_mesh': 'meshes_change', 'cone: ': 'cones', 'size: 0.2': 'soft_shadows', 'p.pool(': 'pools', 'below: true': 'pools', 'caustics: ': 'pools', 'surf: ': 'pools',
-    'kit.ReflectionRoom': 'rooms', 'p.screen(': 'monitors', 'p.mirror(': 'wall_mirrors', 'p.sharp_at': 'depth_of_field', 'refract: ': 'refracts', 'p.warp(': 'refracts', '`highlight': 'highlights', 'p.thermal': 'highlights', 'p.wear ': 'wears', '.sever(': 'severs', 'p.limb(': 'severs' };
+    'kit.ReflectionRoom': 'rooms', 'p.screen(': 'monitors', 'p.mirror(': 'wall_mirrors', 'p.sharp_at': 'depth_of_field', 'refract: ': 'refracts', 'p.warp(': 'refracts', '`highlight': 'highlights', 'p.thermal': 'highlights', 'p.wear ': 'wears', '.sever(': 'severs', '.lose(': 'severs', 'p.limb(': 'severs' };
   for (const { names: [name], here } of readLooks()) {
     for (const [, of, what] of here.matchAll(/\b(kit|p|hills)\.(\w+)/g)) assert.match(kit, new RegExp(of === 'kit' ? `pub (fn|struct|enum) ${what}\\b` : `fn (Picture|Heightfield)\\.${what}\\b|^ +pub ${what}:`, 'm'), `${name}: ${of}.${what}`);
     for (const [part, word] of Object.entries(words)) if (here.includes(part)) assert.ok(here.includes(`fn ${word}() -> bool { true }`) && kit.includes(`fn ${word}() -> bool`), `${name}: ${part} without fn ${word}`);

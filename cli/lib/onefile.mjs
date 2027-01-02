@@ -83,6 +83,7 @@ export function oneFileWithReport(folder) {
   #licences a { color: #9cf; }
   #licences pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 </style>`);
+  page = page.replace('<script src="begin.js"></script>\n', '');      // nothing can be missing where all is in one file
   const back = replaced(licences, '<a href="./">', '<a href="#">');
   const html = replaced(page, '<script type="module" src="main.js"></script>', `<section id="licences">\n${back.trim()}\n</section>\n${held.join('\n')}\n<script type="module">\n${quiet(START + inside(workers) + joined('main.js', read))}</script>`);
   const totalBytes = Buffer.byteLength(html), payloadBytes = entries.reduce((n, e) => n + e.embeddedBytes, 0);

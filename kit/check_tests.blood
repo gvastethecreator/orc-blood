@@ -470,6 +470,13 @@ impl Game for Shining {
         if g.part == 4 { p.add(Thing { shape: .Ball, at: UP, highlight: .Some(rgb(0xFFA060)) }) }
         if g.part == 5 { p.thermal = 0.5 }
         if g.part == 7 { let (a, h) = (actor("fox.glb", 1.0, Vec3 {}), heap(2)) ; if a.sever(mut h, "tail", UP, UP, UP) is .Some(l) { p.limb(l, h) } }
+        // only lost, by somebody who stands there and by somebody who is carried; grown again; and only asked for
+        if g.part == 8 || g.part == 9 {
+            let (a, b) = (actor("fox.glb", 1.0, Vec3 {}), actor("fox.glb", 1.0, Vec3 {}))
+            b.lose("tail")
+            if g.part == 8 { p.actor(b) } else { p.actor(a) ; p.actor_on(a, "back", b, Vec3 {}, Turn {}) }
+        }
+        if g.part == 10 { let a = actor("fox.glb", 1.0, Vec3 {}) ; a.lose("tail") ; a.regrow("tail") ; a.regrow("ear") ; if !a.has_lost("tail") { p.actor(a) } }
         if g.part == 3 { p.reflect = .Some(Reflect { room: .Some(ReflectionRoom { low: vec3(-1.0, -1.0, -1.0), high: vec3(1.0, 1.0, 1.0), at: Vec3 {} }) }) }
     }
     fn state(g: Self) -> State { .Playing }
@@ -535,6 +542,20 @@ test "soft shadows, pools, rooms, shapes behind walls, thermal vision and lost p
     let r = run<Shining>(6, 1)
     let _ = r.picture(1.0)
     assert r.problem().is_empty()
+}
+test "a figure that lost something in a game without `severs` is told of once, and the game goes on with the whole figure" {
+    for part in [8u64, 9] {
+        let r = run<Shining>(part, 1)
+        let first = r.picture(1.0)
+        assert first.actors.len() == 1 && first.actors_on.len() == part - 8
+        let told = r.problem().to_owned()
+        assert told.contains("fn severs() -> bool { true }")
+        r.step(Moves {})
+        assert r.picture(1.0).actors.len() == 1 && r.problem() == told
+    }
+    // what grew again was not lost, and asking costs nothing
+    let r = run<Shining>(10, 1)
+    assert r.picture(1.0).actors.len() == 1 && r.problem().is_empty()
 }
 test "a part that the game doesn't say it uses is left out and told, and stays when it says so" {
     let r = run<Silent>(1, 1)

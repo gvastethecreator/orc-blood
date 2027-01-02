@@ -719,11 +719,51 @@ test('14. The corners that a piece lies on are real ones, and none of it is left
   const gaps = Array.from({ length: 400 }, (_, i) => { const y = 1 - (i + 0.5) / 200, r = Math.sqrt(1 - y * y), d = [Math.cos(i) * r, y, Math.sin(i) * r]; return high(ball, d) - high(kept, d); });
   assert.ok(Math.max(...gaps) < 0.016, `${Math.max(...gaps)}`);
   assert.ok(gaps.reduce((a, b) => a + b) / gaps.length < 0.003);
-  // and they stand in the rules, 32 for each piece; a flat pane has none
+  // and they stand in the rules, 32 for each piece; of a flat pane it is the outline of each shard
   const made = cracked(buildGlb({ meshes: [makeBox('box', 0, 0, 0, 0.4, 0.4, 0.4)], nodes: [{ name: 'box', mesh: 0 }] }), { as: 'stone', pieces: 8 }), text = rulesOf('box', made.bits, made.glb);
   assert.match(text, new RegExp(`BOX_CORNERS: \\[f32; ${made.bits.pieces.length * 96}\\]`));
   const pane = cracked(buildGlb({ meshes: [makeBox('pane', 0, 0, 0, 1.0, 1.2, 0.005)], nodes: [{ name: 'pane', mesh: 0 }] }), { as: 'glass' });
-  assert.match(rulesOf('pane', pane.bits, pane.glb), /PANE_SETS, \[\]\)/);
+  const rules = rulesOf('pane', pane.bits, pane.glb), row = /PANE_CORNERS: \[f32; (\d+)\] = \[\n([^\]]*)\n\]/.exec(rules), numbers = row[2].split(',').map((x) => x.trim()).filter(Boolean).map(Number);
+  assert.match(rules, /bits_of\(3, \.Glass,.* PANE_SETS, PANE_CORNERS\)/);
+  assert.equal(numbers.length, Number(row[1]));
+  // one for each shard of every fourth pattern, for the others are its mirrors; together they are the pane six times over
+  let at = 0, many = 0, area = 0;
+  while (at < numbers.length) { const n = numbers[at], p = Array.from({ length: n }, (_, i) => numbers.slice(at + 1 + i * 2, at + 3 + i * 2)); for (let i = 0; i < n; i++) { const [a, b] = [p[i], p[(i + 1) % n]]; area += (a[0] * b[1] - a[1] * b[0]) / 2; } at += 1 + 2 * n; many++; }
+  assert.equal(many * 4, pane.bits.pieces.length);
+  assert.ok(Math.abs(area - 6 * 1.2) < 0.01, `${area}`);
+});
+
+test('14b. A great sheet of a pane has cracks across it that open only where it lands, and no part of it is a big one', () => {
+  for (const seed of [1, 2, 3]) {
+    const { bits } = cracked(buildGlb({ meshes: [makeBox('pane', 0, 0, 0, 1.0, 1.2, 0.005)], nodes: [{ name: 'pane', mesh: 0 }] }), { as: 'glass', seed }), later = bits.joints.filter((j) => j.later);
+    assert.ok(Math.max(...bits.pieces.map((p) => p.kg)) < 1.0, 'a shard of a kilo lies there like a tabletop');
+    assert.ok(later.length > 24 && later.length < bits.joints.length / 3, `${later.length} of ${bits.joints.length}`);
+    for (const s of bits.sets) assert.ok(s.pieces[1] - s.pieces[0] <= 80);
+    // in the rules they have their width below nothing
+    const rows = /PANE_JOINTS: \[f32; \d+\] = \[\n([^\]]*)\n\]/.exec(rulesOf('pane', bits, Buffer.alloc(8)))[1].split('\n').map((l) => l.split(',').map(Number));
+    assert.equal(rows.filter((x) => x[8] < 0).length, later.length);
+  }
+});
+
+test('14c. A stone with an old crack in it splits along that crack, and one without is cut as before', () => {
+  // a block with a groove across its top, a third deep: two walls that face each other 2 cm apart, askew to its sides
+  const [w, h, d, deep, half] = [0.4, 0.4, 0.3, 0.14, 0.01], at = [], idx = [], out = [[-w, 0], [-half, 0], [half, 0], [w, 0], [w, h - deep], [w, h], [half, h], [half, h - deep], [-half, h - deep], [-half, h], [-w, h], [-w, h - deep]], steps = 12;
+  const lean = (x, z) => x + 0.15 * z;
+  const quad = (p) => { const n = at.length / 3; for (const [x, y, z] of p) at.push(lean(x, z), y, z); idx.push(n, n + 1, n + 2, n, n + 2, n + 3); };
+  for (let i = 0; i < out.length; i++) { const [a, b] = [out[i], out[(i + 1) % out.length]]; for (let k = 0; k < steps; k++) { const [z, y] = [-d + 2 * d * k / steps, -d + 2 * d * (k + 1) / steps]; quad([[a[0], a[1], z], [a[0], a[1], y], [b[0], b[1], y], [b[0], b[1], z]].reverse()); } }
+  const ends = [[[-w, 0], [-half, 0], [-half, h - deep], [-w, h - deep]], [[-w, h - deep], [-half, h - deep], [-half, h], [-w, h]], [[-half, 0], [half, 0], [half, h - deep], [-half, h - deep]], [[half, 0], [w, 0], [w, h - deep], [half, h - deep]], [[half, h - deep], [w, h - deep], [w, h], [half, h]]];
+  for (const q of ends) { quad(q.map(([x, y]) => [x, y, d])); quad(q.map(([x, y]) => [x, y, -d]).reverse()); }
+  const normals = new Float32Array(at.length); for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+  const glb = (places) => buildGlb({ meshes: [{ name: 'rock', positions: new Float32Array(places), normals, uvs: new Float32Array(at.length / 3 * 2), indices: new Uint32Array(idx) }], nodes: [{ name: 'rock', mesh: 0 }] });
+  const torn = (bits) => { let across = 0; for (const p of bits.pieces) { const sides = p.corners.map((c) => c[0] - 0.15 * c[2]); if (Math.min(...sides) < -0.05 && Math.max(...sides) > 0.05) across++; } return across; };
+  for (const seed of [1, 2, 3]) {
+    const { bits } = cracked(glb(at), { as: 'stone', pieces: 16, seed });
+    assert.equal(torn(bits), 0, `seed ${seed}: a piece reaches over the old crack`);
+    assert.ok(bits.pieces.length >= 8);
+  }
+  // the same block with its groove filled nearly to the top: a notch is no crack
+  const filled = at.map((y, i) => (i % 3 === 1 && Math.abs(y - (h - deep)) < 1e-9 ? h - 0.01 : y));
+  assert.ok(torn(cracked(glb(filled), { as: 'stone', pieces: 16, seed: 1 }).bits) > 0);
 });
 
 test('15. Pieces that still sit together leave no pinhole: their outside is closed to the last digit, and so is every broken face', () => {
@@ -842,4 +882,30 @@ test('20. Cut anew, a thing keeps the numbers of its earlier cuts to the last di
   assert.deepEqual(cutsIn(d, 'box').at(-1), cutsIn(a, 'box')[0]);
   // what the kit is given has as many numbers as it says
   for (const cut of cutsIn(c, 'box')) for (const x of cut) assert.equal(x.text.split(',').filter((e) => e.trim()).length, x.many);
+});
+
+test('21. Clay: small bites out of the glaze along both sides of a joint are meshes of their own, never in a piece, and lie on the skin within reach of the break', () => {
+  const vase = makeRevolved('vase', [[0.075, 0], [0.135, 0.1], [0.145, 0.22], [0.085, 0.32], [0.079, 0.32], [0.139, 0.22], [0.129, 0.1], [0.069, 0.012]], 24);
+  const { glb, bits } = cracked(buildGlb({ meshes: [vase], nodes: [{ name: 'vase', mesh: 0 }] }), { as: 'clay', pieces: 18 }), { json, bin } = parseGlb(glb), many = bits.joints.length, inside = json.materials.findIndex((m) => m.name === KINDS.clay.inside.name);
+  const cornersIn = (node, material) => json.meshes[node.mesh].primitives.filter((p) => p.material === material).flatMap((p) => { const at = readAccessor(json, bin, p.attributes.POSITION); return Array.from({ length: at.length / 3 }, (_, i) => [at[3 * i], at[3 * i + 1], at[3 * i + 2]]); });
+  const edgesIn = (node, material) => json.meshes[node.mesh].primitives.filter((p) => p.material === material).flatMap((p) => { const at = readAccessor(json, bin, p.attributes.POSITION), order = readAccessor(json, bin, p.indices), corner = (i) => [at[3 * i], at[3 * i + 1], at[3 * i + 2]]; return Array.from({ length: order.length }, (_, i) => [corner(order[i]), corner(order[i % 3 === 2 ? i - 2 : i + 1])]); });
+  const far = (p, [a, b]) => { const u = b.map((x, k) => x - a[k]), v = p.map((x, k) => x - a[k]), t = Math.max(0, Math.min(1, u.reduce((s, x, k) => s + x * v[k], 0) / (u.reduce((s, x) => s + x * x, 0) || 1))); return Math.hypot(...v.map((x, k) => x - t * u[k])); };
+  const both = new Set(), deep = 0.32 * 0.02 + 0.0004;
+  let deepest = 0;
+  for (const node of json.nodes) {
+    const [, number] = /^crack\.(\d+)$/.exec(node.name) ?? [];
+    if (number === undefined || +number < many) continue;
+    assert.ok(+number < 3 * many, node.name);
+    const joint = Math.floor((+number - many) / 2), side = (+number - many) % 2, piece = json.nodes.find((n) => n.name === `bit.${side ? bits.joints[joint].b : bits.joints[joint].a}`), face = edgesIn(piece, inside), at = cornersIn(node, inside);
+    assert.ok(at.length >= 3);
+    both.add(joint);
+    // no corner lies further from the edge of its own piece's broken face than a bite is deep
+    for (const p of at) deepest = Math.max(deepest, Math.min(...face.map((e) => far(p, e))));
+  }
+  assert.ok(both.size > many * 0.7, `bites at ${both.size} of ${many} joints only`);
+  assert.ok(deepest < deep * 1.5, `one lies ${(deepest * 1000).toFixed(1)} mm from its own piece's break`);
+  assert.match(rulesOf('vase', bits, glb), /kit\.bits_of\(2, \.Clay/);
+  const rock = cracked(buildGlb({ meshes: [makeBox('rock', 0, 0, 0, 0.6, 0.5, 0.7)], nodes: [{ name: 'rock', mesh: 0 }] }), { as: 'stone', pieces: 8 });
+  assert.match(rulesOf('rock', rock.bits, rock.glb), /kit\.bits_of\(1, \.Stone/);
+  assert.ok(parseGlb(rock.glb).json.nodes.every((n) => !/^crack\./.test(n.name) || +n.name.slice(6) < rock.bits.joints.length));
 });

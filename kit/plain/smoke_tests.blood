@@ -1,0 +1,30 @@
+namespace plain
+
+/// What a painter hands over for its shaders.
+priv fn handed(mut p: Painter) -> str {
+    p.prepare([])
+    "${times(p.out.bytes(), "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$SPRITE_WGSL")} usual, ${times(p.out.bytes(), "fn lamps_in_smoke(")} lit"
+}
+test "a game that doesn't say lit_smoke draws smoke with exactly the shader it always had" {
+    for level in 0..3u32 {
+        let (usual, lit) = (Painter.new(level), Painter.new(level))
+        lit.has_lit_smoke()
+        assert usual.sprites == SPRITE_WGSL && handed(mut usual) == "1 usual, 0 lit" && handed(mut lit) == "0 usual, 1 lit"
+    }
+}
+test "the places that lit smoke changes are there once, and nothing else changes" {
+    for (at, _) in SMOKE_CHANGES { assert times(std.bytes.of_str(SPRITE_WGSL), at) == 1 }
+    let p = Painter.new(1)
+    p.has_lit_smoke()
+    let back = p.sprites.clone()
+    for (at, new) in SMOKE_CHANGES { assert back.contains(new) ; back = swapped(back, new, at) }
+    assert back == "$SPRITE_WGSL$SMOKE_WGSL$NO_SPOTS"
+}
+test "lit smoke asks the cone of a lamp, whichever way the game has them" {
+    let (round, cone) = (Painter.new(1), Painter.new(1))
+    cone.has_cones()
+    round.has_lit_smoke()
+    cone.has_lit_smoke()
+    assert times(std.bytes.of_str(round.sprites), "fn spot_weight(") == 1 && times(std.bytes.of_str(cone.sprites), "fn spot_weight(") == 1
+    assert cone.sprites.contains("fn spot_light(") && !round.sprites.contains("fn spot_light(")
+}

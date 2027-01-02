@@ -2126,12 +2126,32 @@ test "only bending glass or a warp copies the lit picture, once for all 64" {
 
 test "bending glass and a lens change the light from behind them and leave the haze before them alone" {
     // in fog that hides everything one saw a darker disc and a bright ring
-    assert BEND_GLASS_WGSL.contains("mix(haze_before(through.rgb, p.place), through.rgb, mix(vec3f(1.0), p.tint.rgb, 0.32))")
+    assert BEND_GLASS_WGSL.contains("mix(haze_before(through.rgb, p.place), through.rgb, max(mix(vec3f(1.0), p.tint.rgb, deep), vec3f(0.3)))")
+    // only a flat sheet gets deeper than this, mirrors a dim room and has a bright rim: a bubble or a bottle with `glow` stays what it was
+    assert BEND_GLASS_WGSL.contains("if (p.rim > -0.5) {\n      deep = 0.32 + 0.68 * slant;") && !BEND_GLASS_WGSL.contains("\n    deep = ")
+    assert BEND_GLASS_WGSL.contains("if (p.rim > 0.0) { sunny = ") && BEND_GLASS_WGSL.contains("select(-1.0, ") && BEND_GLASS_WGSL.contains("surface.x >= 2.0)")
     assert WARP_WGSL.contains("seen.rgb + (seen.rgb - haze_before(seen.rgb, p.place)) * rim")
     let p = ready([])
     let air = times(p.out.bytes(), "fn in_haze(")
     p.prepare_glass()
     assert times(p.out.bytes(), "fn haze_before(") == 2 && times(p.out.bytes(), "fn in_haze(") == air + 2
+}
+
+test "only a flat sheet of glass is told from a bubble, and a bubble's numbers are what they were" {
+    let (round, flat, old) = (std.bytes.Bytes.new(), std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    let t = kit.Thing { shape: .Ball, at: kit.RIGHT, refract: 0.35, glow: 1.0, rough: 0.5 }
+    for thin in [false, true] {
+        let p = ready([])
+        let q = kit.Picture.new()
+        q.camera = from_afar()
+        q.add(kit.Thing { thin, ..t })
+        p.paint(q, 640, 360)
+        if thin { let _ = p.lenses(q, [(0, 0)], 0, mut flat, mut [], mut [], mut []) } else { let _ = p.lenses(q, [(0, 0)], 0, mut round, mut [], mut [], mut []) }
+    }
+    assert thing_bytes(mut old, kit.Thing { metal: 0.35, ..t }, from_afar().at)
+    assert round.view_of() == old.view_of() && flat.len() == round.len()
+    assert float(round.view_of(), 16) == 0.5 && float(flat.view_of(), 16) == 2.5
+    for k in 0..20u64 { if k != 16 { assert float(flat.view_of(), k) == float(round.view_of(), k) } }
 }
 
 test "bending glass prepared at the start shares no number with harm, marks or screens" {
