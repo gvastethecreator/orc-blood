@@ -37,6 +37,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `kit.Surround`: far-off foes and those unable to go for a second no longer hold inner rings against nearer active ones, and huge `away` or `room` values stay finite.
 - The bright white lines in dark hollows beside something that glows, such as under the jaw of a stone giant with burning signs, are gone; from close by a faint rest can stay. What a lamp mirrors in a surface goes dark in a hollow, as its plain light and the sky's do already. Shiny things in a corner under a lamp shine a little less.
 - `p.nebula`: a sky with a nebula costs less, and the picture is the same to the byte. Where the nebula leaves the sky dark it is no longer worked out. The starter `space` on a Radeon 610M, low, 1920 by 1080: 29 pictures a second instead of 24.
+- `kit.follow`: in deep falls (2 to 40 m) the figure stays in view from head to feet, with only the tilt needed within `lowest` (`fall_tilt = false` turns it off); jumps and steps under 2 m stay as before, while games that aim through the camera in a deep fall may see another view and have kept plays end otherwise.
 
 ## 0.14.0 (2027-01-02)
 
