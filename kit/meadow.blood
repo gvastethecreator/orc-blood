@@ -22,24 +22,31 @@ pub struct Turf {
     pub color: Color = Color { r: 104, g: 132, b: 56 }
 }
 
-/// What the picture gets of a meadow. `Picture.meadow` makes it.
+/// What the picture gets of a meadow: `Picture.meadow` makes it, and nobody changes it afterwards, for most of it goes to the card only once.
 pub struct MeadowNet {
-    pub corner: Vec3 = Vec3 {}
+    corner: Vec3 = Vec3 {}
     /// From one corner of the net to the next, metres, and how many corners there are. `y` is nothing.
-    pub apart: Vec3 = Vec3 {}
-    pub wide: u64 = 0
-    pub deep: u64 = 0
+    apart: Vec3 = Vec3 {}
+    wide: u64 = 0
+    deep: u64 = 0
     /// For each corner, row by row along x: how high the ground is,
-    pub ground: Vec<f32> = []
+    ground: Vec<f32> = []
     /// how long the blades are, in the upper 16 bits, and their colour, 5, 6 and 5 bits,
-    pub looks: Vec<u32> = []
+    looks: Vec<u32> = []
     /// and from the lowest byte up: which way they lie, how flat, how much is mown and how much is burnt. 0: they stand.
-    pub marks: Vec<u32> = []
+    marks: Vec<u32> = []
     /// Another number for other ground or other grass, so that the card gets it only once.
-    pub stamp: u64 = 0
+    stamp: u64 = 0
     /// Why there is none.
-    pub wrong: str = ""
+    wrong: str = ""
 }
+/// What the painter asks for: where it begins, from one corner to the next, how many there are along x and z,
+pub fn MeadowNet.form(n: MeadowNet) -> (Vec3, Vec3, u64, u64) { (n.corner, n.apart, n.wide, n.deep) }
+/// the three lists, and the number that says whether it is another one.
+pub fn MeadowNet.heights(n: MeadowNet) -> [f32] { n.ground.view_of() }
+pub fn MeadowNet.blades(n: MeadowNet) -> [u32] { n.looks.view_of() }
+pub fn MeadowNet.traces(n: MeadowNet) -> [u32] { n.marks.view_of() }
+pub fn MeadowNet.number(n: MeadowNet) -> u64 { n.stamp }
 
 pub struct Meadow {
     /// Seconds until what lies flat stands again. 0: never.
@@ -116,9 +123,11 @@ priv fn MeadowNet.off(n: MeadowNet, at: Vec3, x: u64, z: u64) -> Vec3 {
 }
 
 /// Somebody stands, goes, rolls or lands at `at`, and the grass up to `wide` metres round lies down: along `velocity`, and away from the middle.
-/// `at` is where the feet or the tyre touch the ground. Whoever is above the tips, as in a jump, presses nothing.
+/// `at` is where the feet or the tyre touch the ground. Whoever is above the tips, as in a jump, presses nothing. In a large meadow, whose net has
+/// a corner every metre, it is at least a metre round, or one would walk through between them.
 pub fn Meadow.press(mut m: Meadow, at: Vec3, wide: f32, velocity: Vec3 = Vec3 {}) {
-    let .Some((x0, x1, z0, z1)) = m.net.under(at, wide) else { return }
+    let round = if wide > 0.0 { wide.max(m.net.apart.x).max(m.net.apart.z) } else { wide }
+    let .Some((x0, x1, z0, z1)) = m.net.under(at, round) else { return }
     let go = if whole3(velocity) { velocity.level() } else { Vec3 {} }
     let pull = if go.length() > 0.1 { go.unit_or(AHEAD).times(1.5) } else { Vec3 {} }
     for z in z0..=z1 {
@@ -128,14 +137,14 @@ pub fn Meadow.press(mut m: Meadow, at: Vec3, wide: f32, velocity: Vec3 = Vec3 {}
             let above = at.y - m.net.ground[i]
             if high <= 0.0 || above >= high || above < -BELOW { continue }
             let off = m.net.off(at, x, z)
-            let near = 1.0 - off.length() / wide
+            let near = 1.0 - off.length() / round
             if near <= 0.0 { continue }
             // whoever sinks into it presses more with every centimetre, so nothing jumps
             let flat = ((near * 2.0).min(1.0) * (1.0 - above.max(0.0) / high) * 255.0).round().to_u32()
             let old = m.net.marks[i]
             let was = old >> 8 & 255
             if flat <= was { continue }
-            let way = off.times(1.0 / wide).plus(pull)
+            let way = off.times(1.0 / round).plus(pull)
             let turn = if way.length() > 0.001 { (yaw_of(way) / std.f32.TAU * 256.0).round().to_i32() & 255 } else { (old & 255).to_i32() }
             if was == 0 { m.lying.push(i.to_u32()) }
             m.net.marks[i] = old & 0xFFFF0000 | flat << 8 | turn.to_u32()
@@ -152,6 +161,7 @@ priv fn Meadow.take(mut m: Meadow, at: Vec3, wide: f32, byte: u32) -> f32 {
     // a blade narrower than the net still meets the corner next to it
     let side = m.net.apart.x.max(m.net.apart.z)
     let .Some((x0, x1, z0, z1)) = m.net.under(at, if wide > 0.0 { wide + side * 0.5 } else { wide }) else { return 0.0 }
+    // so many quarters of what lies between four corners belong to a corner: all in the middle, half at a side, one at the end of two sides
     let taken = 0u64
     for z in z0..=z1 {
         for x in x0..=x1 {
@@ -163,12 +173,13 @@ priv fn Meadow.take(mut m: Meadow, at: Vec3, wide: f32, byte: u32) -> f32 {
             let old = m.net.marks[i]
             let was = old >> byte & 255
             if gone <= was { continue }
-            taken += (gone - was).to_u64()
+            let quarters = (if x == 0 || x == m.net.wide - 1 { 1u64 } else { 2 }) * (if z == 0 || z == m.net.deep - 1 { 1 } else { 2 })
+            taken += (gone - was).to_u64() * quarters
             if old >> 16 == 0 { m.mown.push(i.to_u32()) }
             m.net.marks[i] = old - (was << byte) + (gone << byte)
         }
     }
-    taken.to_f32() / 255.0 * m.net.apart.x * m.net.apart.z
+    taken.to_f32() / 1020.0 * m.net.apart.x * m.net.apart.z
 }
 
 /// 1/60 second: what lies stands up a little, and what was mown or burnt grows a little.

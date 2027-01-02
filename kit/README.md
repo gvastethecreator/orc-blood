@@ -1891,7 +1891,8 @@ p.meadow(g.grass)
 - `g.grass.high(at)` is how high it stands there now, in metres: to hide somebody in it, to slow them down, or to choose the sound of a step. What is pressed, mown or burnt counts.
 - Who jumps presses nothing while they are above the tips, and who walks on a bridge over the grass doesn't either.
 - It goes with `p.wind`, in gusts over the whole field. A step costs only what lies or grows back.
-- One meadow has up to 256 by 256 metres, or as much in another shape. Up to 64 by 64 metres its traces are 25 cm fine, in the largest a metre. Up to four in one picture.
+- One meadow has up to 256 by 256 metres, or as much in another shape. Up to 64 by 64 metres its traces are 25 cm fine, in the largest a metre, and there whoever goes presses at least a metre round. Up to four in one picture.
+- A save doesn't keep what lies, is mown or is burnt: after loading it stands as in `start`. Keep the places that matter yourself, and call `cut` there again.
 - One sees blades up to 32 metres on the low level, 48 on medium and 70 on high, fewer and wider ones with distance; farther away only your ground. Mirrors, wet floors and monitors don't show them.
 - What lies in the grass, such as a ball or a dropped key, is hidden by it as in a real meadow: shorten it there with `high`, or mow it.
 

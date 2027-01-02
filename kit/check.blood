@@ -246,10 +246,8 @@ fn Picture.mend_pools(mut p: Picture) -> str {
 }
 priv fn odd_net(n: MeadowNet) -> str {
     if !n.wrong.is_empty() { return n.wrong.clone() }
-    let all = n.ground.len()
-    if n.wide < 2 || n.deep < 2 || n.wide > all || n.deep > all || n.wide * n.deep != all || n.looks.len() != all || n.marks.len() != all { return "has lists that don't fit its size. Hand over what kit.meadow made" }
-    if !(whole3(n.corner) && n.apart.x > 0.0 && n.apart.z > 0.0 && whole(n.apart.x) && whole(n.apart.z)) { return "has a net at ${say(n.corner)} with ${say(n.apart)} between its corners" }
-    ""
+    // all else nobody can change from outside (meadow.blood)
+    if n.wide < 2 || n.deep < 2 { "was never laid out. Put in what kit.meadow made, with p.meadow(..)" } else { "" }
 }
 fn Picture.mend_meadows(mut p: Picture) -> str {
     let why = ""

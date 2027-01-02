@@ -42,7 +42,7 @@ test "the net goes to the card once, and then only the rows where somebody went"
     m.press(kit.vec3(5.0, 0.0, -2.0), 0.4)
     let rows = sent(painted(mut p, over(m), 640, 360))
     assert rows.len() == 2 && rows.all { w => w[1] >= 81 * 81 * 8 && w[1] % 4 == 0 && w[2] % (81 * 4) == 0 && w[2] <= 81 * 4 * 3 }
-    assert p.meadow_room.sown[0].marks == over(m).meadows[0].marks
+    assert p.meadow_room.sown[0].marks.view_of() == over(m).meadows[0].traces()
     // another meadow in its place: of the same size, and of another
     let other = kit.meadow(kit.vec3(-10.0, 0.0, -20.0), 20.0, 20.0, { (x: f32, z: f32) -> kit.Turf => kit.Turf { high: 0.3 } })
     let all = painted(mut p, over(other), 640, 360)
@@ -81,4 +81,21 @@ test "a plot holds all of its blades, whatever shape the field has" {
         }
         assert (all - wide * deep).abs() < wide * deep * 0.001
     }
+}
+
+test "long grass that lies towards the camera is drawn, though its plot stands beside what the camera sees" {
+    // blades of four metres from x = 0 on, and the camera looks along them from four metres beside: nothing there but what lies over
+    let tall: fn(f32) -> kit.Picture = { steep => let q = kit.Picture.new() ; q.camera = kit.camera(kit.vec3(-4.0, 1.0, 1.0), kit.vec3(-4.0, 1.0, -10.0), 10.0) ; q.meadow(kit.meadow(kit.vec3(0.0, 0.0, -8.0), 4.0, 4.0, { (x: f32, z: f32) -> kit.Turf => kit.Turf { ground: x * steep, high: 4.0 } })) ; q }
+    let p = ready([])
+    let _ = painted(mut p, tall(0.0), 640, 360)
+    assert p.meadow_room.draws.len() == 1
+    // what is short doesn't reach there
+    let q = tall(0.0)
+    q.meadows.clear()
+    q.meadow(kit.meadow(kit.vec3(0.0, 0.0, -8.0), 4.0, 4.0, { (x: f32, z: f32) -> kit.Turf => kit.Turf { high: 0.4 } }))
+    let _ = painted(mut p, q, 640, 360)
+    assert p.meadow_room.draws.is_empty()
+    // on a slope they reach as much higher or lower as the ground would be there
+    let a = plots_of(tall(1.0).meadows[0])[0]
+    assert a.lean > 4.9 && a.lift > 4.9 && plots_of(tall(0.0).meadows[0])[0].lift == 0.0
 }

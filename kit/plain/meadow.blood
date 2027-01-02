@@ -25,9 +25,10 @@ priv const THICK: [(f32, f32, f32); 3] = [(36.0, 5.0, 32.0), (64.0, 7.0, 48.0), 
 
 /// What lies on the card of a meadow.
 struct Sown { stamp: u64, marks: Vec<u32>, plots: Vec<Bed> }
-/// A plot: where it begins in the world, how large it is, from where to where its blades reach, and its number.
+/// A plot: where it begins in the world, how large it is, from where to where its blades reach while they stand, and its number. `lean`: so far
+/// they reach out of it when they lie, and `lift` higher or lower, for they follow the slope.
 @derive(Copy)
-struct Bed { x: f32, z: f32, wide: f32, deep: f32, low: f32, high: f32, number: u32 }
+struct Bed { x: f32, z: f32, wide: f32, deep: f32, low: f32, high: f32, lean: f32, lift: f32, number: u32 }
 /// So many copies of a blade with so many corners.
 @derive(Copy)
 struct Mowing { meadow: u64, ring: u64, blades: u32, first: u32, plots: u32 }
@@ -74,8 +75,8 @@ fn Painter.mow(mut p: Painter, picture: kit.Picture, view: View) {
     let bytes = std.bytes.Bytes.new()
     let plots = 0u64
     for n in 0..std.num.min(picture.meadows.len(), MOST_MEADOWS) {
-        let m = picture.meadows[n]
-        p.sow(n, m)
+        p.sow(n, picture.meadows[n])
+        let (corner, apart, wide, deep) = picture.meadows[n].form()
         // near ones first, and of each ring as many blades as its nearest plot needs
         let near: Vec<(f32, u64)> = []
         for i in 0..p.meadow_room.sown[n].plots.len() {
@@ -83,8 +84,7 @@ fn Painter.mow(mut p: Painter, picture: kit.Picture, view: View) {
             let off = kit.vec3(eye.x - eye.x.clamp(a.x, a.x + a.wide), eye.y - eye.y.clamp(a.low, a.high), eye.z - eye.z.clamp(a.z, a.z + a.deep)).length()
             if off >= end { continue }
             let half = kit.vec3(a.wide * 0.5, (a.high - a.low) * 0.5, a.deep * 0.5)
-            // a blade at the edge leans out of its plot, by no more than it is long
-            let lean = kit.vec3(half.x + LEANS, half.y, half.z + LEANS)
+            let lean = kit.vec3(half.x + a.lean, half.y + a.lift, half.z + a.lean)
             let block = Block { middle: kit.vec3(a.x + half.x, a.low + half.y, a.z + half.z), halves: [kit.vec3(lean.x, 0.0, 0.0), kit.vec3(0.0, lean.y, 0.0), kit.vec3(0.0, 0.0, lean.z)] }
             if view.sees(block) { near.push((off, i)) }
         }
@@ -99,8 +99,8 @@ fn Painter.mow(mut p: Painter, picture: kit.Picture, view: View) {
             let blades = blades_on(PLOT * PLOT * share * share.sqrt(), p.level)
             let _ = put(mut bytes, [
                 a.x - eye.x, a.z - eye.z, a.wide, a.deep,
-                (a.x - m.corner.x) / m.apart.x, (a.z - m.corner.z) / m.apart.z, m.wide.to_f32(), m.deep.to_f32(),
-                m.apart.x, m.apart.z, a.number.to_f32(), RINGS[ring].0.to_f32(),
+                (a.x - corner.x) / apart.x, (a.z - corner.z) / apart.z, wide.to_f32(), deep.to_f32(),
+                apart.x, apart.z, a.number.to_f32(), RINGS[ring].0.to_f32(),
                 blades_on(PLOT * PLOT, p.level).to_f32() * thick, full, end, pixel,
             ])
             // a step finer than a ring: within one the far half needs far fewer
@@ -115,61 +115,71 @@ fn Painter.mow(mut p: Painter, picture: kit.Picture, view: View) {
     }
     if plots > 0 { p.out.write_buffer(PLOTS, 0, bytes.view_of()) }
 }
-priv const LEANS: f32 = 1.0
+/// Of its length in the net a blade grows to at most 1.24 (meadow.wgsl `high`), and it is as wide as a fifth of that.
+priv const GROWS: f32 = 1.3
+priv const SPREADS: f32 = 1.56
 
 /// The net of the meadow with this number: all of it when it is another one, else the rows whose marks changed.
 priv fn Painter.sow(mut p: Painter, n: u64, m: kit.MeadowNet) {
-    let count = m.ground.len()
+    let (_, _, wide, deep) = m.form()
+    let (marks, count) = (m.traces(), m.heights().len())
     let id = NETS + n.to_u32()
-    if n >= p.meadow_room.sown.len() || p.meadow_room.sown[n].stamp != m.stamp || p.meadow_room.sown[n].marks.len() != count {
+    if n >= p.meadow_room.sown.len() || p.meadow_room.sown[n].stamp != m.number() || p.meadow_room.sown[n].marks.len() != count {
         if n < p.meadow_room.sown.len() && p.meadow_room.sown[n].marks.len() != count { p.out.free(NET_GROUPS + n.to_u32()) ; p.out.free(id) }
         if n >= p.meadow_room.sown.len() || p.meadow_room.sown[n].marks.len() != count {
             p.out.buffer(id, count * 12, render.STORAGE)
             p.out.group(NET_GROUPS + n.to_u32(), MEADOW_LAYOUT, [(.Uniform, FRAME), (.Storage, id)])
         }
         let b = std.bytes.Bytes.with_capacity(count * 12)
-        for v in m.ground { b.push_u32_le(v.to_bits()) }
-        for v in m.looks { b.push_u32_le(v) }
-        for v in m.marks { b.push_u32_le(v) }
+        for v in m.heights() { b.push_u32_le(v.to_bits()) }
+        for v in m.blades() { b.push_u32_le(v) }
+        for v in marks { b.push_u32_le(v) }
         p.out.write_buffer(id, 0, b.view_of())
-        let sown = Sown { stamp: m.stamp, marks: m.marks.clone(), plots: plots_of(m) }
+        let sown = Sown { stamp: m.number(), marks: [v for v in marks], plots: plots_of(m) }
         if n < p.meadow_room.sown.len() { p.meadow_room.sown[n] = sown } else { p.meadow_room.sown.push(sown) }
         return
     }
     // rows that lie together go in one piece
     let begun: Option<u64> = .None
-    for z in 0..=m.deep {
+    for z in 0..=deep {
         let other = false
-        if z < m.deep { for i in z * m.wide..(z + 1) * m.wide { if m.marks[i] != p.meadow_room.sown[n].marks[i] { other = true ; break } } }
+        if z < deep { for i in z * wide..(z + 1) * wide { if marks[i] != p.meadow_room.sown[n].marks[i] { other = true ; break } } }
         if other { if begun is .None { begun = .Some(z) } ; continue }
         let .Some(from) = begun else { continue }
         begun = .None
-        let b = std.bytes.Bytes.with_capacity((z - from) * m.wide * 4)
-        for i in from * m.wide..z * m.wide { b.push_u32_le(m.marks[i]) ; p.meadow_room.sown[n].marks[i] = m.marks[i] }
-        p.out.write_buffer(id, ((count * 2 + from * m.wide) * 4).to_u32(), b.view_of())
+        let b = std.bytes.Bytes.with_capacity((z - from) * wide * 4)
+        for i in from * wide..z * wide { b.push_u32_le(marks[i]) ; p.meadow_room.sown[n].marks[i] = marks[i] }
+        p.out.write_buffer(id, ((count * 2 + from * wide) * 4).to_u32(), b.view_of())
     }
 }
 /// The plots where anything grows.
 fn plots_of(m: kit.MeadowNet) -> Vec<Bed> {
     let out: Vec<Bed> = []
-    let (wide, deep) = ((m.wide - 1).to_f32() * m.apart.x, (m.deep - 1).to_f32() * m.apart.z)
+    let (corner, apart, across, along) = m.form()
+    let (ground, looks) = (m.heights(), m.blades())
+    let (wide, deep) = ((across - 1).to_f32() * apart.x, (along - 1).to_f32() * apart.z)
     let (nx, nz) = ((wide / PLOT).ceil().max(1.0).to_u64(), (deep / PLOT).ceil().max(1.0).to_u64())
     for z in 0..nz {
         for x in 0..nx {
             let (x0, z0) = (x.to_f32() * PLOT, z.to_f32() * PLOT)
             let (dx, dz) = ((wide - x0).min(PLOT), (deep - z0).min(PLOT))
             if dx <= 0.0 || dz <= 0.0 { continue }
-            let (low, high, grows) = (std.f32.INFINITY, -std.f32.INFINITY, false)
-            for j in (z0 / m.apart.z).floor().to_u64()..=std.num.min(((z0 + dz) / m.apart.z).ceil().to_u64(), m.deep - 1) {
-                for i in (x0 / m.apart.x).floor().to_u64()..=std.num.min(((x0 + dx) / m.apart.x).ceil().to_u64(), m.wide - 1) {
-                    let at = j * m.wide + i
-                    let long = (m.looks[at] >> 16).to_f32() / 16383.0
-                    if long > 0.0 { grows = true }
-                    low = low.min(m.ground[at])
-                    high = high.max(m.ground[at] + long * 1.3)
+            let (low, high, most, steep_x, steep_z) = (std.f32.INFINITY, -std.f32.INFINITY, 0.0f32, 0.0f32, 0.0f32)
+            let (last_x, last_z) = (std.num.min(((x0 + dx) / apart.x).ceil().to_u64(), across - 1), std.num.min(((z0 + dz) / apart.z).ceil().to_u64(), along - 1))
+            for j in (z0 / apart.z).floor().to_u64()..=last_z {
+                for i in (x0 / apart.x).floor().to_u64()..=last_x {
+                    let at = j * across + i
+                    let long = (looks[at] >> 16).to_f32() / 16383.0
+                    most = most.max(long)
+                    low = low.min(ground[at])
+                    high = high.max(ground[at] + long * GROWS)
+                    if i < last_x { steep_x = steep_x.max((ground[at + 1] - ground[at]).abs() / apart.x) }
+                    if j < last_z { steep_z = steep_z.max((ground[at + across] - ground[at]).abs() / apart.z) }
                 }
             }
-            if grows { out.push(Bed { x: m.corner.x + x0, z: m.corner.z + z0, wide: dx, deep: dz, low, high, number: (z * nx + x).to_u32() }) }
+            let lift = kit.vec3(steep_x, 0.0, steep_z).length() * most * GROWS
+            // and a hand more, for a blade far away is as wide as a pixel
+            if most > 0.0 { out.push(Bed { x: corner.x + x0, z: corner.z + z0, wide: dx, deep: dz, low, high, lean: most * SPREADS + 0.1, lift, number: (z * nx + x).to_u32() }) }
         }
     }
     out

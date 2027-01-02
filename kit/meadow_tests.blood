@@ -55,6 +55,23 @@ test "mowing tells how much it took, once, and it grows again only if the meadow
     assert m.cut(vec3(0.0, 0.0, 4.5), 0.5) == 0.0
 }
 
+test "no more is mown than there is, for a corner at the rim has less ground than one in the middle" {
+    for (wide, deep) in [(1.0f32, 1.0f32), (3.0, 0.2), (100.0, 80.0)] {
+        for fire in [false, true] {
+            let m = even_meadow(wide, deep)
+            let (at, round) = (vec3(wide * 0.5, 0.0, deep * 0.5), wide + deep)
+            let got = if fire { m.burn(at, round) } else { m.cut(at, round) }
+            assert (got - wide * deep).abs() < wide * deep * 0.001
+        }
+    }
+}
+
+test "in the largest meadow nobody walks through between the corners of its net" {
+    let m = even_meadow(256.0, 256.0)
+    m.press(vec3(0.5, 0.0, 0.5), 0.5)
+    assert m.high(vec3(0.5, 0.0, 0.5)) < 0.3
+}
+
 test "a meadow keeps whatever numbers it is given out of its grass" {
     let m = lawn()
     let (none, far) = (std.f32.NAN, std.f32.INFINITY)
@@ -90,9 +107,8 @@ test "what is no meadow says why, and one that isn't laid out yet is nothing" {
     assert p.mend_meadows().is_empty() && p.meadows.len() == 1
     for (wide, deep) in [(0.0f32, 1.0f32), (1.0, -1.0), (std.f32.NAN, 1.0), (1.0, std.f32.INFINITY), (300.0, 300.0)] { p.meadow(bare_meadow(wide, deep)) }
     assert p.mend_meadows().contains("Meadow 1") && p.meadows.len() == 1
-    // somebody has taken from the net's own lists
-    p.meadows[0].marks.clear()
-    assert p.mend_meadows().contains("Meadow 0") && p.meadows.is_empty()
+    p.meadows = [MeadowNet {}]
+    assert p.mend_meadows().contains("Meadow 0 was never laid out") && p.meadows.is_empty()
     for _ in 0..5 { p.meadow(lawn()) }
     assert p.mend_meadows().contains("four") && p.meadows.len() == 4
 }
