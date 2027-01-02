@@ -39,11 +39,14 @@ for (const [word, name, least] of PARTS) {
     assert.ok(more >= least, `saying \`${word}\` brings only ${more} bytes, so all games carry it`);
   });
 }
-// This one is only for figures, so both games have one. What it brings is program code alone, no shader.
+// This one is only for figures, so both games have one. What it brings is program code alone, no shader. Two limits near to what it is, 14,443 bytes: less
+// means that games without the word carry some of it again (that was 2 KB once), more that a game which lets a limb go pays for something new. Is that
+// as it should be, set both anew.
 test('a game with figures that doesn\'t say `severs` has nothing of it', async (t) => {
   const figures = '    fn figures() -> Vec<str> { ["nobody.glb"] }\n', without = await built('', figures), by = await built('severs', figures), more = by.length - without.length;
-  t.diagnostic(`severs: ${more} bytes more with it (at least 9000)`);
-  assert.ok(more >= 9000, `saying \`severs\` brings only ${more} bytes, so all games with figures carry it`);
+  t.diagnostic(`severs: ${more} bytes more with it (13500 to 16000)`);
+  assert.ok(more >= 13500, `saying \`severs\` brings only ${more} bytes, so all games with figures carry some of it`);
+  assert.ok(more <= 16000, `saying \`severs\` costs a game ${more} bytes, and it was 14443: what is new in it?`);
 });
 
 test('no shader of old things is in a game that doesn\'t say `wears`, not even a function of one', async () => {

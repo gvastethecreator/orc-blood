@@ -15,6 +15,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `kit.Wreck`: a walker can pass through a hole and climb over what fell. `w.solids(thing)` gives the boxes of what still stands, `w.lying()` those of all things that came to rest.
 - `kit.Companion` walks somebody along with the hero: beside them, out of the player's view, and round corners by the hero's own way, without a map. `kit.companion()`, then `g.friend.step(g.dog.at, g.hero.at, g.eye.seen(1.0), g.level)` gives the way for its walker, and `g.friend.lost()` says when it can't come after.
 - `kit.wreck`, pots and rocks: what a blow leaves of a pot that stands no longer stays there as if nailed down. Its foot shifts and it rocks; one with much of its near side gone goes over. The heavy pieces of a rock drop, tip once and lie, and seldom roll on.
 - `kit.wreck`, rocks: a heavy piece that goes over its edge comes down hard on its next side and lies there. Until now it was held halfway over and sank, and slid while it did. Stone also grips the ground more, and the halves are pushed apart less.
@@ -25,6 +26,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc crack --as glass` and `kit.wreck`: a great shard breaks once more where it lands, along cracks of its own, and no shard of a window weighs over a kilo any more. Shards lie on their real outlines: what hangs over an edge with its weight beyond it tips and falls. Run `orc crack NAME --as glass` again to get it; until then a pane breaks as before.
 - **Smoke takes light from fires and from the moon:** say `fn lit_smoke() -> bool { true }` in `impl kit.Game`. Smoke near a lamp gets its colour, most on the side towards it, and glows where it is thin before the sun or the moon. Without the word smoke looks as before.
 - `orc sense` names what came off a figure and where it lies: `arm of barbarian`, with its place and distance like any other thing in sight, and `on the ground`. `orc see --inspect` has such parts under `limbs`.
+- `orc new NAME --empty`: begins a game from nothing instead of a starter: a floor, light, the player's view, one key in `game/game.blood`, one passing play in `plays/start.play`, and the same engine, agent files and licences as a starter.
 
 ### Mended
 
@@ -33,6 +35,7 @@ For those who change the engine: whoever changes something that a game notices w
 - The line of 0.14.0 about a game that opens sooner says that it begins once more when the graphics card is lost or has no room "before the first picture". It does so until the game's first step, which comes a moment later. Nothing has changed in that.
 - `kit.Surround`: far-off foes and those unable to go for a second no longer hold inner rings against nearer active ones, and huge `away` or `room` values stay finite.
 - `kit.follow`: in deep falls (2 to 40 m) the figure stays in view from head to feet, with only the tilt needed within `lowest` (`fall_tilt = false` turns it off); jumps and steps under 2 m stay as before, while games that aim through the camera in a deep fall may see another view and have kept plays end otherwise.
+- The bright white lines in dark hollows beside something that glows, such as under the jaw of a stone giant with burning signs, are gone; from close by a faint rest can stay. What a lamp mirrors in a surface goes dark in a hollow, as its plain light and the sky's do already. Shiny things in a corner under a lamp shine a little less.
 
 ## 0.14.0 (2027-01-02)
 

@@ -61,6 +61,33 @@ test "a blow that breaks only a part throws what comes loose, along its way" {
     assert fast > 0.25 && fast <= 7.0
     assert along > 0.0
 }
+test "the walker stops at a wall, walks through the hole and can stand on what fell" {
+    let w = wreck(1)
+    let wall = lump(.Clay, (3, 1, 1), vec3(3.6, 2.0, 0.14), 100.0, { (p: Vec3) -> bool => p.x.abs() > 0.6 })
+    let t = put(mut w, wall, Vec3 {}, Turn {}, .Frame)
+    let _ = w.block(vec3(5.0, 0.5, 0.0), vec3(1.0, 1.0, 1.0))
+    let floor = block(vec3(0.0, -0.5, 0.0), vec3(20.0, 1.0, 20.0))
+    let hero = walker(vec3(0.0, 0.0, 1.0))
+    assert w.solids(t + 1).is_empty() && w.solids(t).len() == 1
+    let before = [floor, w.solids(t)[0]]
+    for _ in 0..30u32 { hero.step(AHEAD, false, false, before) }
+    assert hero.bumped && hero.at.z > 0.4
+    let _ = w.strike(vec3(0.0, 1.0, 0.07), AHEAD, 2000.0)
+    let sides = w.solids(t)
+    assert sides.len() == 2 && w.lying().is_empty()
+    let after = [floor, sides[0], sides[1]]
+    for _ in 0..30u32 { hero.step(AHEAD, false, false, after) }
+    assert hero.at.z < -0.4
+    for _ in 0..480u32 { w.step() }
+    let rest = w.lying()
+    assert rest.len() == 1
+    let top = walker(rest[0].middle.plus(UP.times(2.0)))
+    for _ in 0..90u32 { top.step(Vec3 {}, false, false, rest) }
+    assert top.on_ground() && top.at.y > 0.1
+    let body = w.heap.parts[w.things[t].shards[1].part].body
+    w.heap.settle(body)
+    assert w.lying() == rest && w.solids(t) == sides
+}
 test "taps add up: a crack first, and then it opens" {
     let w = wreck(100)
     let t = put(mut w, pot(), Vec3 {}, Turn {}, .Floor)
@@ -485,6 +512,8 @@ test "what lies still lies there after loading, to the bit, and nothing stirs" {
     assert !text.starts_with("wrong") && text.len() < 60000
     let .Some(v) = loaded(text) else { assert false ; return }
     assert wreck_sum(v) != 0 && v.heap.loose == w.heap.loose && v.heap.awake() == 0
+    assert v.lying() == w.lying()
+    for t in 0..4u32 { assert v.solids(t) == w.solids(t) }
     assert saved(v) == text
     for _ in 0..120u32 { v.step() }
     assert v.heap.awake() == 0
@@ -703,6 +732,8 @@ test "a whole thing that fell is saved where it lies" {
     let _ = w.strike(vec3(0.02, 0.25, 0.24), HERE, 90.0)
     for _ in 0..400u32 { w.step() }
     assert w.things[1].fell && w.whole(1)
+    let p = w.heap.parts[w.things[1].whole]
+    assert w.solids(1).is_empty() && w.lying().contains(Solid { form: .Block { half: p.half }, middle: p.mid, turn: p.way })
     let text = saved(w)
     let .Some(s) = read_save(std.bytes.of_str(text), 1) else { assert false ; return }
     let v = make()

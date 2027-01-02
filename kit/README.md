@@ -1602,10 +1602,25 @@ p.wreck(g.w)
 - **Saves:** `g.w.save(mut s, "wreck")` in `save`, `g.w.load(s, "wreck")` in `load`, after `start` has put the things up. What lay lies there again, what flew flies on. A thing is known again by its cut and its place, so new things and another order do no harm; one that was moved stands whole, and `w.missing` counts it. One that was cut anew with `orc crack` since is open where it was open, and what had fallen lies about where it lay, in the new pieces: its rules file keeps the earlier cuts for that, so leave it there when you cut anew. `load` is false only when the save itself is damaged. Whole things cost nothing, a broken one some 2 KB of the 200 that a save may have.
 - **Only what is closed can break.** `--close` shuts flat holes, such as an open bottom; `--thick 0.005` gives a sheet a back. A file of many solids is cut one by one, and those that touch hold together there.
 - At most 60 pieces a thing, and none ever gets smaller than it was prepared. Crumbs and dust are yours, from `news`. A thing is of one stuff: a door with iron bands is a door and bands.
-- The pieces know nothing of `kit.Solid` and the walker: he walks through what lies there. Put a solid where a whole thing stands, and take it away when it broke, `!w.whole(thing)`. A crack alone breaks nothing.
 - `w.piece(thing, piece, p.between)` says where the thing's own space went with one piece, for something that sticks to it.
 - **Shapes that the game makes itself** in place of a file: `w.kind(bits, .Own(5))`, and in `meshes` from number 5 on the whole thing, then its pieces in their order, all in the thing's own space. Fill `kit.Bits` in code for that, with `corners`, 32 of the real corners of each piece, or none and its boxes do.
 - For a new room begin a new `kit.wreck`: broken things keep their numbers for ever, and each piece in sight is drawn by itself. Some twenty broken things in one place are fine, two hundred aren't.
+
+### Through a broken wall
+
+Keep the number that `stand` gave the wall in `g.wall`. Leave the wall out of `g.level`, or its old box will still block the hole. Build the walker's list after `g.w.step()`.
+
+```blood
+let level = g.level.clone()
+for box in g.w.solids(g.wall) { level.push(box) }   // once for each thing in the way
+for box in g.w.lying() { level.push(box) }          // once for the whole wreck
+g.hero.step(want, jump, held, level)
+```
+
+- `solids` gives one box until the first crack, then one per piece still in place, in piece order. An unknown number gives none.
+- `lying` gives what came to rest, even a thing that fell whole, in order of things and pieces. Ask after each `w.step()` while things can move. A piece that wakes leaves the list, and whoever stood on it falls.
+- Neither gives what flies, what went to dust or a `w.block`. The heap's boxes turn with the pieces and can reach past the edge of a shard.
+- If the box under the walker goes away or changes number, set `g.hero.stands_on = .None` before the walker steps. Otherwise the box that took its number carries the walker along.
 
 ## Looking around during a shot
 
@@ -1997,7 +2012,7 @@ For a broad lamp say `fn soft_shadows() -> bool { true }` in `impl kit.Game` and
 
 **Sparks, smoke, dust, trails:** `p.burst`, `p.stream`, `p.trail`, `p.ring`, `p.motes`, and `p.debris` for thousands of tumbling pieces of one shape, all in `effects.blood`. They are worked out from an age or from `p.time` and a named seed, so there is nothing to keep, and the rules can't depend on them.
 
-**Smoke that takes light.** Say `fn lit_smoke() -> bool { true }` in `impl kit.Game`, and every `.Smoke` takes the colour of the lamps near it, most on the side towards them, and glows where it is thin before the sun or the moon. Give a fire its `p.lamp`; without one there is nothing to take. Walls don't keep a lamp's light from smoke.
+**Smoke that takes light.** Say `fn lit_smoke() -> bool { true }` in `impl kit.Game`, and every `.Smoke` takes the colour of the lamps near it, most on the side towards them, and glows where it is thin before the sun or the moon. Give a fire its `p.lamp`; without one there is nothing to take. Walls don't stop any of it: smoke behind one still takes a lamp's light, and its thin edges glow before a sun or a moon that the wall hides.
 
 **Wall mirrors.** With `fn wall_mirrors() -> bool { true }` in `impl kit.Game`, `p.mirror(kit.WallMirror { at: kit.vec3(0.0, 1.4, -3.95), crack: 0.7, crack_at: (0.3, 0.6) })` faces +z like a sign. Set `turn`, `wide` and `high` to fit the wall. `crack_at` runs from (0, 0) at the top left to (1, 1) at the bottom right. Set `tint`, `bright` and `rough` for dusty glass. Up to two visible mirrors within `reach` (18 m) reflect opaque things, figures and sky at half size, nearest first. Low detail shows the surroundings from the sky map. Mirrors leave out other mirrors, monitors, glass, water, pools, beams of light, signs, sparks and marks from `p.decal`. Only the members of a crowd nearest the player appear. Wet floors look dry. Edges can look stepped at half size. In first person the player needs a body in the picture to have a reflection. A part hidden with `hide_camera` is missing in the mirror, too. Surfaces look smoother in it. To prepare the shader before play, put a mirror in the first picture, even out of view.
 

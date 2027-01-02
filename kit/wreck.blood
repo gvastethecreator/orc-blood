@@ -1031,6 +1031,38 @@ pub fn Wreck.piece(w: Wreck, thing: u32, piece: u32, between: f32) -> Option<(Ve
     let first = w.cut(thing).sets[w.things[thing].set ?? 0].bits.0
     .Some(w.cut(thing).bits[first + piece].shown(w.heap, w.things[thing].shards[piece].part, between))
 }
+/// One box until the first crack, then one for each piece that still stands. None for an unknown thing.
+pub fn Wreck.solids(w: Wreck, thing: u32) -> Vec<Solid> {
+    let out: Vec<Solid> = []
+    if thing.to_u64() < w.things.len() { w.boxes_of(thing, false, mut out) }
+    out
+}
+/// What fell and lies still, of all things in order. Nothing in flight, and no blocks of the game's own.
+pub fn Wreck.lying(w: Wreck) -> Vec<Solid> {
+    let out: Vec<Solid> = []
+    for t in 0..w.things.len().to_u32() { w.boxes_of(t, true, mut out) }
+    out
+}
+priv fn Wreck.boxes_of(w: Wreck, thing: u32, lying: bool, mut out: Vec<Solid>) {
+    let cut = w.things[thing].set.is_some()
+    let many = if cut { w.pieces(thing) } else { 1u32 }
+    for k in 0..many {
+        let p = w.heap.parts[if cut { w.things[thing].shards[k].part } else { w.things[thing].whole }]
+        if !p.on { continue }
+        if p.body == HEAP_WORLD {
+            // When the heap fills, what sleeps can become fixed too. A shard that slipped still hangs in its frame.
+            let stands = w.at_home(thing, k, p.mid) || cut && w.slipping(thing, k)
+            if stands == lying { continue }
+        } else if !lying || !w.heap.bodies[p.body].asleep { continue }
+        out.push(Solid { form: .Block { half: p.half }, middle: p.mid, turn: p.way })
+    }
+}
+priv fn Wreck.at_home(w: Wreck, thing: u32, k: u32, mid: Vec3) -> bool {
+    if w.things[thing].fell { return false }
+    let .Some(set) = w.things[thing].set else { return true }
+    let b = w.cut(thing).bits[w.cut(thing).sets[set].bits.0 + k]
+    mid.minus(w.things[thing].at.plus(w.things[thing].turn.apply(b.mid))).length() < 0.0001
+}
 // ---- saves
 priv const WRECK_SIGNS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
 /// Numbers to the last bit, six signs each: half as long as in digits.
