@@ -8,15 +8,17 @@ import { filesIn } from './project.mjs';
 
 /** A plain text, without an escape or anything put in. What comes next is said with the call, so nothing is done to it. */
 const TEXT = '"([^"\\\\$]+)"\\s*';
-/** The calls of kit/actor.blood and kit/picture.blood that take names, with as many arguments as they have, and which names. */
+/** The calls of kit/actor.blood, kit/limb.blood and kit/picture.blood that take names, with as many arguments as they have, and which names. */
 const CALLS = [
   [['clip'], `\\.(play|play_once|again)\\(${TEXT}\\)`, true],
   [['clip'], `\\.(act|stay|stay_between|stride)\\(${TEXT},`, true],
   [['clip'], `\\.(passes|done_once)\\(${TEXT},`, false],
   [['joint', 'clip'], `\\.(play_on|play_on_once)\\(${TEXT},\\s*${TEXT}\\)`, true],
   [['joint', 'clip'], `\\.(passes_on|done_on_once)\\(${TEXT},\\s*${TEXT},`, false],
-  [['joint'], `\\.(stop_on|look_away|stop_point|stop_reach)\\(${TEXT}\\)`, true],
+  [['joint'], `\\.(stop_on|look_away|stop_point|stop_reach|lose|regrow)\\(${TEXT}\\)`, true],
+  [['joint'], `\\.(has_lost)\\(${TEXT}\\)`, false],
   [['joint'], `\\.(look|bend|jolt)\\(${TEXT},`, true],
+  [['joint'], `\\.(sever)\\(mut [\\w.]+,\\s*${TEXT},`, true],
   [['joint', 'joint'], `\\.(point|reach)\\(${TEXT},\\s*${TEXT},`, true],
   [['joint', 'joint', 'joint'], `\\.(reach_on)\\(${TEXT},\\s*${TEXT},\\s*${TEXT},`, true],
   [['joint', 'joint', 'joint'], `\\.(reach_to)\\(${TEXT},\\s*${TEXT},\\s*[\\w.]+,\\s*${TEXT},`, true],

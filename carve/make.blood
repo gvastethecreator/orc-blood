@@ -48,16 +48,49 @@ pub fn made<F: Shape + std.Copy>(f: F, size: u64, many: u32) -> Made needs { std
     leaned(mut light)
     // a triangle without area gives its corners no way out
     for i in 0..light.normals.len() { if !(light.normals[i].length() > 0.5) { light.normals[i] = at3(0.0, 1.0, 0.0) } }
-    let part = unwrapped(f, light, size)?
-    let art = painted(f, part, size)
-    // Sample the middle only for figures with an upright leg on either side.
-    let apart: Vec<f32> = if (bones.any { b => b.half > 0.0 }) && (bones.any { b => b.half < 0.0 }) {
-        [apart_of(p, f.body(at3(0.0, p.y, p.z))) for p in part.positions]
-    } else { [] }
-    Made {
-        part: if bones.len() == 0 { in_bytes(part, size, art) } else { in_bytes_worn(part, size, art, bones, [f.zone(p) for p in part.positions], names, moves_in_bytes(f, names, tracks, arms), apart) }
-        said: "${made.mesh.indices.len() / 3} triangles made into ${part.indices.len() / 3}, a look every ${brief(cell)} m"
+    let (sheets, kinds) = (by_sheet(f, light), if bones.len() == 0 { std.bytes.Bytes.with_capacity(4) } else { moves_in_bytes(f, names, tracks, arms) })
+    if sheets.len() > MOST_SHEETS { fail wrong("its surface lies on ${sheets.len()} sheets: at most $MOST_SHEETS") }
+    let parts: Vec<std.bytes.Bytes> = []
+    for own in sheets {
+        let part = unwrapped(f, own, size)?
+        let art = painted(f, part, size)
+        // Sample the middle only for figures with an upright leg on either side.
+        let apart: Vec<f32> = if (bones.any { b => b.half > 0.0 }) && (bones.any { b => b.half < 0.0 }) {
+            [apart_of(p, f.body(at3(0.0, p.y, p.z))) for p in part.positions]
+        } else { [] }
+        parts.push(if bones.len() == 0 { in_bytes(part, size, art) } else { in_bytes_worn(part, size, art, bones, [f.zone(p) for p in part.positions], names, kinds.clone(), apart) })
     }
+    let said = "${made.mesh.indices.len() / 3} triangles made into ${light.indices.len() / 3}, a look every ${brief(cell)} m"
+    if parts.len() == 1 { return Made { part: parts.pop() ?? std.bytes.Bytes.with_capacity(0), said } }
+    // several: a word that no single one begins with, how many, and before each how long it is
+    let all = std.bytes.Bytes.with_capacity(64)
+    all.push_u32_le(SEVERAL)
+    all.push_u32_le(parts.len().to_u32())
+    for p in parts { all.push_u32_le(p.len().to_u32()) ; all.push_bytes(p.view_of()) }
+    Made { part: all, said }
+}
+priv const SEVERAL: u32 = 4294967295
+priv const MOST_SHEETS: u64 = 16
+/// The surface in as many pieces as it has sheets, the lowest number first. One that has only one comes back as it is.
+priv fn by_sheet<F: Shape>(f: F, m: Mesh3D) -> Vec<Mesh3D> {
+    let of: Vec<u32> = [f.sheet(m.positions[m.indices[t * 3].to_u64()].add(m.positions[m.indices[t * 3 + 1].to_u64()]).add(m.positions[m.indices[t * 3 + 2].to_u64()]).mul(1.0 / 3.0)) for t in 0..m.indices.len() / 3]
+    let kinds: Vec<u32> = []
+    for k in of { if !kinds.contains(k) { kinds.push(k) } }
+    kinds.sort()
+    if kinds.len() < 2 { return [m.clone()] }
+    let out: Vec<Mesh3D> = []
+    for k in kinds {
+        let (own, ids) = (Mesh3D {}, Vec.filled<u32>(m.positions.len(), SEVERAL))
+        for t in 0..of.len() { if of[t] == k {
+            for i in 0..3u64 {
+                let old = m.indices[t * 3 + i].to_u64()
+                if ids[old] == SEVERAL { ids[old] = own.positions.len().to_u32() ; own.vertex(m.positions[old], m.normals[old], 0.0, 0.0) }
+                own.indices.push(ids[old])
+            }
+        } }
+        out.push(own)
+    }
+    out
 }
 /// Which side of its room the shape reaches, if any.
 priv fn touches<F: Shape>(f: F, lo: V3, hi: V3, cell: f32) -> Option<str> {

@@ -12,11 +12,11 @@ import { kitGame } from './kit-game.mjs';
 const at = fs.mkdtempSync(path.join(os.tmpdir(), 'orc-unused-'));
 after(() => throwAway(at));
 /** The kit's example, which uses none of them, as the browser gets it. With `word` it says that it uses that one. */
-async function built(word) {
-  const game = kitGame(at, word || 'none', (engine, own) => {
+async function built(word, figures = '') {
+  const game = kitGame(at, (word || 'none') + (figures && '-figures'), (engine, own) => {
     const file = path.join(own, 'game/game.blood'), text = fs.readFileSync(file, 'utf8'), head = 'impl kit.Game for Play {\n';
     assert.equal(text.split(head).length, 2);
-    if (word) fs.writeFileSync(file, text.replace(head, `${head}    fn ${word}() -> bool { true }\n`));
+    if (word || figures) fs.writeFileSync(file, text.replace(head, head + (word && `    fn ${word}() -> bool { true }\n`) + figures));
   });
   const { bytes, problems } = await build(game);
   assert.deepEqual(problems, []);
@@ -39,6 +39,12 @@ for (const [word, name, least] of PARTS) {
     assert.ok(more >= least, `saying \`${word}\` brings only ${more} bytes, so all games carry it`);
   });
 }
+// This one is only for figures, so both games have one. What it brings is program code alone, no shader.
+test('a game with figures that doesn\'t say `severs` has nothing of it', async (t) => {
+  const figures = '    fn figures() -> Vec<str> { ["nobody.glb"] }\n', without = await built('', figures), by = await built('severs', figures), more = by.length - without.length;
+  t.diagnostic(`severs: ${more} bytes more with it (at least 4000)`);
+  assert.ok(more >= 4000, `saying \`severs\` brings only ${more} bytes, so all games with figures carry it`);
+});
 
 test('no shader of old things is in a game that doesn\'t say `wears`, not even a function of one', async () => {
   const folder = path.join(import.meta.dirname, '../../kit/plain'), read = (f) => fs.readFileSync(path.join(folder, f), 'utf8');

@@ -91,7 +91,8 @@ fn dice(n: u32) -> vec4f {
   let over = lean / max(length(lean), 0.0001);
   let side = vec3f(over.y, 0.0, -over.x);
   // fewer blades are wider ones, and none is thinner than a pixel, or a far meadow would glitter
-  let wide = max(min((0.0045 + 0.0035 * luck.y) * sqrt(max(high, 0.05) / 0.4) / sqrt(dense), high * 0.2), 0.55 * p.many.w * far);
+  let sown = p.many.x / (p.at.z * p.at.w);
+  let wide = max(min((0.066 + 0.051 * luck.y) * sqrt(max(high, 0.05) / 0.4) / sqrt(dense * sown), high * 0.2), 0.55 * p.many.w * far);
   let left = select(1.0, -1.0, (k & 1u) == 0u);
   out.place = place + side * (left * wide * (1.0 - t * t) * f32(k != corners - 1u));
   out.at = frame.matrix * vec4f(out.place, 1.0);

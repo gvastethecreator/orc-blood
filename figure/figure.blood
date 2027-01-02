@@ -69,6 +69,8 @@ pub struct Figure {
     priv pose: model.Pose
     /// Every node in the model as it stands now.
     priv places: Vec<model.Affine>
+    /// Nodes that `cut` took away.
+    priv gone: Vec<bool>
     priv mark: u64
 }
 
@@ -84,7 +86,7 @@ pub fn facing(way: model.Vec3) -> model.Quat {
 priv const FRONT: model.Vec3 = model.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
 
 pub fn Figure.new(b: Body) -> Figure {
-    let f = Figure { base: Layer {}, over: [], aims: [], bends: [], shapes: [], mix: model.Mixer.new(), pose: b.model.rest_pose(), places: [], mark: b.mark }
+    let f = Figure { base: Layer {}, over: [], aims: [], bends: [], shapes: [], mix: model.Mixer.new(), pose: b.model.rest_pose(), places: [], gone: [], mark: b.mark }
     f.stand(b, 0.0)
     f
 }
@@ -320,6 +322,50 @@ priv fn Figure.wish(f: Figure, b: Body, a: Aim, own: model.Trs, above: model.Aff
     }
     let .Some(rest) = b.back[a.joint] else { return model.Quat {} }
     glance(along(held, along(rest, f.fronts())), way, up, a.most)
+}
+
+// --- what came off ---
+
+/// So small becomes what was cut off. Not nothing at all: then it would still have its directions, and a normal its length.
+priv const CUT: f32 = 0.001
+
+/// Takes a part away from the pose it stands in: all that hangs on this joint shrinks to the place where it was joined, which closes the skin there.
+/// With `but` everything else does, and this part is left. Call it after each `act`, `stand_as` or `step`, and `whole` before it.
+pub fn Figure.cut(mut f: Figure, b: Body, name: str, but: bool) {
+    if f.mark != b.mark { return }
+    let .Some(joint) = b.model.find_node(name) else { return }
+    if f.gone.is_empty() { f.gone = Vec.filled(f.places.len(), false) }
+    let which = b.model.branch(joint)
+    let to = spot_of(f.places[joint])
+    for i in 0..f.places.len() {
+        if which[i] == but { continue }
+        f.gone[i] = true
+        for k in 0..12u64 { f.places[i].m[k] = f.places[i].m[k] * CUT }
+        f.places[i].m[3] += to.x * (1.0 - CUT)
+        f.places[i].m[7] += to.y * (1.0 - CUT)
+        f.places[i].m[11] += to.z * (1.0 - CUT)
+    }
+}
+/// Forgets what was cut off the last pose.
+pub fn Figure.whole(mut f: Figure) { f.gone.clear() }
+/// Whether this joint was cut off in this pose.
+pub fn Figure.lacks(f: Figure, joint: Joint) -> bool { joint.node < f.gone.len() && f.gone[joint.node] }
+/// The middle of what hangs on a joint, in the world, and the way from the joint to what is furthest out on it. For a figure that was cut to that.
+pub fn Figure.part_at(f: Figure, b: Body, joint: Joint) -> Option<(model.Vec3, model.Vec3)> {
+    if f.mark != b.mark || joint.node >= f.places.len() { return .None }
+    let from = spot_of(f.places[joint.node])
+    let (to, far) = (from, 0.0f32)
+    let branch = b.model.branch(joint.node)
+    for i in 0..f.places.len() {
+        let away = spot_of(f.places[i]).minus(from)
+        if branch[i] && away.length() > far { far = away.length() ; to = spot_of(f.places[i]) }
+    }
+    // a file may not say how far its skin reaches, and a head has no joint further out
+    let own = b.model.bounds(f.places)
+    let middle = if own.is_empty() { from.plus(to).times(0.5) } else { own.lo.plus(own.hi).times(0.5) }
+    if far <= 0.0 { to = middle }
+    let stands = f.stands()
+    .Some((stands.point(middle), stands.point(to).minus(stands.point(from))))
 }
 
 // --- places ---

@@ -283,6 +283,7 @@ export function picture(reader, camera, nameOf, { boxes = [], wide = WIDE, high 
     if (k === undefined) { k = things.length; byPlace.set(key, k); things.push({ k, name: one.name, at, parts: [], points: 0, unsure: false }); }
     one.holes = one.draw.loose ? holesOf(one.name) : null;
     things[k].parts.push(one);
+    one.k = k;
     // leaves whose holes nobody knows, a wall that may open for the camera, and a figure that is only a box
     if (one.draw.loose && !one.holes || one.opens && (!opening || one.draw.loose) || one.draw.mesh && !one.draw.body) things[k].unsure = true;
     const n = parts.push(one) - 1;
@@ -319,6 +320,16 @@ export function hidden(reader, pic, thing) {
     if (thing.ks ? thing.ks.has(pic.who[p]) : pic.who[p] === thing.k) seen += 1; else { const k = pic.who[p]; unsure ||= !!pic.things[k]?.unsure; by.set(k, (by.get(k) ?? 0) + 1); }
   }
   return { whole, seen, share: whole ? 1 - seen / whole : 0, box, by: [...by].sort((a, b) => b[1] - a[1]), unsure };
+}
+
+/** `who` as it would be without these things, for each set of their numbers. In one go, for painting everything anew takes its time. */
+export function without(reader, pic, ...sets) {
+  const all = sets.map((ks) => ({ ks, near: ks.size && new Float32Array(pic.who.length), who: ks.size ? new Int32Array(pic.who.length).fill(-1) : pic.who })), some = all.filter((a) => a.ks.size);
+  if (some.length) for (const one of pic.parts) {
+    const into = some.filter((a) => !a.ks.has(one.k));
+    if (into.length) paint(reader, one, pic.v, (p, d) => { for (const a of into) if (d > a.near[p]) { a.near[p] = d; a.who[p] = one.k; } });
+  }
+  return all.map((a) => a.who);
 }
 
 /** The corners that a draw uses, where each begins. A shape that is sent anew and has got smaller leaves its old ones behind it in the buffer, and a

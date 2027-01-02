@@ -10,10 +10,10 @@ import { throwAway } from '../lib/cache.mjs';
 import { build } from '../lib/project.mjs';
 import { held, restsOf } from '../lib/held.mjs';
 import { covers } from '../lib/leaves.mjs';
-import { IN_LIGHT, IN_SUN, SUN, lightOf, standsOut, sunAt } from '../lib/light.mjs';
+import { IN_LIGHT, IN_SUN, SUN, lightOf, paintOf, standsOut, sunAt } from '../lib/light.mjs';
 import { markOf, swaying } from '../lib/wind.mjs';
-import { CORNER_BYTES, CUTS, LAID, LIGHT, OPENS, OPS, OWN_LIGHT, Reader, THINGS, THING_BYTES, PIPELINES, AIR, FRAME, IN_FRAME, CREW, CUT_FIGURES, LOOKS, SHADES, boxed, hidden, measures, people, picture, rests, view } from '../lib/seen.mjs';
-import { crossing, Session, act, apart, belongs, calledHere, darkness, gather, inWords, lies, middleOf, moment, moved, plainName, sameAs, screenOf, seat } from '../lib/sensing.mjs';
+import { CORNER_BYTES, CUTS, LAID, LIGHT, OPENS, OPS, OWN_LIGHT, Reader, THINGS, THING_BYTES, PIPELINES, AIR, FRAME, IN_FRAME, CREW, CUT_FIGURES, LOOKS, SHADES, boxed, hidden, measures, people, picture, rests, view, without } from '../lib/seen.mjs';
+import { crossing, Session, act, apart, belongs, calledHere, darkness, find, gather, inWords, lies, map, meant, middleOf, moment, moved, again, plainName, screenOf, seat } from '../lib/sensing.mjs';
 import { Game } from '../web/game.js';
 import { kitGame } from './kit-game.mjs';
 
@@ -586,11 +586,54 @@ test('of a secret with two models only the one that others have, too, gets their
 const other = async (say) => { const s = new Session(room, module, { seed: 1 }), own = s.g.senses.bind(s.g); s.g.senses = () => { const t = own(); say(t.things); return t; }; await s.look(); return s; };
 test('what walks and says nothing of itself is one, and not a new one at every metre', () => {
   const it = (x, step) => ({ name: 'guard', at: [x, 0, -5], step, told: false }), t = { name: 'guard', at: [1.4, 0, -5] }, all = () => true;
-  assert.equal(sameAs(new Map([['a', it(0, 60)]]), t, [t], 60, 120, all), 'a');
-  assert.equal(sameAs(new Map([['a', it(-9, 60)]]), t, [t], 60, 120, all), null, 'too far for a second');
-  assert.equal(sameAs(new Map([['a', it(0, 0)]]), t, [t], 60, 120, all), null, 'it was gone before');
-  assert.equal(sameAs(new Map([['a', it(0, 60)]]), t, [t, { name: 'guard', at: [0, 0, -5] }], 60, 120, all), null, 'the other one stands there still');
-  assert.equal(sameAs(new Map([['a', it(0, 60)]]), t, [t], 60, 120, () => false), null, 'nobody sees whether it stands there still');
+  const key = (old, now = [t], sees = all) => again(new Map(old), now, 60, 120, sees).get(t) ?? null, beside = { name: 'guard', at: [0, 0, -5] };
+  assert.equal(key([['a', it(0, 60)]]), 'a');
+  assert.equal(key([['a', it(-9, 60)]]), null, 'too far for a second');
+  assert.equal(key([['a', it(0, 0)]]), null, 'it was gone before');
+  assert.equal(key([['a', it(0, 60)]], [t, beside]), null, 'the other one stands there still');
+  assert.equal(key([['a', it(0, 60)]], [t], () => false), null, 'nobody sees whether it stands there still');
+  assert.equal(key([['a', it(1.4, 0)]]), 'a', 'seen long ago, in the same place');
+  assert.equal(key([['a', it(0.9, 0)]], [t], () => false), 'a', 'half a step from where one was: nobody can say that it is another one');
+  assert.equal(key([['a', it(0.5, 0)]]), null, 'a whole step, and long ago');
+  // the one that stands where it stood is asked first, however near another one is, and so two in sight together stay two
+  const near = { name: 'guard', at: [1.3, 0, -5] }, two = again(new Map([['a', it(1.4, 60)], ['b', it(1.1, 60)]]), [near, t], 60, 120, all);
+  assert.deepEqual([two.get(t), two.get(near)], ['a', 'b']);
+  assert.equal(again(new Map([['a', it(1.4, 60)]]), [near, t], 60, 120, all).has(near), false);
+  // in a crowd each place is asked for once, however many are near it
+  const crowd = Array.from({ length: 300 }, (_, i) => [i % 20, 0, Math.floor(i / 20)]), asks = new Map();
+  again(new Map(crowd.map((at, i) => [i, { name: 'sheep', at, step: 60 }])), crowd.map(([x, y, z]) => ({ name: 'sheep', at: [x + 0.4, y, z + 0.4] })), 60, 180, (o) => { asks.set(o, (asks.get(o) ?? 0) + 1); return false; });
+  assert.ok(asks.size === 300 && [...asks.values()].every((n) => n === 1), `${asks.size} places, asked ${Math.max(...asks.values())} times`);
+});
+/** One in sight that says nothing of itself: [its number in `seen`, what is known of it]. */
+const mute = (s) => { const one = [...s.seen].find(([, o]) => !o.told && o.step === s.view.step && o.paint); assert.ok(one, 'nothing here says nothing of itself'); return one; };
+test('one that moved leaves no place behind it where it would plainly be seen, and does where it might stand unseen', async () => {
+  for (const [paint, ...left] of [['its own'], ['none', 1.2], ['that of the floor', 1.2]]) {
+    const s = inLight(() => {});
+    await s.look();
+    const [at, one] = mute(s), floor = s.view.groups.filter((g) => g.plain).sort((a, b) => b.points - a.points)[0];
+    // as if it had stood a step beside its place at the look before
+    s.seen.set(at, { ...one, at: [one.at[0] + 1.2, one.at[1], one.at[2]], ...(paint === 'none' ? { paint: null } : paint !== 'its own' && { paint: paintOf(s.reader, s.view.pic, floor) }) });
+    await s.line('wait 60');
+    await s.look();
+    assert.deepEqual([...s.seen.values()].filter((o) => o.name === one.name).map((o) => Math.round((o.at[0] - one.at[0]) * 10) / 10).sort(), [0, ...left], paint);
+  }
+});
+test('two of a kind in one square metre are two, also for who asks for them later', async () => {
+  const s = inLight(() => {});
+  await s.look();
+  const [, one] = mute(s), g = s.view.now.find((t) => t.name === one.name), two = { ...one, at: [one.at[0] + 0.3, one.at[1], one.at[2]] }, all = () => [...s.seen.values()].filter((o) => o.name === one.name).map((o) => o.at);
+  s.seen.set('another', two);
+  await s.look();
+  assert.deepEqual(all(), [one.at, two.at]);
+  assert.equal(s.most.get(one.name), 1);
+  // and both from the start, when both are in sight
+  const both = again(new Map(), [g, { ...g, at: two.at }], 0, 60, () => true);
+  assert.equal(both.size, 0);
+});
+test('a name is found in any spelling, and one that isn\'t there is no other one', () => {
+  const names = ['iron rod', 'w fern', 'gate 1', 'gate 2', 'tail', 'mushrooms', 'glass', 'box', 'berry', 'wolf', 'Hero head', 'warden foot', 'warden fist', 'key', 'monkey', 'axe', 'axe-bone', 'axe head'];
+  for (const [asked, ...is] of [['iron rod', 'iron rod'], ['Iron Rod', 'iron rod'], ['iron_rod', 'iron rod'], ['iron-rods', 'iron rod'], ['props/iron_rod.glb', 'iron rod'], ['rod', 'iron rod'], ['w_fern', 'w fern'], ['ferns', 'w fern'], ['tail2', 'tail'], ['tail2.glb', 'tail'], ['gate_7.glb'], ['glass_a_far', 'glass'],
+    ['mushroom', 'mushrooms'], ['glasses', 'glass'], ['boxes', 'box'], ['berries', 'berry'], ['wolves', 'wolf'], ['hero head', 'Hero head'], ['gate', 'gate 1', 'gate 2'], ['gate 1', 'gate 1'], ['Gate_2', 'gate 2'], ['gate 3'], ['warden', 'warden foot', 'warden fist'], ['keys', 'key'], ['axe', 'axe', 'axe head'], ['Axe', 'axe', 'axe head'], ['axes', 'axe', 'axe head'], ['axe_bone', 'axe-bone'], ['bone', 'axe-bone'], ['ke'], ['lamp'], [''], ['_']]) assert.deepEqual(meant(names, asked), is, asked);
 });
 test('a thing\'s own verb goes before a line of a play that begins with the same word', async () => {
   const s = await other((all) => { for (const x of all) if (x.name === 'rusty lever' && x.can.length) x.can[0].verb = 'leave'; });
@@ -1175,6 +1218,12 @@ test('the light stands where orc sense reads it, and is counted as the card does
     'kit/plain/plain.blood': ['put(mut frame, [distance, thermal, 0.0, 0.0])', 't.rough.clamp(0.0, 1.0) + (row * 2).to_f32()'],
   })) for (const rule of rules) assert.ok(read(file).includes(rule), `${file} no longer says "${rule}": change cli/lib/light.mjs with it`);
 });
+/** What is looked at, as it would be if these things weren't there: nobody can know that better than a picture that was painted without them. */
+const taken = (s, name) => {
+  const v = s.view, gone = (g) => g.name === name, ks = new Set(v.groups.filter(gone).flatMap((g) => [...g.ks])), [who] = without(s.reader, v.pic, ks), but = (all) => all.filter((g) => !gone(g));
+  for (const g of v.groups) g.low = undefined;      // what lies under it is kept, and that may have been the one that is gone
+  return { ...v, pic: { ...v.pic, who, parts: v.pic.parts.filter((one) => !ks.has(one.k)), things: v.pic.things.map((t) => (ks.has(t.k) ? { ...t, parts: [] } : t)) }, now: but(v.now), groups: but(v.groups), dim: but(v.dim), small: but(v.small), faint: but(v.faint) };
+};
 // the same game in another light: `change` gets the numbers of sun and frame after each picture
 const inLight = (change) => {
   const s = new Session(room, module, { seed: 1 }), feed = s.reader.feed.bind(s.reader), of = (id) => { const b = s.reader.buffers.get(id); return new Float32Array(b.buffer, b.byteOffset, b.byteLength >> 2); };
@@ -1202,10 +1251,96 @@ test('what is too dark to make out is never told as seen, nor its name', async (
   const again = await moment(s);
   const there = again.before.find((t) => t.name === 'key');
   assert.deepEqual(Object.keys(there).toSorted(), ['at', 'far', 'name', 'perhaps', 'turn', 'up']);
-  // every word is the same when somebody took it
-  s.view.dim = s.view.dim.filter((g) => g.name !== 'key');
-  s.view.groups = s.view.groups.filter((g) => g.name !== 'key');
-  assert.deepEqual(gather(s), again);
+  // every word is the same when somebody took it, and what was behind it is seen there
+  s.view = taken(s, 'key');
+  assert.deepEqual(gather(s, 25), again);
+});
+test('shares, and what hides a thing, come out the same with something known in the dark before it and without', async () => {
+  const s = inLight(() => {});
+  await moment(s);
+  // floor and walls as models of their own, with names and in sight
+  for (const g of s.view.groups.filter((g) => g.plain && g.points >= 400)) { Object.assign(g, { plain: false, name: `ground ${g.name}` }); s.view.now.push(g); }
+  const all = s.view, seen = new Map(s.seen), names = all.now.filter((g) => !g.name.startsWith('ground')).map((g) => g.name);
+  let moved = 0;
+  assert.ok(names.length >= 5, names.join());
+  for (const list of ['dim', 'small']) for (const name of names) {
+    const one = all.now.find((g) => g.name === name);
+    s.seen = new Map([...seen].map(([k, o]) => [k, o.name === name ? { ...o, step: -5 } : o]));
+    s.view = { ...all, now: all.now.filter((g) => g !== one), [list]: [...all[list], one] };
+    const there = gather(s, 25), painted = s.view.pic.who;
+    s.view = taken(s, name);
+    assert.deepEqual(there, gather(s, 25), `${list} ${name}`);
+    moved += there.inSight.some((t) => t.share > all.now.filter((g) => g.name === t.name).reduce((n, g) => n + g.points, 0) / painted.length + 0.001);
+    assert.ok(there.inSight.every((t) => String(t.share).length <= 6), JSON.stringify(there.inSight.map((t) => t.share)));
+  }
+  assert.ok(moved >= 4, `${moved}`);
+  // what nobody has seen before may be told as a thing in the dark, also as what hides another
+  s.seen = new Map([...seen].filter(([, o]) => o.name !== 'key'));
+  s.view = { ...all, now: all.now.filter((g) => g.name !== 'key'), dim: [all.now.find((g) => g.name === 'key')] };
+  assert.ok(gather(s, 25).inSight.some((t) => t.behind.includes('something too dark to make out')));
+});
+test('how high a thing hangs comes out the same with something known in the dark under it and without', async () => {
+  const s = inLight(() => {});
+  await moment(s);
+  const all = s.view, over = all.now.find((g) => g.name === 'key'), low = all.now.find((g) => g.name !== 'key' && !g.by && g.far < 20), seen = new Map(s.seen), under = (d) => d.odd.filter((o) => o.name === 'key' && o.what === 'nothing under it');
+  // the key right over the other, and its foot 0.8 m above that one's highest corner
+  const m = measures(s.reader, over, all.camera.eye), n = measures(s.reader, low, all.camera.eye), by = [0, 1, 2].map((i) => (i === 1 ? n.hi[1] + 0.8 - m.lo[1] : (n.lo[i] + n.hi[i] - m.lo[i] - m.hi[i]) / 2));
+  over.parts = over.parts.map((one) => ({ ...one, rows: one.rows.map((x, i) => x + (i % 4 === 3 ? by[i >> 2] : 0)) }));
+  over.m = undefined;
+  s.seen = new Map([...seen].map(([k, o]) => [k, o.name === low.name ? { ...o, step: -5 } : o]));
+  for (const g of all.groups) g.low = undefined;
+  assert.equal(under(gather(s, 25))[0]?.gap, 0.8, `in the light, over ${low.name}`);
+  s.view = { ...all, now: all.now.filter((g) => g !== low), dim: [low] };
+  const there = under(gather(s, 25));
+  s.view = taken(s, low.name);
+  assert.deepEqual(there, under(gather(s, 25)));
+  assert.notEqual(there[0]?.gap, 0.8);
+});
+test('leaves behind a thing don\'t count as leaves before it, when only a little of it shows', async () => {
+  const s = new Session(room, module, { seed: 1 }), placed = s.reader.placed.bind(s.reader), box = (one, name, rows, loose) => ({ ...one, name, rows, from: [rows[3], rows[7], rows[11]], draw: { ...one.draw, loose } });
+  let wall = null, leaves = 'behind';
+  s.reader.placed = (nameOf) => {
+    const all = placed(nameOf), bush = { behind: [3, 0, 0, -4.4, 0, 3, 0, -0.8, 0, 0, 0.1, -4.4], before: [2, 0, 0, -2, 0, 4, 0, -0.5, 0, 0, 0.1, -2] }[leaves];
+    return [...all, box(all[0], 'bush.glb', bush, true), ...(wall === null ? [] : [box(all[0], 'wall.glb', [2, 0, 0, -2.2, 0, 4, 0, wall, 0, 0, 0.1, -2.2], false)])];
+  };
+  await s.look();
+  const of = (all) => all.find((t) => t.name === 'key'), known = of(s.view.now).points;
+  assert.ok(known > 1000);
+  // a wall before it that leaves only its upper edge
+  let little = 0;
+  for (wall = -2.38; wall > -2.5; wall -= 0.01) {
+    await s.line('wait 1');
+    await s.look();
+    const key = of(s.view.groups);
+    if (!key?.points || key.points >= 40) continue;
+    little += 1;
+    const there = of(gather(s, 25).before), own = s.view;
+    assert.equal(there.perhaps, false, `${key.points} points`);
+    s.view = taken(s, 'key');
+    assert.deepEqual(of(gather(s, 25).before), there, 'whether it is still there can be told from it');
+    s.view = own;
+  }
+  assert.ok(little, 'at no height of the wall a little of the key is left');
+  // and leaves that do stand before it may let it through
+  [wall, leaves] = [null, 'before'];
+  await s.line('wait 1');
+  await s.look();
+  assert.equal(of(s.view.now), undefined);
+  assert.equal(of(gather(s, 25).before).perhaps, true);
+});
+test('a share of exactly half a percent comes out the same, however it is made up', async () => {
+  const s = inLight(() => {});
+  await moment(s);
+  const [a, b] = s.view.groups.filter((g) => g.plain), size = s.view.pic.who.length, half = size / 200;
+  s.view.groups = [a, { ...b, name: a.name }];
+  for (let n = 1; n < 200; n += 2) for (const one of [0, 7, half, n * half]) {
+    const who = new Int32Array(size).fill(-1);
+    who.fill([...a.ks][0], 0, one);
+    who.fill([...b.ks][0], one, n * half);
+    s.view.pic = { ...s.view.pic, who };
+    const { share, kinds } = gather(s).shapes;
+    assert.deepEqual([share, kinds.map((k) => k.share)], [(n + 1) / 2 / 100, [(n + 1) / 2 / 100]], `${n} ${one}`);
+  }
 });
 test('no row, nothing in front and nothing below gives away the name of what is too dark', async () => {
   const s = inLight(() => {});
@@ -1225,6 +1360,23 @@ test('no row, nothing in front and nothing below gives away the name of what is 
   assert.equal(calledHere(s, k), 'rusty lever');
   s.view.dim = [lever];
   assert.equal(calledHere(s, k), 'something too dark to make out');
+  // what is too small isn't known by its look either; only --all names it
+  [s.view.dim, s.view.small] = [[], [lever]];
+  assert.equal(calledHere(s, k), 'something too small to make out');
+  assert.equal(calledHere(s, k, true), 'rusty lever');
+});
+test('what is too dark or too small takes nothing from the shares of what is behind it, and they are whole percents', async () => {
+  const s = inLight(() => {});
+  await moment(s);
+  const key = s.view.now.find((g) => g.name === 'key'), was = gather(s).shapes, sum = (d) => d.kinds.reduce((n, k) => n + k.share, 0);
+  assert.ok(key.share > 0.02 && [was.share, ...was.kinds.map((k) => k.share)].every((x) => Math.abs(x * 100 - Math.round(x * 100)) < 1e-9), JSON.stringify(was));
+  for (const list of ['dim', 'small']) {
+    const kept = s.view[list];
+    s.view[list] = [key];
+    const now = gather(s).shapes;
+    assert.ok(now.share - was.share > 0.009 && sum(now) > sum(was), `${list}: ${JSON.stringify(was)} ${JSON.stringify(now)}`);
+    s.view[list] = kept;
+  }
 });
 test('of what one may make out every name is told that is not in sight anyway', async () => {
   const s = inLight(() => {});
@@ -1337,9 +1489,30 @@ test('--try says what each key does, and takes it back', () => {
   assert.ok(!/uses/.test(text), 'a number of the game is told only with --all');
   assert.match(orc('--try', '--all').text, /use +uses 0 -> 1/);
 });
+test('what one that walked left behind is told as places, and the map tells what it leaves out', async () => {
+  const s = inLight(() => {});
+  await s.look();
+  const key = [...s.seen.values()].find((o) => o.name === 'key'), said = (r) => r.lines.join('\n'), by = (all) => Object.fromEntries(all.map((o) => [o.name, o.many]));
+  assert.match(said(find(s, 'key')), /^\nEvery "key" seen so far: 1\n/);
+  assert.match(said(find(s, 'Keys')), /^\n"Keys" is called "key" here\. Seen so far: 1\n/);
+  assert.match(said(find(s, 'dragon')), /^\nEvery "dragon" seen so far: 0\. What was seen: bell, cellar door, iron rod, key, rusty lever/);
+  assert.deepEqual(map(s, 25).left.beyond, []);
+  s.seen.set('there', { ...key, at: [key.at[0] + 5, 0, key.at[2]], step: -9 });
+  s.seen.set('far', { ...key, at: [key.at[0] + 400, 0, key.at[2]], step: -9 });
+  s.seen.set('on it', { ...key, name: 'lid', step: -9 });
+  const f = find(s, 'key'), m = map(s, 25), none = map({ view: s.view, seen: new Map() }, 25);
+  assert.match(said(f), /^\nEvery "key" seen so far: at 3 places\. key: 3 places, never more than 1 at one look\. One that moved may be told at each place where it was\n/);
+  assert.deepEqual(f.counts, [{ name: 'key', places: 3, atOnce: 1 }]);
+  assert.match(said(m), /\n {2}Under another sign: .*\blid\b/);
+  assert.match(said(m), /\n {2}Beyond its edge: key\. --near with more metres makes it wider$/);
+  assert.equal(by(m.left.under).lid, 1);
+  // each one seen is on the map, or told under it
+  assert.ok(m.found.length + [...m.left.under, ...m.left.beyond].reduce((n, o) => n + o.many, 0) >= s.seen.size);
+  assert.doesNotMatch(said(none), /Under another|Beyond its/);
+});
 test('--find and --map know only what was seen', () => {
   assert.match(orc('--find', 'lever').text, /Every "lever" seen so far: 1/);
-  assert.match(orc('--find', 'lev').text, /Every "lev" seen so far: 0/);
+  assert.match(orc('--find', 'lev').text, /Every "lev" seen so far: 0\. What was seen: /);
   assert.match(orc('--find', 'lamp').text, /Every "lamp" seen so far: 0/);
   const { text } = orc('--map');
   assert.match(text, /@ you/);

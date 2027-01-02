@@ -53,10 +53,11 @@ The struct has the file's name in capitals: `Baluster` for `baluster.blood`, `Ro
 | `room(f) -> (carve.V3, carve.V3)` | The box that all of it lies in, a little larger: lowest corner, highest corner. A shape that reaches its side is an error |
 | `body(f, p: carve.V3) -> f32` | Metres from `p` to the skin, below 0 inside. What the triangles show |
 | `dist(f, p: carve.V3) -> f32` | The same with all that is finer than a centimetre: grain, cracks, chisel marks, folds. It becomes relief in the picture and costs no triangles. Without it, `body` |
-| `paint(f, at: carve.Place) -> carve.Paint` | `carve.Paint { color, rough: 0.7, metal: 0.0 }`. `at.p` the place, `at.n` where its skin looks, `at.open` from 1 where all light comes in to 0 deep in a corner, `at.edge` above 0 on what stands out and below 0 in a groove |
+| `paint(f, at: carve.Place) -> carve.Paint` | `carve.Paint { color, rough: 0.7, metal: 0.0, glow: 0.0 }`. `glow` from 0 to 1 is how much of its colour it gives off by itself: embers, a lamp, burning signs, eyes. `at.p` the place, `at.n` where its skin looks, `at.open` from 1 where all light comes in to 0 deep in a corner, `at.edge` above 0 on what stands out and below 0 in a groove |
 | `grain(f) -> f32` | Metres between two looks at `body`. Without it, the longest side by 260. Take half of the thinnest part, or that part goes missing. At most 1000 looks along the longest side |
 | `finer(f, p: carve.V3) -> f32` | 2.0 where the picture is to be twice as fine, as in a face. Without it 1.0 |
 | `zone(f, p: carve.V3) -> u32` | A number for each part that lies close to another, such as an arm beside a body, so that they get pieces of picture of their own |
+| `sheet(f, p: carve.V3) -> u32` | For something large: which of its pictures a place belongs to. Every number has pictures of its own, each as large as `--size`, at most 16. A game on the medium level shows none larger than 1024 points, so six of 1024 stay sharp there where one of 2048 loses three quarters of its points. But each is drawn on its own, takes its own memory and makes the file bigger; `orc make` says for every sheet how many MB its pictures are. Without it there is one for all, and that is right for most |
 
 `body` may be wrong away from the skin, but never by more than twice too far. Squeezing or bending space, a large noise or a steep step does that: then multiply the whole by 0.6. Otherwise thin parts can go missing.
 

@@ -18,8 +18,8 @@ orc sense [PLAY] --do "ORDER" [--do "ORDER"]... [--write FILE]
                    look round | face NAME | go NAME | go X,Z | what one can do with a thing, by its words: open cellar door
   --write FILE     writes the play and what --do did behind it as an ordinary play. A play that orc sense wrote is written on without it
   --at 6s          at that moment of the play
-  --find birch     every one that was seen so far, with its place
-  --map            what was seen so far, from above, in letters
+  --find birch     every one that was seen so far, with its place. Capitals, _ and - or a plural don't matter
+  --map            what was seen so far, from above, in letters, and below it what has no sign of its own there
   --try            presses each key for half a second, says what changed, and takes it back
   --near 40        how far around --map, --all and the look for what stands in the air go. 25 metres without it
   --all            NOT for searching. It also tells what no player could know: all numbers, secrets, what stands behind a wall. Whoever has seen

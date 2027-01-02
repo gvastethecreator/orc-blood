@@ -21,6 +21,7 @@ fn cast_of(_files: [str], mut _p: Painter) -> Cast { Cast {} }
 fn Cast.comes(mut _c: Cast, _n: u64, _ok: bool, _bytes: [u8], _asker: u64, mut _p: Painter) {}
 fn Cast.names(_c: Cast, _picture: kit.Picture, mut _p: Painter) {}
 fn Cast.pose(mut _c: Cast, mut _picture: kit.Picture, mut _p: Painter) {}
+fn Cast.pose_with_limbs(mut _c: Cast, mut _picture: kit.Picture, mut _p: Painter) {}
 fn Cast.drawn_items(_c: Cast) -> Vec<DrawnFigure> { [] }
 fn Cast.prepare_crowds(mut _c: Cast, _names: [(str, str)], mut _p: Painter) {}
 impl Others for Cast {

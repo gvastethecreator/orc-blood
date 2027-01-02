@@ -1,0 +1,78 @@
+namespace kit
+
+/// Those it lost.
+priv fn lost_of(a: Actor) -> Vec<str> { let n = a.joint_names() ; [n[k].clone() for k in 0..n.len() if a.lost_at(k)] }
+priv fn an_orc() -> Actor { let a = actor("orc.glb", 2.0, vec3(4.0, 1.0, -3.0)) ; a.play("Stand") ; a.step(vec3(4.0, 1.0, -3.0), RIGHT) ; a }
+const ARM: Vec3 = Vec3 { x: 0.14, y: 0.7, z: 0.14 }
+
+test "limb: it comes off once, falls from where it hung, and comes to lie flat" {
+    let (a, h) = (an_orc(), heap(20))
+    let yaw = a.seen(1.0).yaw
+    let hung = vec3(0.3, 1.1, 0.0)
+    let .Some(arm) = a.sever(mut h, "shoulder.R", hung, ARM, vec3(2.0, 1.0, 0.0)) else { assert false ; return }
+    assert a.has_lost("shoulder.R") && lost_of(a) == ["shoulder.R"] && !a.left_at(0) && a.is_cut()
+    assert arm.figure.joint_names()[0] == "shoulder.R" && arm.figure.left_at(0) && lost_of(arm.figure).is_empty()
+    assert h.pose(arm.part, 1.0).0.far_from(vec3(4.0, 1.0, -3.0).plus(hung.turned(yaw))) < 0.0001
+    assert a.sever(mut h, "shoulder.R", hung, ARM, UP).is_none() && h.loose == 1
+    for _ in 0..400u32 { h.step() }
+    let (at, turn) = h.pose(arm.part, 1.0)
+    assert at.y > 0.06 && at.y < 0.08 && turn.apply(UP).y.abs() < 0.02 && at.x > 4.5
+    // a wrong name brings nothing back, and the painter tells of it as of any other
+    a.regrow("sholder.R")
+    assert a.has_lost("shoulder.R") && a.joint_names() == ["shoulder.R", "sholder.R"]
+    a.regrow("shoulder.R")
+    assert !a.has_lost("shoulder.R") && !a.is_cut()
+}
+test "limb: what was lost further out before is missing on it too" {
+    let (a, h) = (an_orc(), heap(20))
+    let hand = a.sever(mut h, "hand.R", vec3(0.3, 0.8, 0.0), vec3(0.1, 0.2, 0.1), Vec3 {})
+    let .Some(arm) = a.sever(mut h, "shoulder.R", vec3(0.3, 1.1, 0.0), ARM, Vec3 {}) else { assert false ; return }
+    assert hand.is_some() && arm.figure.has_lost("hand.R") && lost_of(a).len() == 2
+}
+test "limb: with no room in the heap, or with bad numbers, it is gone and nothing falls" {
+    let h = heap(1)
+    let a = an_orc()
+    assert a.sever(mut h, "head", UP, ARM, UP).is_some()
+    assert a.sever(mut h, "tail", UP, ARM, UP).is_none() && a.has_lost("tail") && h.loose == 1
+    let none = std.f32.NAN
+    for (at, size) in [(vec3(none, 0.0, 0.0), ARM), (UP, vec3(0.1, none, 0.1)), (UP, vec3(std.f32.INFINITY, 0.1, 0.1))] {
+        let (b, k) = (an_orc(), heap(5))
+        assert b.sever(mut k, "head", at, size, UP).is_none() && b.has_lost("head") && k.loose == 0
+    }
+    let (b, k) = (an_orc(), heap(5))
+    let .Some(head) = b.sever(mut k, "head", UP, vec3(-0.2, 0.0, 0.2), vec3(none, 0.0, 0.0), none) else { assert false ; return }
+    for _ in 0..60u32 { k.step() ; assert k.pose(head.part, 1.0).0.is_finite() }
+    assert b.sever(mut k, "", UP, ARM, UP).is_none() && !b.has_lost("")
+    // a size and a flight beyond all measure
+    let (c, far) = (an_orc(), heap(5))
+    let most = std.f32.MAX
+    let .Some(arm) = c.sever(mut far, "shoulder.R", UP, vec3(most, 1.0e12, most), vec3(most, most, 0.0), most) else { assert false ; return }
+    assert arm.size == vec3(100.0, 100.0, 100.0)
+    for _ in 0..60u32 { far.step() ; let (at, turn) = far.pose(arm.part, 1.0) ; assert at.is_finite() && turn.apply(UP).is_finite() }
+    // the head is one of 64: what doesn't come off any more doesn't fall either
+    for i in 0..70u32 { b.lose("joint $i") }
+    assert lost_of(b).len() == 64 && b.odd().is_empty()
+    assert b.sever(mut k, "tail", UP, ARM, UP).is_none() && !b.has_lost("tail") && k.loose == 1
+}
+test "limb: first it is where the figure had it, then it lies along its box, whichever way it pointed" {
+    for way in [vec3(0.0, -0.6, 0.0), vec3(0.5, 0.2, 0.1), vec3(0.0, 0.6, 0.0), vec3(0.0, 0.0, -0.5)] {
+        let (a, h) = (an_orc(), heap(20))
+        let .Some(arm) = a.sever(mut h, "shoulder.R", vec3(0.3, 1.1, 0.0), ARM, vec3(2.0, 1.0, 0.0)) else { assert false ; return }
+        let middle = h.pose(arm.part, 1.0).0.plus(vec3(0.1, 0.05, -0.08))
+        let p = Picture.new()
+        p.between = 0.0
+        p.limb(arm, h)
+        let (turn, at) = p.limbs[0].lies(middle, way)
+        assert p.limbs[0].fit == 0.0 && at.far_from(middle) < 0.0001 && turn.apply(way).far_from(way) < 0.0001
+        for _ in 0..300u32 { h.step() }
+        p.limb(arm, h)
+        let (turn, at) = p.limbs[1].lies(middle, way)
+        let (box_at, box_turn) = h.pose(arm.part, 0.0)
+        assert p.limbs[1].fit == 1.0 && at.far_from(box_at) < 0.0001
+        assert turn.apply(way.unit()).dot(box_turn.apply(UP)).abs() > 0.999
+        // one that the game took away isn't drawn
+        h.take(arm.part)
+        p.limb(arm, h)
+        assert p.limbs.len() == 2
+    }
+}

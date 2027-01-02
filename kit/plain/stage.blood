@@ -112,7 +112,7 @@ fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f3
     } else {
         s.painter.held_from = .Some(p.things.len())
         s.cast[0].aspect = s.aspect
-        s.cast[0].pose(mut p, mut s.painter)
+        if G.severs() { s.cast[0].pose_with_limbs(mut p, mut s.painter) } else { s.cast[0].pose(mut p, mut s.painter) }
         paint_game<G, Cast>(mut s.painter, mut s.cast[0], p, width, height)
     }
 }
@@ -133,6 +133,7 @@ fn places_in(p: kit.Picture, models: u64, figures: [str], crowds: [(str, str)]) 
         used.push(h.by.seen(1.0).file.clone())
         used.push(h.carried.seen(1.0).file.clone())
     }
+    for l in p.limbs { used.push(l.limb.figure.seen(1.0).file.clone()) }
     for h in p.held { used.push(h.by.seen(1.0).file.clone()) }
     for b in p.borne { used.push(b.by.seen(1.0).file.clone()) }
     for s in p.signs_on { used.push(s.by.seen(1.0).file.clone()) }

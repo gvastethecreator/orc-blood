@@ -220,3 +220,64 @@ test "a straight leg keeps corners around its knee, and is thin everywhere else"
         assert kept.indices.len() / 3 <= 500
     }
 }
+
+/// A ball whose upper half glows by `glow`.
+@derive(Copy)
+struct Lamp { glow: f32 }
+impl Shape for Lamp {
+    fn room(f: Self) -> (V3, V3) { (at3(-0.6, -0.6, -0.6), at3(0.6, 0.6, 0.6)) }
+    fn body(f: Self, p: V3) -> f32 { sdf_sphere(p, 0.5) }
+    fn paint(f: Self, at: Place) -> Paint { Paint { color: at3(0.5, 0.5, 0.5), glow: if at.p.y > 0.0 { f.glow } else { 0.0 } } }
+    fn grain(f: Self) -> f32 { 0.06 }
+}
+test "what glows has its light as one byte more a point, and what doesn't glow has the same bytes as before" {
+    provide { std.tasks.PoolTasks } {
+        let (lo, hi) = Lamp { glow: 0.0 }.room()
+        let it = sdf_mesh_field_par(Lamp { glow: 0.0 }, SdfGrid { min: lo, max: hi, nx: 20, ny: 20, nz: 20, lipschitz: 2.0 }, 0) catch { _ => { assert false ; return } }
+        let light = it.mesh.decimated(DecimateSpec { target_tris: 200, crease_deg: 180.0 })
+        even_normals(mut light)
+        let size: u64 = 64
+        let flat = unwrapped(Lamp { glow: 0.0 }, light, size) catch { _ => { assert false ; return } }
+        let (dark, lit) = (painted(Lamp { glow: 0.0 }, flat, size), painted(Lamp { glow: 0.5 }, flat, size))
+        assert dark.len() == size * size * 9
+        assert lit.len() == size * size * 10
+        for i in 0..dark.len() { assert dark[i] == lit[i] }
+        let (some, none) = (0u64, 0u64)
+        for i in 0..size * size {
+            let g = lit[size * size * 9 + i]
+            assert g == 0u8 || g == 128u8
+            if g == 128u8 { some += 1 } else if lit[i * 9 + 5] != 0u8 { none += 1 }
+        }
+        assert some > 200 && none > 200
+    }
+}
+
+/// A ball that lies on one sheet, or with its upper half on another.
+@derive(Copy)
+struct Halves { two: bool }
+impl Shape for Halves {
+    fn room(f: Self) -> (V3, V3) { (at3(-0.6, -0.6, -0.6), at3(0.6, 0.6, 0.6)) }
+    fn body(f: Self, p: V3) -> f32 { sdf_sphere(p, 0.5) }
+    fn paint(f: Self, at: Place) -> Paint { Paint { color: at3(0.5, 0.5, 0.5) } }
+    fn grain(f: Self) -> f32 { 0.06 }
+    fn sheet(f: Self, p: V3) -> u32 { if f.two && p.y > 0.0 { 7 } else { 3 } }
+}
+priv fn word(b: [u8], at: u64) -> u64 { b[at].to_u64() + b[at + 1].to_u64() * 256 + b[at + 2].to_u64() * 65536 + b[at + 3].to_u64() * 16777216 }
+test "a shape on two sheets is written as two parts with a picture each, and none of its triangles is lost" {
+    provide { std.tasks.PoolTasks } {
+        let (one, two) = (made(Halves { two: false }, 64, 200)?, made(Halves { two: true }, 64, 200)?)
+        let (a, b) = (one.part.view_of(), two.part.view_of())
+        // one alone stands there as it always did: its corners come first
+        assert word(a, 0) < 1000 && word(a, 8) == 64
+        assert word(b, 0) == 4294967295 && word(b, 4) == 2
+        let (at, many): (u64, u64) = (8, 0)
+        for _ in 0..2u64 {
+            assert word(b, at + 4 + 8) == 64
+            assert word(b, at + 4 + 4) > 0
+            many += word(b, at + 4 + 4)
+            at += 4 + word(b, at)
+        }
+        assert at == b.len
+        assert many == word(a, 4)
+    }
+}

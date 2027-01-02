@@ -995,6 +995,47 @@ test "a cone draws the figures that stand in it, wherever it points, and none be
     let _ = s.shows(q.clone())
     for c in s.shows(q.clone()) { if c.code == 12 && c.words[0] == 0 { assert c.words[3] != LAMP_MAPS } }
 }
+test "a lost hand takes along what it held and its light, and the limb is drawn as one more figure where the heap has it" {
+    let s = a_stage(1)
+    let q = kit.Picture.new()
+    let a = post(2.0, kit.vec3(1.0, 0.0, 0.0))
+    a.step(kit.vec3(1.0, 0.0, 0.0), kit.AHEAD)
+    let whole = kit.Picture.new()
+    whole.actor(a)
+    s.cast.pose_with_limbs(mut whole, mut s.p)
+    // the arm of the post: from its middle to the hand, half a metre aside, at 1.1 m
+    let (from, hand) = (s.spot(0, "arm", v3(0.0, 0.0, 0.0)), s.spot(0, "hand", v3(0.0, 0.0, 0.0)))
+    let h = kit.heap(10)
+    let .Some(arm) = a.sever(mut h, "arm", kit.vec3(0.25, 1.1, 0.0), kit.vec3(0.5, 0.1, 0.1), kit.Vec3 {}) else { assert false ; return }
+    q.actor(a)
+    q.held(a, "hand", kit.Thing { shape: .Box, at: kit.Vec3 {} })
+    q.lamp_on(a, "hand", kit.Lamp { at: kit.Vec3 {}, color: kit.rgb(0xFFFFFF), reach: 3.0, bright: 1.0 })
+    s.cast.pose_with_limbs(mut q, mut s.p)
+    assert q.things.is_empty() && q.lamps.is_empty() && s.p.wrong.is_empty()
+    assert s.cast.roles[0].guest[0].actors.len() == 1
+    // at first the limb is where the arm was
+    let now = kit.Picture.new()
+    now.between = 0.0
+    now.limb(arm, h)
+    s.cast.pose_with_limbs(mut now, mut s.p)
+    assert s.cast.roles[0].guest[0].actors.len() == 1 && s.p.wrong.is_empty()
+    assert close_to(s.spot(0, "arm", v3(0.0, 0.0, 0.0)), from) && close_to(s.spot(0, "hand", v3(0.0, 0.0, 0.0)), hand)
+    // and then along its box on the floor
+    for _ in 0..300u32 { h.step() }
+    let later = kit.Picture.new()
+    later.between = 1.0
+    later.limb(arm, h)
+    s.cast.pose_with_limbs(mut later, mut s.p)
+    let (at, _) = h.pose(arm.part, 1.0)
+    for name in ["arm", "hand"] { let p = s.spot(0, name, v3(0.0, 0.0, 0.0)) ; assert p.far_from(at) < 0.35 && (p.y - at.y).abs() < 0.06 }
+    assert s.spot(0, "root", v3(0.0, 0.0, 0.0)).far_from(s.spot(0, "arm", v3(0.0, 0.0, 0.0))) < 0.01
+    // the hand went with the arm: taken off once more there is nothing to draw, and that stops no game
+    let .Some(twice) = a.sever(mut h, "hand", kit.vec3(0.5, 1.1, 0.0), kit.vec3(0.1, 0.1, 0.1), kit.Vec3 {}) else { assert false ; return }
+    let none = kit.Picture.new()
+    none.limb(twice, h)
+    s.cast.pose_with_limbs(mut none, mut s.p)
+    assert none.limbs.len() == 1 && s.cast.roles[0].guest[0].actors.is_empty() && s.p.wrong.is_empty()
+}
 
 test "a hand follows a local grip on a third figure in either drawing order" {
     let m = a_guest()

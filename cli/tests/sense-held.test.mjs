@@ -185,7 +185,7 @@ test('a sword that is taken away in the dark or far off is told like one that st
   const told = {};
   for (const seed of [4, 5, 6, 7, 8, 9]) {
     told[seed] = [];
-    const s = await seen(seed, 30, 240, (step, g, s) => { if (told[seed].at(-1)?.[0] !== step) told[seed].push([step, [...s.seen.values()].filter((o) => o.name === 'sword' && !o.by).map((o) => o.step), (({ before, inSight, dim }) => ({ before, inSight, dim }))(gather(s)), s.view.groups.filter((t) => t.stands === 'dark').length]); });
+    const s = await seen(seed, 30, 240, (step, g, s) => { if (told[seed].at(-1)?.[0] !== step) told[seed].push([step, [...s.seen.values()].filter((o) => o.name === 'sword' && !o.by).map((o) => o.step), gather(s), s.view.groups.filter((t) => t.stands === 'dark').length]); });
     assert.ok(s.borne.has('sword'), `${seed}: the one in the hand was seen`);
   }
   const places = (seed, from) => told[seed].filter(([step]) => step >= from).map(([, all]) => all.length);

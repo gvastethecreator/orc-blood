@@ -46,6 +46,10 @@ pub struct Actor {
     pub opacity: f32 = 1.0
     priv hidden: Vec<(str, bool)> = []
     priv tints: Vec<(str, Color)> = []
+    /// Joints that came off with all that hangs on them: a bit for each place in `joints`, so that a figure which loses none carries nothing along.
+    priv lost: u64 = 0
+    /// The place in `joints`, from 1, of the one that alone is left of it. 0: it is no such part.
+    priv alone: u64 = 0
     /// A coloured silhouette behind solid cover. None leaves it hidden.
     pub highlight: Option<Color> = .None
     /// How warm it looks in thermal vision, from 0 (cold) to 1 (hottest).
@@ -116,6 +120,29 @@ priv fn Actor.cover(mut a: Actor, material: str, casts: bool) {
     a.hidden.push((material.clone(), casts))
 }
 pub fn Actor.show_part(mut a: Actor, material: str) { a.hidden.retain { h => h.0 != material } }
+/// Everything on this joint is gone, as an arm is that was cut off: the skin closes to a point there. `sever` in limb.blood lets it fall as well.
+/// What such a hand held isn't drawn any more. A figure knows up to 64 joints by name, and one
+/// more than that stays on.
+pub fn Actor.lose(mut a: Actor, joint: str) { note(mut a.joints, joint) ; a.lost |= a.joint_bit(joint) }
+pub fn Actor.regrow(mut a: Actor, joint: str) { note(mut a.joints, joint) ; a.lost &= a.joint_bit(joint) ^ std.u64.MAX }
+/// Whether this very joint was lost. One further out is gone too, and isn't told here.
+pub fn Actor.has_lost(a: Actor, joint: str) -> bool { a.lost & a.joint_bit(joint) != 0 }
+/// Whether any part of it is gone, or it is only such a part.
+pub fn Actor.is_cut(a: Actor) -> bool { a.lost != 0 || a.alone > 0 }
+/// Whether that one of `joint_names` was lost, and whether it is the only one that is left: for the painter.
+pub fn Actor.lost_at(a: Actor, k: u64) -> bool { a.lost >> k & 1 == 1 }
+pub fn Actor.left_at(a: Actor, k: u64) -> bool { a.alone == k + 1 }
+priv fn Actor.joint_place(a: Actor, joint: str) -> Option<u64> { a.joints.view_of().find_index { j => j == joint } }
+priv fn Actor.joint_bit(a: Actor, joint: str) -> u64 { if a.joint_place(joint) is .Some(k) { 1u64 << k } else { 0 } }
+/// The figure as it stands now, of which only what hangs on this joint shows.
+fn Actor.only(a: Actor, joint: str) -> Actor {
+    let b = a.clone()
+    note(mut b.joints, joint)
+    b.alone = if b.joint_place(joint) is .Some(k) { k + 1 } else { 0 }
+    b.highlight = .None
+    b.reach_id = .None
+    b
+}
 /// Multiply the whole figure's tint by this one on the named material.
 pub fn Actor.tint_part(mut a: Actor, material: str, color: Color) {
     for t in mut a.tints { if t.0 == material { t.1 = color ; return } }
