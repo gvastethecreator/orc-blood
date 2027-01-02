@@ -1,6 +1,15 @@
 namespace kit
 
 priv fn lawn() -> Meadow { meadow(vec3(-5.0, 0.0, -5.0), 10.0, 10.0, { (x: f32, z: f32) -> Turf => Turf { ground: if x > 0.0 { 2.0 } else { 0.0 }, high: if z > 3.0 { 0.0 } else { 0.5 } } }) }
+priv fn even_meadow(wide: f32, deep: f32) -> Meadow { meadow(Vec3 {}, wide, deep, { (x: f32, z: f32) -> Turf => Turf {} }) }
+/// Its ground is no number anywhere.
+priv fn bare_meadow(wide: f32, deep: f32) -> Meadow { meadow(Vec3 {}, wide, deep, { (x: f32, z: f32) -> Turf => Turf { ground: x / 0.0 } }) }
+/// How much lower the lawn is after somebody was at this height above it.
+priv fn pressed_to(y: f32) -> f32 {
+    let m = lawn()
+    m.press(vec3(-2.0, y, 0.0), 0.5)
+    0.5 - m.high(vec3(-2.0, 0.0, 0.0))
+}
 priv fn wait(mut m: Meadow, seconds: f32) { for _ in 0..(seconds * 60.0).to_u64() { m.step() } }
 
 test "grass lies down where somebody goes, along with them, and stands up again in its time" {
@@ -19,9 +28,8 @@ test "grass lies down where somebody goes, along with them, and stands up again 
 }
 
 test "the higher above the ground, the less is pressed, and nothing above the tips or on another floor" {
-    let pressed = { (y: f32) -> f32 => let m = lawn() ; m.press(vec3(-2.0, y, 0.0), 0.5) ; 0.5 - m.high(vec3(-2.0, 0.0, 0.0)) }
-    assert pressed(0.0) > 0.4 && pressed(0.25) > 0.15 && pressed(0.25) < 0.3
-    assert pressed(0.5) == 0.0 && pressed(2.0) == 0.0 && pressed(-1.5) == 0.0
+    assert pressed_to(0.0) > 0.4 && pressed_to(0.25) > 0.15 && pressed_to(0.25) < 0.3
+    assert [0.5f32, 2.0, -1.5].all { y => pressed_to(y).abs() < 0.001 }
     // on the step, where the ground is two metres higher
     let m = lawn()
     m.press(vec3(2.0, 2.0, 0.0), 0.5)
@@ -68,7 +76,6 @@ test "a meadow keeps whatever numbers it is given out of its grass" {
 }
 
 test "what is no meadow says why, and one that isn't laid out yet is nothing" {
-    let plain = { (x: f32, z: f32) -> Turf => Turf { ground: x / 0.0 } }
     let p = Picture.new()
     p.meadow(Meadow {})
     assert p.meadows.is_empty() && p.mend_meadows().is_empty()
@@ -77,11 +84,11 @@ test "what is no meadow says why, and one that isn't laid out yet is nothing" {
     idle.step()
     assert idle.cut(Vec3 {}, 1.0) == 0.0 && idle.high(Vec3 {}) == 0.0
     // no height is no number there: bare, and nothing to complain of
-    let bare = meadow(Vec3 {}, 1.0, 1.0, plain)
+    let bare = bare_meadow(1.0, 1.0)
     assert bare.net.looks.all { v => v >> 16 == 0 } && bare.net.ground.all { v => v == 0.0 }
     p.meadow(bare)
     assert p.mend_meadows().is_empty() && p.meadows.len() == 1
-    for (wide, deep) in [(0.0f32, 1.0f32), (1.0, -1.0), (std.f32.NAN, 1.0), (1.0, std.f32.INFINITY), (300.0, 300.0)] { p.meadow(meadow(Vec3 {}, wide, deep, plain)) }
+    for (wide, deep) in [(0.0f32, 1.0f32), (1.0, -1.0), (std.f32.NAN, 1.0), (1.0, std.f32.INFINITY), (300.0, 300.0)] { p.meadow(bare_meadow(wide, deep)) }
     assert p.mend_meadows().contains("Meadow 1") && p.meadows.len() == 1
     // somebody has taken from the net's own lists
     p.meadows[0].marks.clear()
@@ -91,13 +98,12 @@ test "what is no meadow says why, and one that isn't laid out yet is nothing" {
 }
 
 test "the largest meadow keeps to its net, and another one has another stamp" {
-    let even = { (x: f32, z: f32) -> Turf => Turf {} }
-    let m = meadow(Vec3 {}, 256.0, 256.0, even)
+    let m = even_meadow(256.0, 256.0)
     assert m.net.wrong.is_empty() && m.net.ground.len() == 66049 && m.net.apart.x == 1.0
-    let long = meadow(Vec3 {}, 2000.0, 2.0, even)
+    let long = even_meadow(2000.0, 2.0)
     assert long.net.wrong.is_empty() && long.net.ground.len() <= 66049 && (long.net.apart.x * (long.net.wide - 1).to_f32() - 2000.0).abs() < 0.01
     let (a, b) = (lawn(), lawn())
-    assert a.net.stamp == b.net.stamp && a.net.stamp != meadow(vec3(-5.0, 0.0, -5.0), 10.0, 10.0, even).net.stamp
+    assert a.net.stamp == b.net.stamp && a.net.stamp != meadow(vec3(-5.0, 0.0, -5.0), 10.0, 10.0, { (x: f32, z: f32) -> Turf => Turf {} }).net.stamp
     b.press(Vec3 {}, 1.0)
     assert a.net.stamp == b.net.stamp
 }

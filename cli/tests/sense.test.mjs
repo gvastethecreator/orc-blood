@@ -376,7 +376,7 @@ test('marks, signs and what a monitor shows are named, for they can\'t be read',
   const pass = (texture) => [OPS.PASS, 1, 0, texture, 0, 0, 0, 0, 0, 0, 0, 0], marks = [[OPS.USE_PIPELINE, LAID.DECAL_PIPELINE], [OPS.DRAW, 36, 1, 0, 0]], r = new Reader();
   r.feed(words(pass(LIGHT), ...marks, [OPS.USE_PIPELINE, LAID.SCREEN_PIPELINE], [OPS.DRAW, 6, 1, 0, 0], [OPS.USE_PIPELINE, 1], [OPS.DRAW, 3, 1, 0, 0],
     // blades of grass have a list of corners, and are no thing for all that
-    [OPS.VERTICES, 1, THINGS, 0], [OPS.VERTICES, 0, 766, 0], [OPS.USE_PIPELINE, LAID.MEADOW_LIGHT], [OPS.DRAW_INDEXED, 30, 4, 0, 0, 0]));
+    [OPS.VERTICES, 1, THINGS, 0], [OPS.VERTICES, 0, 6066, 0], [OPS.USE_PIPELINE, LAID.MEADOW_LIGHT], [OPS.DRAW_INDEXED, 30, 4, 0, 0, 0]));
   assert.deepEqual([...r.laid], ['marks that lie on things', 'what a monitor shows', 'grass']);
   assert.deepEqual([r.draws.length, r.passed.size], [0, 0]);
   // a picture of its own, such as a monitor's, isn't what the player has before them, and the next picture begins anew

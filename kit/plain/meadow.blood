@@ -2,16 +2,16 @@
 /// and more corners in each. A plot is one copy of the same triangles, and the shader finds the blades. Nothing is on the card before the first meadow.
 namespace plain
 
-priv const MEADOW_LAYOUT: u32 = 760
-priv const MEADOW_SHADER: u32 = 761
-priv const MEADOW_FORM_SHADER: u32 = 767
-priv const MEADOW_FORM: u32 = 762
-priv const MEADOW_LIGHT: u32 = 763
-priv const BLADES: u32 = 765
-priv const PLOTS: u32 = 766
+priv const MEADOW_LAYOUT: u32 = 6060
+priv const MEADOW_SHADER: u32 = 6061
+priv const MEADOW_FORM_SHADER: u32 = 6067
+priv const MEADOW_FORM: u32 = 6062
+priv const MEADOW_LIGHT: u32 = 6063
+priv const BLADES: u32 = 6065
+priv const PLOTS: u32 = 6066
 /// A net for each meadow, and its group.
-priv const NETS: u32 = 770
-priv const NET_GROUPS: u32 = 780
+priv const NETS: u32 = 6070
+priv const NET_GROUPS: u32 = 6080
 priv const MOST_MEADOWS: u64 = 4
 priv const PLOT_BYTES: u64 = 64
 /// Plots of all meadows in one picture.

@@ -27,7 +27,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `kit.Lift` is a lift with floors: `kit.lift(slab, [0.0, 4.0, 8.0]).doored(door)`, then `l.call(2)` and `l.step_by([hero])`. It stops for every call on its way, opens its door only where it stands, and waits for who stands under it.
 - `kit.WallRun` lets a walker run along a wall: `run.step(mut hero, want, level)` after the hero's step and before that of `kit.WallJump`, which jumps off it. `run.lean(camera, p.between, p.calm)` tips the picture a little.
 - `Prop.float_in` lets a loose thing float, drift with a stream or sink. `let under = barrel.float_in([g.lake], 0.5)` before `barrel.step(g.level)`. 0.5 is wood that lies half under, above 1 it sinks.
-- Grass that covers ground and lies down where somebody goes: `g.grass = kit.meadow(corner, 60.0, 40.0, turf)` in `start`, `g.grass.press(g.hero.at, 0.5, g.hero.velocity)` and `g.grass.step()` in every step, `p.meadow(g.grass)` in `draw`, in a game that says `fn meadows() -> bool { true }`. It stands up again, sways in the wind, can be mown (`cut`) or burnt (`burn`), and `high(at)` says how high it stands, to hide in it. `orc help tall grass`.
+- Grass that covers ground and lies down where somebody goes: `g.grass = kit.meadow(corner, 60.0, 40.0, turf)` in `start`, `g.grass.press(g.hero.at, 0.5, g.hero.steer.velocity)` and `g.grass.step()` in every step, `p.meadow(g.grass)` in `draw`, in a game that says `fn meadows() -> bool { true }`. It stands up again, sways in the wind, can be mown (`cut`) or burnt (`burn`), and `high(at)` says how high it stands, to hide in it. `orc help tall grass`.
 
 ### Mended
 

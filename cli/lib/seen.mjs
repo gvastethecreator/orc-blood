@@ -7,7 +7,7 @@ export const LIGHT = 51, THINGS = 7, CORNER_BYTES = 64, THING_BYTES = 80;
 /** The commands it reads, by their names and numbers in packages/render/commands.blood (OP_BUFFER ..). */
 export const OPS = { BUFFER: 1, FREE: 2, WRITE_BUFFER: 3, TEXTURE: 4, WRITE_TEXTURE: 6, GROUP: 10, PIPELINE: 11, PASS: 12, USE_PIPELINE: 13, USE_GROUP: 14, VERTICES: 15, INDICES: 16, DRAW: 17, DRAW_INDEXED: 18 };
 /** What is laid over the picture and has no shape here: the numbers of its pipelines (screens.blood, decals.blood, signs.blood, surf.blood, meadow.blood). */
-export const LAID = { SCREEN_PIPELINE: 130, DECAL_PIPELINE: 271, SIGN_PIPELINE: 244, SURF: 126, MEADOW_LIGHT: 763 };
+export const LAID = { SCREEN_PIPELINE: 130, DECAL_PIPELINE: 271, SIGN_PIPELINE: 244, SURF: 126, MEADOW_LIGHT: 6063 };
 /** The painter's own (plain.blood), counted from PIPELINES. */
 export const PIPELINES = 30, AIR = { SMOKE: 8, SPARK: 9, SEA: 13, BEAMS_ON: 18 };
 const LAID_AS = { [LAID.SCREEN_PIPELINE]: 'what a monitor shows', [LAID.DECAL_PIPELINE]: 'marks that lie on things', [LAID.SIGN_PIPELINE]: 'signs', [LAID.SURF]: 'open water', [LAID.MEADOW_LIGHT]: 'grass',

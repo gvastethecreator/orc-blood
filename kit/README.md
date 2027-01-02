@@ -60,7 +60,7 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `trail.blood` | Footprints and wheel tracks | `kit.Trail`, `kit.trail(64, 720)`, `tracks.coat(tag, steps)`, `tracks.stamp(at, way, tag, left)`, `tracks.step()`, `tracks.marks()`, `tracks.seen_by(eyes, at, yaw, level)` |
 | `spacing.blood` | Places at even distances along the way | `kit.spacing(0.5)`, `g.dust.step(g.cart.at)`, `g.dust.jump_to(at)`. Shortening `every` keeps the distance left over without repeating marks. |
 | `mesh.blood` | Box, ball, cylinder, plane, and own shapes, as triangles | `m.quad(a, b, c, d)` |
-| `meadow.blood` | Grass that covers ground, lies down where somebody goes, and can be mown or burnt | `kit.meadow(corner, 60.0, 40.0, turf)`, `g.grass.press(g.hero.at, 0.5, g.hero.velocity)`, `g.grass.step()`, `p.meadow(g.grass)`: see "Grass that lies down" |
+| `meadow.blood` | Grass that covers ground, lies down where somebody goes, and can be mown or burnt | `kit.meadow(corner, 60.0, 40.0, turf)`, `g.grass.press(g.hero.at, 0.5, g.hero.steer.velocity)`, `g.grass.step()`, `p.meadow(g.grass)`: see "Grass that lies down" |
 | `leaves.blood` | Hedges, bushes, treetops, ivy and grass out of real leaves | `kit.leaves_on(body, kit.Leaf { long: 0.2, many: 60.0 }, 7)` |
 | `season.blood` | Leaves that come down from trees, and those that lie under them | `p.leaves_fall(..)`, `p.leaves_lie(..)`, `kit.falling(g.season)` |
 | `wind.blood` | Wind in gusts, for plants and for their sound | `p.wind = kit.Wind { strong: 0.6 }`, `p.wind.at(ears, p.time)` |
@@ -1685,7 +1685,7 @@ let grass = kit.meadow(kit.vec3(-30.0, 0.0, -20.0), 60.0, 40.0, { (x: f32, z: f3
     kit.Turf { ground: 0.0, high: if x.abs() < 1.2 { 0.0 } else { 0.45 } }
 })
 // in `step`, for everybody who goes there, with the place of the feet
-g.grass.press(g.hero.at, 0.5, g.hero.velocity)
+g.grass.press(g.hero.at, 0.5, g.hero.steer.velocity)
 g.grass.step()
 // in `draw`
 p.meadow(g.grass)

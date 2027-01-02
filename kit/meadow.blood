@@ -2,7 +2,7 @@
 /// `fn meadows() -> bool { true }` in its `impl kit.Game`.
 ///
 ///     g.grass = kit.meadow(corner, 60.0, 40.0, { (x: f32, z: f32) -> kit.Turf => kit.Turf { ground: 0.0, high: 0.45 } })   // once, in `start`
-///     g.grass.press(g.hero.at, 0.5, g.hero.velocity)       // in every step, for whoever goes, rolls or lands there: where the feet are
+///     g.grass.press(g.hero.at, 0.5, g.hero.steer.velocity) // in every step, for whoever goes, rolls or lands there: where the feet are
 ///     let hay = g.grass.cut(blade, 0.8)                    // mown so far round; how many square metres that took. Or `burn`
 ///     g.grass.step()                                       // once in every step
 ///     p.meadow(g.grass)                                    // in `draw`
@@ -97,7 +97,7 @@ pub fn meadow(corner: Vec3, wide: f32, deep: f32, turf: (f32, f32) -> Turf) -> M
 }
 /// How many corners stand on a side, at most so far apart.
 priv fn corners(long: f32, side: f32) -> f32 { (long / side).ceil().max(1.0) + 1.0 }
-priv fn stamped(stamp: u64, v: u32) -> u64 { (stamp ^ v.to_u64()) * 0x100000001B3 }
+priv fn stamped(stamp: u64, v: u32) -> u64 { (stamp ^ v.to_u64()).wrapping_mul(0x100000001B3u64) }
 
 priv fn long_of(look: u32) -> f32 { (look >> 16).to_f32() / BLADE_PARTS }
 
