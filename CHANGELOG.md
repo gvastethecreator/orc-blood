@@ -10,13 +10,15 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Breaks
 
-- `kit.wreck`: clay, glass and stone fall otherwise than in 0.14.0. What a blow leaves of a pot rocks or goes over, a great shard of glass can break once more where it lands, and a heavy piece of rock tips once and lies. Wood falls by the same rules as in 0.14.0, but what is struck after a pane has broken may fly another way. So a kept play that breaks such things may end otherwise. Nothing to change in the game itself. Where `orc check` finds such a play wrong, look at it with `orc play NAME`: if what you see is right, change what the play expects, or its steps, and keep it so.
 - **A figure only loses a part in a game that says `fn severs() -> bool { true }`.** It was: `a.sever` and `a.lose` took the part off in any game, and only `p.limb` asked for the line. It is: without it the figure is drawn whole, with what the hand holds, and `problem` names the line. In `game/`: write it in `impl kit.Game` if you call `a.sever` or `a.lose`, as the guide of 0.14.0 already said. `orc upgrade` names the place. Every other game with figures loads 1 KB less for it.
+- `kit.wreck`: what is struck falls otherwise than in 0.14.0. What a blow leaves of a pot rocks or goes over, a great shard of glass can break once more where it lands, and a heavy piece of rock tips once and lies. Of wood, and of all the others, what is left when pieces come off something that already lies loose is now struck as well: until now it could stand there as if nothing had happened. So a kept play that breaks such things may end otherwise. Nothing to change in the game itself. Where `orc check` finds such a play wrong, look at it with `orc play NAME`: if what you see is right, change what the play expects, or its steps, and keep it so.
 
 ### New
 
+- `kit.Wreck`: a walker can pass through a hole and climb over what fell. `w.solids(thing)` gives the boxes of what still stands, `w.lying()` those of all things that came to rest.
 - `kit.Companion` walks somebody along with the hero: beside them, out of the player's view, and round corners by the hero's own way, without a map. `kit.companion()`, then `g.friend.step(g.dog.at, g.hero.at, g.eye.seen(1.0), g.level)` gives the way for its walker, and `g.friend.lost()` says when it can't come after.
 - Figures give way in front of the hero, as roofs and trees do: `opens: true` on a `kit.Actor` opens it where it stands between the eye and `Picture.see`. A thin veil of it stays, and its whole shadow.
+- Of a large model, such as a whole town, track or cave in one `.glb`, only the pieces in sight are painted, and only those that matter go into each shadow map. Until now all of it went to the graphics card in every pass, also what lay behind the camera. It looks the same and there is nothing to write. A model below 4,096 triangles of one material, or narrower than 16 metres, is one draw as before.
 - `kit.wreck`, pots and rocks: what a blow leaves of a pot that stands no longer stays there as if nailed down. Its foot shifts and it rocks; one with much of its near side gone goes over. The heavy pieces of a rock drop, tip once and lie, and seldom roll on.
 - `kit.wreck`, rocks: a heavy piece that goes over its edge comes down hard on its next side and lies there. Until now it was held halfway over and sank, and slid while it did. Stone also grips the ground more, and the halves are pushed apart less.
 - `orc crack --as stone`: a rock with an old crack in its model splits along that crack, where until now the breaks ran past it. It has to be a real groove in the model, narrow and deep; one that is only painted on doesn't count. A rock without one is cut as before.
@@ -27,6 +29,7 @@ For those who change the engine: whoever changes something that a game notices w
 - **Smoke takes light from fires and from the moon:** say `fn lit_smoke() -> bool { true }` in `impl kit.Game`. Smoke near a lamp gets its colour, most on the side towards it, and glows where it is thin before the sun or the moon. Without the word smoke looks as before.
 - `orc sense` names what came off a figure and where it lies: `arm of barbarian`, with its place and distance like any other thing in sight, and `on the ground`. `orc see --inspect` has such parts under `limbs`.
 - `orc new NAME --empty`: begins a game from nothing instead of a starter: a floor, light, the player's view, one key in `game/game.blood`, one passing play in `plays/start.play`, and the same engine, agent files and licences as a starter.
+- `orc crack --as glass`: the cracks of a pane bend, and are broader near the blow, with the next `orc crack`. Until then a pane keeps its straight ones. And `--as stone`: a broken face has broad ledges, with small ones only here and there, and where a stone has an old crack the cut stays in it, however it winds.
 
 ### Mended
 
@@ -35,6 +38,7 @@ For those who change the engine: whoever changes something that a game notices w
 - The line of 0.14.0 about a game that opens sooner says that it begins once more when the graphics card is lost or has no room "before the first picture". It does so until the game's first step, which comes a moment later. Nothing has changed in that.
 - `kit.Surround`: far-off foes and those unable to go for a second no longer hold inner rings against nearer active ones, and huge `away` or `room` values stay finite.
 - The bright white lines in dark hollows beside something that glows, such as under the jaw of a stone giant with burning signs, are gone; from close by a faint rest can stay. What a lamp mirrors in a surface goes dark in a hollow, as its plain light and the sky's do already. Shiny things in a corner under a lamp shine a little less.
+- `p.nebula`: a sky with a nebula costs less, and the picture is the same to the byte. Where the nebula leaves the sky dark it is no longer worked out. The starter `space` on a Radeon 610M, low, 1920 by 1080: 29 pictures a second instead of 24.
 
 ## 0.14.0 (2027-01-02)
 

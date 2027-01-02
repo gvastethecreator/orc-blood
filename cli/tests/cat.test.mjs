@@ -4,10 +4,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { flatten, measure, numbers, readGlb } from '../lib/glb.mjs';
 import { assemble } from '../lib/new.mjs';
-import { runBlood, systemClang } from '../lib/tools.mjs';
+import { judgeClang, runBlood } from '../lib/tools.mjs';
 import { game } from './kit.mjs';
 
-test('the cat has a coat, four moving paws and a tail', { skip: systemClang() < 16 && 'needs clang 16' }, async (t) => {
+const clang = judgeClang(), skip = !clang.ok && `needs ${clang.need}`;
+
+test('the cat has a coat, four moving paws and a tail', { skip }, async (t) => {
   const cat = fs.readFileSync(new URL('../../carve/example/models/cat.blood', import.meta.url), 'utf8');
   assert.doesNotMatch(cat, /fn (bones|names|pose|clips)\(/);
   const g = game(({ write }) => write('models/cat.blood', cat));
@@ -172,7 +174,7 @@ test "the fur runs down the foreleg and stays off the eye" {
   assert.equal(samples.code, 0, samples.out + samples.err);
 });
 
-test('the cat in the game keeps up with the ground', { skip: systemClang() < 16 && 'needs clang 16' }, async (t) => {
+test('the cat in the game keeps up with the ground', { skip }, async (t) => {
   const g = game();
   t.after(() => g.end());
   assemble(path.join(import.meta.dirname, '../../kit/example'), g.at, 'Cat');

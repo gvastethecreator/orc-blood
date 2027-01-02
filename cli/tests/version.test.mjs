@@ -17,6 +17,30 @@ test('numbers: only X.Y.Z, and 0.10.0 is newer than 0.9.1', () => {
   assert.ok(compare('0.10.0', '0.9.1') > 0 && compare('0.1.0', '0.1.1') < 0 && compare('1.0.0', '1.0.0') === 0);
 });
 
+/** Pairs of lines in one section (Breaks, New, Mended) that begin with the same eight words, whatever is bold or code in them. Git puts both forms of a
+ *  line in when two changes meet, without a conflict. Eight, because honest lines often share the first five or six: `orc make` and `orc move`: a … */
+function alike(text) {
+  const seen = new Map(), pairs = [];
+  let section = '';
+  for (const line of text.split('\n')) {
+    section = /^### (.+)/.exec(line)?.[1].trim() ?? section;
+    if (!line.startsWith('- ')) continue;
+    const key = `${section}: ${line.slice(2).replace(/[*`]/g, '').trim().split(/\s+/).slice(0, 8).join(' ').toLowerCase()}`;
+    if (seen.has(key)) pairs.push([seen.get(key), line]); else seen.set(key, line);
+  }
+  return pairs;
+}
+
+test('CHANGELOG.md: no line of what is not out yet stands there twice, in an older and a newer form', () => {
+  const [{ text }] = changes(read('CHANGELOG.md')), pairs = alike(text);
+  assert.equal(pairs.length, 0, `these begin alike, keep what is true in both:\n${pairs.flat().join('\n')}`);
+  const old = '- **A figure only loses a part in a game that says so.** It is drawn whole.', now = '- A figure only loses a part in a `game` that says so. It is drawn whole, and `orc upgrade` names the place.';
+  assert.deepEqual(alike(`### Breaks\n\n${old}\n- Another.\n${now}\n`), [[old, now]]);
+  // also when the section itself came twice, but not in two sections, nor where only the first words are the same
+  assert.deepEqual(alike(`### New\n${old}\n### Mended\n- Another.\n### New\n${now}\n`), [[old, now]]);
+  assert.deepEqual(alike(`### Breaks\n${old}\n### New\n${now}\n- \`orc make\` and \`orc move\`: a figure in two parts walks.\n- \`orc make\` and \`orc move\`: a figure of one part walks.\n`), []);
+});
+
 test('CHANGELOG.md: what is not out yet on top, then each version once, the newest first and none newer than this one', () => {
   const all = changes(read('CHANGELOG.md')), { version } = JSON.parse(read('cli/package.json')), out = all.slice(1).map((c) => c.version);
   assert.ok(numbers(version));

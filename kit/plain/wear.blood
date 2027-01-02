@@ -112,7 +112,7 @@ fn stood_of(t: kit.Thing, worn: bool, room: (kit.Vec3, kit.Vec3)) -> Stood {
     if t.shape == .Plane { half.y = 0.0 }
     Stood { at: t.at, half, turn: t.turn.tidy(), stuff: t.stuff, worn, solid }
 }
-priv fn along(v: kit.Vec3, k: u64) -> f32 { if k == 0 { v.x } else if k == 1 { v.y } else { v.z } }
+fn along(v: kit.Vec3, k: u64) -> f32 { if k == 0 { v.x } else if k == 1 { v.y } else { v.z } }
 /// Half its height in the world.
 priv fn Stood.rises(s: Stood) -> f32 { s.turn.apply(kit.vec3(s.half.x, 0.0, 0.0)).y.abs() + s.turn.apply(kit.vec3(0.0, s.half.y, 0.0)).y.abs() + s.turn.apply(kit.vec3(0.0, 0.0, s.half.z)).y.abs() }
 /// How much room it takes on the ground, as a box along the world's axes.
@@ -290,8 +290,8 @@ fn Painter.wear_records(mut p: Painter, picture: kit.Picture, jumped: bool) {
         let t = picture.things[i]
         let w = wear_of(t, picture.wear)
         let room = match t.shape {
-            .Model(n) => if p.mesh_count(t.shape) > 0 { p.boxes[p.mesh_at(t.shape, 0).to_u64()] } else { (kit.Vec3 {}, kit.Vec3 {}) }
-            .Own(n) => if p.mesh_count(t.shape) > 0 { p.boxes[p.mesh_at(t.shape, 0).to_u64()] } else { (kit.Vec3 {}, kit.Vec3 {}) }
+            .Model(n) => if p.mesh_count(t.shape) > 0 { p.room_of(t.shape) } else { (kit.Vec3 {}, kit.Vec3 {}) }
+            .Own(n) => if p.mesh_count(t.shape) > 0 { p.room_of(t.shape) } else { (kit.Vec3 {}, kit.Vec3 {}) }
             _ => (kit.vec3(-0.5, -0.5, -0.5), kit.vec3(0.5, 0.5, 0.5))
         }
         let now = stood_of(t, w.is_some(), room)

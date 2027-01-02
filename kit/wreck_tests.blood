@@ -61,6 +61,33 @@ test "a blow that breaks only a part throws what comes loose, along its way" {
     assert fast > 0.25 && fast <= 7.0
     assert along > 0.0
 }
+test "the walker stops at a wall, walks through the hole and can stand on what fell" {
+    let w = wreck(1)
+    let wall = lump(.Clay, (3, 1, 1), vec3(3.6, 2.0, 0.14), 100.0, { (p: Vec3) -> bool => p.x.abs() > 0.6 })
+    let t = put(mut w, wall, Vec3 {}, Turn {}, .Frame)
+    let _ = w.block(vec3(5.0, 0.5, 0.0), vec3(1.0, 1.0, 1.0))
+    let floor = block(vec3(0.0, -0.5, 0.0), vec3(20.0, 1.0, 20.0))
+    let hero = walker(vec3(0.0, 0.0, 1.0))
+    assert w.solids(t + 1).is_empty() && w.solids(t).len() == 1
+    let before = [floor, w.solids(t)[0]]
+    for _ in 0..30u32 { hero.step(AHEAD, false, false, before) }
+    assert hero.bumped && hero.at.z > 0.4
+    let _ = w.strike(vec3(0.0, 1.0, 0.07), AHEAD, 2000.0)
+    let sides = w.solids(t)
+    assert sides.len() == 2 && w.lying().is_empty()
+    let after = [floor, sides[0], sides[1]]
+    for _ in 0..30u32 { hero.step(AHEAD, false, false, after) }
+    assert hero.at.z < -0.4
+    for _ in 0..480u32 { w.step() }
+    let rest = w.lying()
+    assert rest.len() == 1
+    let top = walker(rest[0].middle.plus(UP.times(2.0)))
+    for _ in 0..90u32 { top.step(Vec3 {}, false, false, rest) }
+    assert top.on_ground() && top.at.y > 0.1
+    let body = w.heap.parts[w.things[t].shards[1].part].body
+    w.heap.settle(body)
+    assert w.lying() == rest && w.solids(t) == sides
+}
 test "taps add up: a crack first, and then it opens" {
     let w = wreck(100)
     let t = put(mut w, pot(), Vec3 {}, Turn {}, .Floor)
@@ -485,6 +512,8 @@ test "what lies still lies there after loading, to the bit, and nothing stirs" {
     assert !text.starts_with("wrong") && text.len() < 60000
     let .Some(v) = loaded(text) else { assert false ; return }
     assert wreck_sum(v) != 0 && v.heap.loose == w.heap.loose && v.heap.awake() == 0
+    assert v.lying() == w.lying()
+    for t in 0..4u32 { assert v.solids(t) == w.solids(t) }
     assert saved(v) == text
     for _ in 0..120u32 { v.step() }
     assert v.heap.awake() == 0
@@ -703,6 +732,8 @@ test "a whole thing that fell is saved where it lies" {
     let _ = w.strike(vec3(0.02, 0.25, 0.24), HERE, 90.0)
     for _ in 0..400u32 { w.step() }
     assert w.things[1].fell && w.whole(1)
+    let p = w.heap.parts[w.things[1].whole]
+    assert w.solids(1).is_empty() && w.lying().contains(Solid { form: .Block { half: p.half }, middle: p.mid, turn: p.way })
     let text = saved(w)
     let .Some(s) = read_save(std.bytes.of_str(text), 1) else { assert false ; return }
     let v = make()
@@ -1307,6 +1338,24 @@ test "a file's outlines of glass are read, mirrored for the other three patterns
     assert own.len() == 6 && turned.len() == 6
     for k in 0..6u64 { assert (own[k].x + turned[k].x).abs() < 0.0001 && (own[k].y + turned[k].y - 0.4).abs() < 0.0001 && own[k].z == turned[k].z }
 }
+test "a shard lies on its outermost corners, and one that bends nowhere inwards on all of them" {
+    // a straight one, with a corner in the middle of a side
+    assert lies_on([0.0, 0.0, 0.1, 0.0, 0.3, 0.0, 0.3, 0.2, 0.0, 0.2]) == [0, 1, 2, 3, 4]
+    // the lower side goes in by 2 cm and the right one out by 2 cm; what stands out by half a millimetre on the left isn't worth a corner
+    let rim: Vec<f32> = [0.0, 0.0, 0.15, 0.02, 0.3, 0.0, 0.32, 0.1, 0.3, 0.2, 0.0, 0.2, -0.0005, 0.1]
+    let on = lies_on(rim)
+    on.sort()
+    assert on == [0, 2, 3, 4, 5]
+    // however finely a side is bent, far fewer are left than the heap looks at
+    let waves: Vec<f32> = []
+    for i in 0..48u32 {
+        let turn = i.to_f32() / 48.0 * 6.283185
+        let far = 0.2 + 0.01 * (turn * 9.0).sin()
+        waves.push(far * turn.cos())
+        waves.push(far * turn.sin())
+    }
+    assert lies_on(waves).len() <= 20
+}
 test "a great sheet of glass comes down in one and breaks where it lands" {
     let w = wreck(200)
     w.heap.lay_floor(.Some(0.0))
@@ -1355,5 +1404,35 @@ test "a pot that has slept rocks when it is struck, whichever of its pieces goes
         let left = biggest(w)
         assert w.heap.bodies[left].mass > 4.0
         assert w.heap.spin(left).length() > 1.0
+    }
+}
+test "what is left of stone, wood, glass and clay goes the same way, whether it comes first in the list or last" {
+    let stuffs: Vec<(Brittle, f32)> = [(.Stone, 2600.0f32), (.Wood, 600.0f32), (.Glass, 2500.0f32), (.Clay, 400.0f32)]
+    for (stuff, dense) in stuffs {
+        let goes: Vec<f32> = []
+        // two corners across from each other, each struck from its own side: the first makes the rest come last, the second makes it come first
+        for (q, side) in [(0u32, -1.0f32), (15u32, 1.0f32)] {
+            let w = wreck(200)
+            w.heap.lay_floor(.Some(0.0))
+            let n = put(mut w, lump(stuff, (4, 4, 4), vec3(0.20, 0.20, 0.20), dense, nobody), Vec3 {}, Turn {}, .Floor)
+            w.throws = 3
+            // without one of its upper corners it is loose, and goes to sleep
+            w.opens(n, 0)
+            for j in w.things[n].joins[63].clone() { w.things[n].joints[j].open = true }
+            let _ = w.let_go(n, vec3(0.1, 0.2, 0.1), vec3(0.0, 0.0, 1.0), 0.0)
+            for _ in 0..500u32 { w.step() }
+            assert w.heap.bodies[biggest(w)].asleep
+            for j in w.things[n].joins[q].clone() { w.things[n].joints[j].open = true }
+            let _ = w.let_go(n, vec3(0.08 * side, 0.03, 0.08 * side), vec3(-0.7 * side, 0.0, -0.7 * side), 60.0)
+            let left = biggest(w)
+            goes.push(w.heap.speed_at(left, w.heap.bodies[left].at).length())
+            // and it comes to rest again, near where it stood
+            for _ in 0..300u32 { w.step() }
+            let rest = w.heap.bodies[biggest(w)]
+            assert rest.asleep
+            assert rest.at.length() < 1.0
+        }
+        // chance has its share in how fast, but neither stands there as if nothing had struck it, and neither flies off
+        for v in goes { assert v > 0.1 && v < 3.0 }
     }
 }

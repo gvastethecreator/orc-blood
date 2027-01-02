@@ -36,10 +36,11 @@ async function skip(command) {
   if (!args.includes('--fast')) return '';
   if (command === cli || command === snippets) return 'left out by --fast';
   if (command !== packages || args.includes('--list')) return '';
-  const { pins, systemClang, wrong } = await import('../cli/lib/tools.mjs');
+  const { judgeClang, pins, wrong } = await import('../cli/lib/tools.mjs');
   const missing = [];
   if (!pins || wrong('blood')) missing.push('Blood is missing or damaged. Run node cli/orc.mjs doctor --install.');
-  if (systemClang() < 16) missing.push('Install clang 16 or newer. Run node cli/orc.mjs doctor for instructions.');
+  const clang = judgeClang();
+  if (!clang.ok) missing.push(`Install ${clang.need}. Run node cli/orc.mjs doctor for instructions.`);
   return missing.join(' ');
 }
 

@@ -66,6 +66,57 @@ fn pieces_of(m: model.Model, wanted: [bool]) -> Vec<Piece> {
     }
     out
 }
+/// A piece with more triangles than this that is also wider than this is drawn in stretches: of a town or a cave in one file only what somebody
+/// sees goes to the card. Below that one draw is worth more than the triangles it would spare.
+const MOST_TOGETHER: u64 = 4096
+const WIDE_TOGETHER: f32 = 16.0
+/// A row of triangles that lie near each other: its first index, how many, and the corners of the box round them.
+@derive(Copy)
+struct Stretch { first: u32, many: u32, room: (kit.Vec3, kit.Vec3) }
+/// The indices of a large piece in an order where neighbours stand together, and where each stretch begins. The triangles of one stretch keep the
+/// order they had. Both are empty where it stays one draw.
+fn stretches(corners: [u8], indices: [u32]) -> (Vec<u32>, Vec<Stretch>) {
+    let out: Vec<Stretch> = []
+    let count = indices.len() / 3
+    if count <= MOST_TOGETHER { return ([], out) }
+    let middles = [corner_of(corners, indices, t * 3).plus(corner_of(corners, indices, t * 3 + 1)).plus(corner_of(corners, indices, t * 3 + 2)).times(1.0 / 3.0) for t in 0..count]
+    let order: Vec<u32> = Vec.with_capacity(indices.len())
+    let todo: Vec<Vec<u32>> = [[t.to_u32() for t in 0..count]]
+    while !todo.is_empty() {
+        let these = todo.pop() ?? []
+        // cut across the longest way, at the mean, so that one triangle far away from all others costs one cut and not thirty
+        let (lo, hi) = (middles[these[0].to_u64()], middles[these[0].to_u64()])
+        for t in these { let c = middles[t.to_u64()] ; lo = kit.vec3(lo.x.min(c.x), lo.y.min(c.y), lo.z.min(c.z)) ; hi = kit.vec3(hi.x.max(c.x), hi.y.max(c.y), hi.z.max(c.z)) }
+        let long = hi.minus(lo)
+        let axis = if long.x >= long.y && long.x >= long.z { 0u64 } else if long.y >= long.z { 1 } else { 2 }
+        let (near, far): (Vec<u32>, Vec<u32>) = ([], [])
+        if these.len() > MOST_TOGETHER && along(long, axis) > WIDE_TOGETHER {
+            let sum = 0.0f64
+            for t in these { sum += along(middles[t.to_u64()], axis).to_f64() }
+            let mean = (sum / these.len().to_f64()).to_f32()
+            for t in these { if along(middles[t.to_u64()], axis) < mean { near.push(t) } else { far.push(t) } }
+        }
+        // places too far out for a number to tell them apart can't be cut
+        if !near.is_empty() && !far.is_empty() { todo.push(far) ; todo.push(near) ; continue }
+        let first = order.len()
+        let (least, most) = (corner_of(corners, indices, these[0].to_u64() * 3), corner_of(corners, indices, these[0].to_u64() * 3))
+        for t in these {
+            for e in 0..3u64 {
+                let i = t.to_u64() * 3 + e
+                let c = corner_of(corners, indices, i)
+                least = kit.vec3(least.x.min(c.x), least.y.min(c.y), least.z.min(c.z))
+                most = kit.vec3(most.x.max(c.x), most.y.max(c.y), most.z.max(c.z))
+                order.push(indices[i])
+            }
+        }
+        out.push(Stretch { first: first.to_u32(), many: (order.len() - first).to_u32(), room: (least, most) })
+    }
+    if out.len() < 2 { ([], []) } else { (order, out) }
+}
+priv fn corner_of(corners: [u8], indices: [u32], i: u64) -> kit.Vec3 {
+    let b = indices[i].to_u64() * CORNER_BYTES.to_u64()
+    kit.vec3(number_at(corners, b), number_at(corners, b + 4), number_at(corners, b + 8))
+}
 /// Its pictures by their number in `images`: colour, normal, surface, glow.
 fn pictures_of(m: model.Model, material: u64) -> [Option<u64>; 4] {
     let s = m.materials[material]
