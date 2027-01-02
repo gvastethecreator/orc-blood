@@ -2226,13 +2226,13 @@ struct Blade {
   @location(3) up: f32,
 }
 
-// Four even numbers from 0 to 1 (pcg4d by Jarzynski and Olano 2020, jcgt.org/published/0009/03/02).
+// Four even numbers from 0 to 1 out of a whole one: multiplied and folded a few times, as chance in heavens.wgsl.
 fn dice(n: u32) -> vec4f {
-  var v = vec4u(n, n ^ 0x9E3779B9u, n + 0x6D2B79F5u, ~n) * 1664525u + 1013904223u;
-  v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
-  v = v ^ (v >> vec4u(16u));
-  v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
-  return vec4f(v >> vec4u(8u)) / 16777216.0;
+  var h = n * vec2u(0x9e6c63a5u, 0xc2f90b4du) + vec2u(0x35a7d1c3u, 0x7be1946bu);
+  h = (h ^ (h >> vec2u(15u))) * vec2u(0x8d2b59e5u, 0xb5470f1bu);
+  h = (h ^ (h >> vec2u(13u))) * vec2u(0xc73a8f2du, 0x94d5e6b3u);
+  h ^= h >> vec2u(16u);
+  return vec4f(vec4u(h & vec2u(65535u), h >> vec2u(16u))) / 65536.0;
 }
 
 @vertex fn vs(p: Plot) -> Blade {
