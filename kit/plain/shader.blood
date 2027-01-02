@@ -854,6 +854,7 @@ pub const FIGURE_WGSL: str = r#"// A figure's corners in the light: the same sur
   if (index != number) {
     let extra = figure_looks[index + 1u];
     if (extra.x < 0.999) { cloak = u32(round(extra.x * 65535.0)) << 10u; }
+    if (extra.z > 0.0) { cloak |= 2u; }
     for (var i = 0u; i < u32(extra.y); i++) {
       let first = index + 2u + i * 2u;
       let span = figure_looks[first];
@@ -905,8 +906,10 @@ pub const FIGURE_FORM_WGSL: str = r#"// A figure before the light: depth and nor
 
 @group(0) @binding(1) var<storage, read> figure_joints: array<vec4f>;
 
+// opening looks
 @vertex fn vs(
   // mask input
+  // opening input
   @builtin(vertex_index) vertex: u32, @location(0) corner: vec3f, @location(1) normal: vec3f,
   @location(10) joints: vec4u, @location(11) weights: vec4f, @location(12) figure: u32, @location(14) shape: u32,
 ) -> Point {
@@ -917,6 +920,7 @@ pub const FIGURE_FORM_WGSL: str = r#"// A figure before the light: depth and nor
   out.face = 2u;
   out.at = frame.matrix * vec4f(place, 1.0);
   out.normal = figure_normal(r, c.normal);
+  // opening corner
   // mask corner
   return out;
 }
@@ -1223,7 +1227,8 @@ struct Frame {
 
 // Use the same test for depth and light. The screen-parallel plane through
 // the point keeps the hole round even when the point is off centre.
-fn opens_here(place: vec3f, pixel: vec2f) -> bool {
+// Of a figure every sixth point stays, so that one still sees who is there.
+fn opens_here(place: vec3f, pixel: vec2f, body: bool) -> bool {
   if (frame.see.w <= 0.0 || frame.wet.z > 1.5) { return false; }
   let front = dot(place, frame.ahead.xyz);
   let target_depth = dot(frame.see.xyz, frame.ahead.xyz);
@@ -1231,7 +1236,7 @@ fn opens_here(place: vec3f, pixel: vec2f) -> bool {
   let away = length(place * (target_depth / front) - frame.see.xyz) / frame.see.w;
   // Only the narrow rim is stippled. Keep its pattern fixed on the screen.
   let grain = fract(52.9829189 * fract(dot(floor(pixel), vec2f(0.06711056, 0.00583715))));
-  return grain >= smoothstep(0.84, 0.98, away);
+  return grain >= max(smoothstep(0.84, 0.98, away), select(0.0, 0.17, body));
 }
 "#
 
@@ -3731,7 +3736,7 @@ fn sun_looks(s: Surface) -> i32 { return select(i32(sun.maps.y), min(4, i32(sun.
 fn hidden(p: Point) -> bool {
   if (frame.wet.z > 2.5) { return dot(frame.see.xyz, p.place) + frame.see.w < 0.004; }
   if (frame.wet.z > 1.5) { return p.place.y < frame.wet.x + 0.004; }
-  return (p.kind.w & 2u) != 0u && opens_here(p.place, p.at.xy);
+  return (p.kind.w & 2u) != 0u && opens_here(p.place, p.at.xy, p.kind.x == SKIN);
 }
 
 fn light_at(p: Point) -> vec4f {

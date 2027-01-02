@@ -42,6 +42,7 @@ priv fn Stage.scan_first<G: kit.Game>(mut s: Stage<G>) {
     if G.pools() && !first.pools.is_empty() && !s.painter.pool_room { s.painter.prepare_pools() }
     if G.highlights() && (first.things.any { t => t.highlight.is_some() }) { s.painter.prepare_marks() }
     if G.highlights() && !G.figures().is_empty() && marked_actors(first) { s.cast[0].prepare_highlights(mut s.painter) }
+    if !G.figures().is_empty() { s.cast[0].ready_to_open(first, mut s.painter) }
     if first.pictured { for t in first.things { if look_of(t) == t.stuff.code() { s.painter.needs(t.stuff) } } }
 }
 
