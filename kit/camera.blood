@@ -101,13 +101,14 @@ priv struct Fall {
     out_v: f32 = 0.0
     tip: f32 = 0.0
     tip_v: f32 = 0.0
-    want_tilt: f32 = 0.0
+    want_tip: f32 = 0.0
+    start_tilt: f32 = 0.0
     mix: f32 = 0.0
 }
 
 /// A camera behind somebody's back. It comes closer instead of going through walls, stays below ceilings, and keeps so
 /// far from both that it doesn't cut into them. When somebody falls off an edge it comes closer in time and looks down
-/// so they stay in view, without a jump.
+/// only as much as keeps them in view, without a jump.
 @derive(Copy, Eq, Show)
 pub struct Follow {
     /// Radians. The mouse changes both; set them to turn the camera yourself.
@@ -125,6 +126,8 @@ pub struct Follow {
     pub soft: f32 = 6.0
     /// In a tight room move over the shoulder, then rise this many metres and look down. Zero leaves it off.
     pub lift: f32 = 0.0
+    /// Look down as needed during deep falls (2 m and deeper) to keep the figure in view. False leaves tilt alone.
+    pub fall_tilt: bool = true
     priv offset: Vec3 = Vec3 {}
     priv tip: f32 = 0.0
     priv aim: Vec3 = Vec3 {}
@@ -144,7 +147,7 @@ pub fn follow(target: Vec3, solids: [Solid]) -> Follow {
 /// There at once, without a flight: at the start, or after somebody was put elsewhere.
 pub fn Follow.jump_to(mut f: Follow, target: Vec3, solids: [Solid]) {
     f.aim = f.over(target, solids)
-    f.fall = Fall { feet: target, stood: target.y }
+    f.fall = Fall { feet: target, stood: target.y, start_tilt: f.tilt }
     f.out = f.room(solids)
     f.now = f.place_in(solids, true)
     f.before = f.now
@@ -164,9 +167,9 @@ priv fn moved(from: Vec3, to: Vec3, solids: [Solid]) -> Vec3 {
 priv fn Follow.over(f: Follow, target: Vec3, solids: [Solid]) -> Vec3 {
     moved(target.plus(UP.times(f.above.min(0.4))), target.plus(UP.times(f.above)), solids)
 }
-/// Effective tilt, unchanged to the bit when not in a deep fall.
+/// Effective tilt within `lowest..highest`, unchanged to the bit when not in a deep fall.
 priv fn Follow.eff_tilt(f: Follow) -> f32 {
-    if f.fall.tip == 0.0 { f.tilt } else { (f.tilt + f.fall.tip).clamp(-1.52, f.highest) }
+    if f.fall.tip == 0.0 { f.tilt } else { (f.tilt + f.fall.tip).clamp(f.lowest, f.highest) }
 }
 /// How far back there is room from a given point and tilt.
 priv fn Follow.room_at(f: Follow, at: Vec3, tilt: f32, solids: [Solid]) -> f32 {
@@ -175,15 +178,50 @@ priv fn Follow.room_at(f: Follow, at: Vec3, tilt: f32, solids: [Solid]) -> f32 {
 /// How far back there is room.
 priv fn Follow.room(f: Follow, solids: [Solid]) -> f32 { f.room_at(f.aim, f.eff_tilt(), solids) }
 
-/// Moves `at` towards `goal` with speed `vel`, changing speed by at most `acc` per step and braking without overshoot.
-priv fn smooth_step(at: f32, vel: f32, goal: f32, max_vel: f32, acc: f32, tail: f32) -> (f32, f32) {
-    let diff = goal - at
+/// Exact discrete braking speed to stop over `dist` with deceleration `acc` per step without overshoot.
+priv fn brake_speed(dist: f32, acc: f32) -> f32 {
+    0.5 * acc * ((1.0 + 8.0 * dist.max(0.0) / acc).sqrt() - 1.0)
+}
+/// One step of the fall tilt offset, shared by the real step and the look-ahead so both stay in lockstep.
+priv fn step_tip(tip: f32, tip_v: f32, want: f32, falling: bool) -> (f32, f32) {
+    let goal = if falling { want } else { 0.0 }
+    let max_vel: f32 = if falling { 0.085 } else { 0.018 }
+    let acc: f32 = if falling || tip_v < 0.0 { 0.007 } else { 0.002 }
+    let tail: f32 = if falling { 0.28 } else { 0.10 }
+    let diff = goal - tip
     let dist = diff.abs()
-    let brake = 0.5 * acc * ((1.0 + 8.0 * dist / acc).sqrt() - 1.0)
-    let want_mag = brake.min(dist * tail).min(max_vel)
-    let want_vel = if diff < 0.0 { -want_mag } else { want_mag }
-    let next_vel = vel + (want_vel - vel).clamp(-acc, acc)
-    (at + next_vel, next_vel)
+    let mag = brake_speed(dist, acc).min(dist * tail).min(max_vel)
+    let want_v = if diff < 0.0 { -mag } else { mag }
+    let next_v = tip_v + (want_v - tip_v).clamp(-acc, acc)
+    (tip + next_v, next_v)
+}
+/// One step of the aim during a deep fall or settle, shared by the real step and the look-ahead.
+priv fn step_aim(aim: Vec3, vy: f32, mix: f32, over: Vec3, pull: f32, y_land: f32, sank: f32, falling: bool) -> (Vec3, f32) {
+    let pull_xz = pull + (0.35f32.max(pull) - pull) * mix
+    let v_brake = -brake_speed(aim.y - y_land, FALL_AY)
+    let err_y = over.y - aim.y
+    let catch_y = brake_speed(err_y.abs(), FALL_AY).min(err_y.abs() * 0.22)
+    let corr = if err_y < 0.0 { -catch_y } else { catch_y }
+    let want_vy = if falling { (-sank.max(0.0) + corr).max(v_brake) } else { (err_y * pull).max(v_brake) }
+    let next_vy = vy + (want_vy - vy).clamp(-FALL_AY, FALL_AY)
+    (vec3(aim.x + (over.x - aim.x) * pull_xz, aim.y + next_vy, aim.z + (over.z - aim.z) * pull_xz), next_vy)
+}
+/// Worst normalized screen coordinate of a 1.8 m figure from distance `r` and tilt `t` (<= 0.90 fits inside 5 % margin).
+priv fn frame_err(r: f32, t: f32, aim_y: f32, feet_y: f32, half_tan: f32, lift: f32, away: f32) -> f32 {
+    let (s, c) = (-t.sin(), t.cos())
+    let df = aim_y - feet_y
+    let dh = df - 1.8
+    let dm = df - 0.9
+    let far_f = r + df * s
+    let far_h = r + dh * s
+    let far_m = r + dm * s
+    let yf = (df * c).abs() / (far_f.max(0.05) * half_tan)
+    let yh = (dh * c).abs() / (far_h.max(0.05) * half_tan)
+    // Shoulders (0.35 m half-width, plus room-lift shoulder shift when close) in upright 9:16.
+    let shift = if lift.is_finite() && lift > 0.0 && away > 0.0 { 0.42 * (1.0 - soft(0.3, 0.7, r / away)) } else { 0.0 }
+    let xs = (0.35 + shift) / (far_m.max(0.05) * half_tan * 0.5625)
+    let close = (0.4 - far_f.min(far_h).min(far_m)).max(0.0) * 20.0
+    yf.max(yh).max(xs) + close
 }
 
 /// When somebody falls off a short edge, it comes between them and the camera from one step to the next, and only the
@@ -226,26 +264,27 @@ priv fn Follow.foresee(mut f: Follow, target: Vec3, over: Vec3, room: f32, go: V
     (soon, nearer)
 }
 
-/// Smooth vertical tracking, downward framing tilt and continuous pull-in for falls of 2 m and deeper,
-/// braking before the floor so the camera never jerks and comes to rest softly after landing.
-priv fn Follow.step_fall(mut f: Follow, over: Vec3, go: Vec3, sank: f32, faster: f32, even: bool, deep: f32, deep_falling: bool, was_deep: bool, solids: [Solid]) {
+/// Smooth vertical tracking, minimal additive downward tilt and continuous pull-in for deep falls (2 m and deeper),
+/// braking before the floor so the camera never jerks and comes to rest softly after landing or gliding.
+priv fn Follow.step_fall(mut f: Follow, target: Vec3, over: Vec3, go: Vec3, sank: f32, faster: f32, even: bool, deep: f32, deep_falling: bool, was_deep: bool, solids: [Solid]) {
     f.fall.deep = deep_falling
     f.fall.settling = true
-    if deep_falling { f.fall.on = true }
+    if deep_falling {
+        f.fall.on = true
+    }
     let prev_aim = f.aim
-    // Gently tighten horizontal follow during a deep fall so sideways runs stay inside narrow portrait frames.
+    let pull = f.pull()
     f.fall.mix = if deep_falling { (f.fall.mix + 1.0 / 15.0).min(1.0) } else { (f.fall.mix - 1.0 / 30.0).max(0.0) }
-    let pull_xz = f.pull() + (0.35f32.max(f.pull()) - f.pull()) * f.fall.mix
-    let next_x = f.aim.x + (over.x - f.aim.x) * pull_xz
-    let next_z = f.aim.z + (over.z - f.aim.z) * pull_xz
-    // Vertical aim tracks the fall with feed-forward, braking in time to stop softly at landing height.
+    // When pressed close to a wall in a deep fall, lift the aim slightly so the torso stays framed within `lowest`.
+    let aim_goal = if deep_falling && f.out < 3.5 {
+        moved(over, over.plus(UP.times(0.60 * (1.0 - (f.out / 3.5).clamp(0.0, 1.0)))), solids)
+    } else {
+        over
+    }
+    let lift_y = aim_goal.y - over.y
     let y_land = if deep_falling { over.y - deep } else { over.y }
-    let h = (f.aim.y - y_land).max(0.0)
-    let v_brake = -0.5 * FALL_AY * ((1.0 + 8.0 * h / FALL_AY).sqrt() - 1.0)
-    let err_y = over.y - f.aim.y
-    let want_vy = if deep_falling { (-sank.max(0.0) + err_y * 0.22).max(v_brake) } else { (err_y * f.pull()).max(v_brake) }
-    let next_vy = f.fall.vy + (want_vy - f.fall.vy).clamp(-FALL_AY, FALL_AY)
-    let next_aim = moved(over, vec3(next_x, f.aim.y + next_vy, next_z), solids)
+    let (raw_aim, _) = step_aim(f.aim, f.fall.vy, f.fall.mix, aim_goal, pull, y_land, sank, deep_falling)
+    let next_aim = moved(over, raw_aim, solids)
     f.fall.vy = next_aim.y - prev_aim.y
     f.aim = next_aim
 
@@ -261,8 +300,9 @@ priv fn Follow.step_fall(mut f: Follow, over: Vec3, go: Vec3, sank: f32, faster:
     let near: Vec<Solid> = []
     for s in solids { if !outside(s, middle, reach) { near.push(s) } }
 
-    // Predict the next 30 steps of `aim` using the same vertical brake so tilt choice and pull-in match reality.
-    let path: Vec<Vec3> = []
+    // Predict the next 30 steps of `aim` and `feet.y` on the stack (no heap allocation).
+    let path: [Vec3; 30] = [Vec3 {}; 30]
+    let feet_y: [f32; 30] = [0.0f32; 30]
     let (p_aim, p_vy, p_mix, p_sank, p_down) = (f.aim, f.fall.vy, f.fall.mix, sank.max(0.0), 0.0f32)
     let side_len = side.length()
     let max_sank = sank.max(0.5)
@@ -275,46 +315,58 @@ priv fn Follow.step_fall(mut f: Follow, over: Vec3, go: Vec3, sank: f32, faster:
         } else {
             p_mix = (p_mix - 1.0 / 30.0).max(0.0)
         }
-        let p_over = over.plus(wide.at_most(side_len * steps)).minus(UP.times(p_down))
-        let p_pull = f.pull() + (0.35f32.max(f.pull()) - f.pull()) * p_mix
-        let px = p_aim.x + (p_over.x - p_aim.x) * p_pull
-        let pz = p_aim.z + (p_over.z - p_aim.z) * p_pull
-        let ph = (p_aim.y - y_land).max(0.0)
-        let p_brake = -0.5 * FALL_AY * ((1.0 + 8.0 * ph / FALL_AY).sqrt() - 1.0)
-        let p_want = if deep_falling && p_down < deep { (-p_sank + (p_over.y - p_aim.y) * 0.22).max(p_brake) } else { ((p_over.y - p_aim.y) * f.pull()).max(p_brake) }
-        p_vy = p_vy + (p_want - p_vy).clamp(-FALL_AY, FALL_AY)
-        p_aim = vec3(px, p_aim.y + p_vy, pz)
-        path.push(p_aim)
+        let p_over = over.plus(wide.at_most(side_len * steps)).plus(UP.times(if deep_falling && p_down < deep { lift_y - p_down } else { -p_down }))
+        let (na, nvy) = step_aim(p_aim, p_vy, p_mix, p_over, pull, y_land, p_sank, deep_falling && p_down < deep)
+        p_aim = na
+        p_vy = nvy
+        let idx = (k - 1).to_u64()
+        path[idx] = p_aim
+        feet_y[idx] = target.y - p_down
     }
 
-    // Choose downward pitch: gentle in open air, steeper when a wall behind would crowd the figure out of frame.
-    if deep_falling {
-        let base_tilt = f.tilt.min(-0.95)
+    // Add only as much downward tilt (relative to the start of the fall, within `lowest`) as keeps the figure in view.
+    // The player's own mouse `f.tilt` rides on top and is never pulled back down.
+    if deep_falling && f.fall_tilt {
+        let base = f.fall.start_tilt
         let half_tan = (degrees(f.lens).clamp(0.02, 3.0) * 0.5).tan()
-        let need = (1.65 / half_tan).min(f.away)
-        let best_tilt = base_tilt
-        let best_room: f32 = -1.0
-        for cand in [base_tilt, -1.10f32, -1.25, -1.35, -1.43, -1.50] {
-            let t = cand.min(base_tilt)
-            let min_r = f.room_at(path[11], t, near)
-            for idx in [17u64, 23, 29] { min_r = min_r.min(f.room_at(path[idx], t, near)) }
-            if min_r > best_room { best_room = min_r ; best_tilt = t }
-            if min_r >= need { best_tilt = t ; break }
+        let best_delta: f32 = 0.0
+        let best_err: f32 = 1.0e9
+        let first_fit: f32 = 1.0
+        let fit_room: f32 = 0.0
+        let prev_t: f32 = base + 1.0
+        for delta in [0.0f32, -0.12, -0.25, -0.40, -0.56, -0.74, -0.95, -1.20, -1.50, -1.80] {
+            let t = (base + delta).clamp(f.lowest, f.highest)
+            if t == prev_t { break }
+            prev_t = t
+            let r0 = f.room_at(f.aim, t, near)
+            let min_r = r0
+            let worst = frame_err(r0, t, f.aim.y, target.y, half_tan, f.lift, f.away)
+            for idx in [2u64, 5, 9, 13, 17, 21, 25, 29] {
+                let r = f.room_at(path[idx], t, near)
+                min_r = min_r.min(r)
+                worst = worst.max(frame_err(r, t, path[idx].y, feet_y[idx], half_tan, f.lift, f.away))
+            }
+            if worst < best_err { best_err = worst ; best_delta = t - base }
+            if worst <= 0.58 {
+                if first_fit > 0.0 || (fit_room < f.away * 0.65 && min_r > fit_room + 0.8) {
+                    first_fit = t - base
+                    fit_room = min_r
+                }
+                if min_r >= f.away * 0.99 { first_fit = t - base ; break }
+            }
         }
-        f.fall.want_tilt = if was_deep { best_tilt.min(f.fall.want_tilt) } else { best_tilt }
-    }
-    let want_tip = if deep_falling { (f.fall.want_tilt - f.tilt).min(0.0) } else { 0.0 }
-
-    let (next_tip, next_tip_v) = if deep_falling {
-        smooth_step(f.fall.tip, f.fall.tip_v, want_tip, 0.085, 0.006, 0.20)
+        let want = (if first_fit <= 0.0 { first_fit } else { best_delta }).min(0.0)
+        f.fall.want_tip = if was_deep { want.min(f.fall.want_tip) } else { want }
     } else {
-        let acc = if f.fall.tip_v < 0.0 { 0.006 } else { 0.002 }
-        smooth_step(f.fall.tip, f.fall.tip_v, 0.0, 0.018, acc, 0.10)
+        f.fall.want_tip = 0.0
     }
+
+    let (next_tip, next_tip_v) = step_tip(f.fall.tip, f.fall.tip_v, f.fall.want_tip, deep_falling)
     // When easing back up near a cliff edge or wall after landing, hold pitch until `out` has glided in past the corner.
     if !deep_falling && next_tip > f.fall.tip {
-        let limit = f.away * 0.03
-        if f.room_at(f.aim, (f.tilt + next_tip).clamp(-1.52, f.highest), near) < f.out - limit {
+        let try_t = (f.tilt + next_tip).clamp(f.lowest, f.highest)
+        let lim = f.out - f.away * 0.03
+        if f.room_at(f.aim, try_t, near) < lim || f.room_at(over, try_t, near) < lim {
             next_tip = f.fall.tip
             next_tip_v = (f.fall.tip_v - 0.002).max(0.0)
         }
@@ -330,37 +382,30 @@ priv fn Follow.step_fall(mut f: Follow, over: Vec3, go: Vec3, sank: f32, faster:
     let (p_tip, p_tip_v) = (f.fall.tip, f.fall.tip_v)
     for k in 1..=30u32 {
         let steps = k.to_f32()
-        let (nt, ntv) = if deep_falling {
-            smooth_step(p_tip, p_tip_v, want_tip, 0.085, 0.006, 0.20)
-        } else {
-            let acc = if p_tip_v < 0.0 { 0.006 } else { 0.002 }
-            smooth_step(p_tip, p_tip_v, 0.0, 0.018, acc, 0.10)
-        }
+        let (nt, ntv) = step_tip(p_tip, p_tip_v, f.fall.want_tip, deep_falling)
         p_tip = nt
         p_tip_v = ntv
-        let then = f.room_at(path[(k - 1).to_u64()], (f.tilt + p_tip).clamp(-1.52, f.highest), near)
+        let then = f.room_at(path[(k - 1).to_u64()], (f.tilt + p_tip).clamp(f.lowest, f.highest), near)
         soon = soon.min(then)
         let short = (f.out - then) + f.fall.out_v * steps
         if short > 0.0 { pull_acc = pull_acc.max(2.0 * short / (steps * (steps + 1.0))) }
         nearer = nearer.max((f.out - then) / steps)
         if nearer * steps >= f.out { break }
     }
-    let brake_in = 0.5 * 0.035 * ((1.0 + 8.0 * (f.out - soon).max(0.0) / 0.035).sqrt() - 1.0)
-    let want_out_v = if nearer > 0.0 {
-        -nearer.min(brake_in)
-    } else {
-        (soon - f.out) * 0.1
-    }
+    let brake_in = brake_speed(f.out - soon, 0.035)
+    let want_out_v = if nearer > 0.0 { -nearer.min(brake_in) } else { (soon - f.out) * 0.1 }
     let out_acc = if pull_acc > 0.0 && f.fall.out_v > -brake_in { pull_acc.clamp(0.035, 0.055) } else { 0.035 }
     let next_out_v = f.fall.out_v + (want_out_v - f.fall.out_v).clamp(-out_acc, out_acc)
     let next_out = (f.out + next_out_v).min(room).max(0.0)
     f.fall.out_v = next_out - f.out
     f.out = next_out
 
-    if !deep_falling && f.fall.tip.abs() < 0.0005 && f.fall.tip_v.abs() < 0.0005 && (f.aim.y - over.y).abs() < 0.01 && f.fall.vy.abs() < 0.002 && f.fall.mix < 0.001 {
+    // Exit settling cleanly once tilt has returned and aim speed matches standard Follow (also during a steady glide).
+    let plain_vy = (over.y - f.aim.y) * pull
+    if !deep_falling && f.fall.tip.abs() < 0.0005 && f.fall.tip_v.abs() < 0.0005 && (f.fall.vy - plain_vy).abs() < 0.002 && f.fall.mix < 0.001 {
         f.fall.tip = 0.0
         f.fall.tip_v = 0.0
-        f.fall.want_tilt = 0.0
+        f.fall.want_tip = 0.0
         f.fall.mix = 0.0
         f.fall.settling = false
         f.fall.on = false
@@ -383,22 +428,26 @@ pub fn Follow.step(mut f: Follow, target: Vec3, look_x: f32, look_y: f32, solids
     let go = target.minus(was.feet)
     let sank = -go.y
     let faster = sank - was.sank
-    // gravity adds the same in every step, also on the way up; rolling over an edge doesn't
+    // gravity adds the same in every step, also on the way up; rolling over an edge or opening a glider doesn't
     let even = faster > 0.0008 && (faster - was.faster).abs() < faster * 0.05
-    let stood = if faster > 0.0008 || was.faster > 0.0008 || (was.deep && sank > 0.01) { was.stood } else { was.feet.y }
+    let terminal = sank >= 0.25 && faster >= -0.001
+    let airborne = faster > 0.0008 || was.faster > 0.0008 || (was.deep && terminal)
+    let stood = if airborne { was.stood } else { was.feet.y }
+    let start_tilt = if airborne { was.start_tilt } else { f.tilt }
     let fell = stood - target.y
     let probe = was.on || was.deep || was.settling || (even && (fell > 0.02 || (sank > 0.02 && target.y <= stood + 0.5)))
     let high = over.y - target.y
-    let deep = if probe && over.is_finite() && target.is_finite() {
-        if ray(over, DOWN).first(solids, high + 45.0) is .Some(h) { (h.far - high).max(0.0) } else { 45.0 }
-    } else { 0.0 }
-    let leap_abyss = even && sank > 0.02 && target.y <= stood + 0.5 && deep >= 0.05 && fell + deep >= DEEP_FALL && {
+    let (hit_floor, deep) = if probe && over.is_finite() && target.is_finite() {
+        if ray(over, DOWN).first(solids, high + 45.0) is .Some(h) { (true, (h.far - high).max(0.0)) } else { (false, 45.0f32) }
+    } else { (false, 0.0f32) }
+    // On hills or mesh ground (`solids` has no floor), only count as deep after genuinely falling `DEEP_FALL`.
+    let known_depth = if hit_floor { fell + deep } else { fell }
+    let leap_abyss = hit_floor && even && sank > 0.02 && target.y <= stood + 0.5 && deep >= 0.05 && known_depth >= DEEP_FALL && {
         let ahead = over.plus(go.level().times(6.0))
-        let ahead_deep = if ray(ahead, DOWN).first(solids, high + 45.0) is .Some(h) { (h.far - high).max(0.0) } else { 45.0 }
-        fell + ahead_deep >= DEEP_FALL
+        if ray(ahead, DOWN).first(solids, high + 45.0) is .Some(h) { fell + (h.far - high).max(0.0) >= DEEP_FALL } else { false }
     }
-    let start_deep = even && (fell > 0.02 || leap_abyss) && deep >= 0.05 && fell + deep >= DEEP_FALL && f.away.is_finite() && f.away > 0.0
-    let keep_deep = was.deep && deep >= 0.05 && (even || sank > 0.01)
+    let start_deep = even && (fell > 0.02 || leap_abyss) && (!hit_floor || deep >= 0.05) && known_depth >= DEEP_FALL && f.away.is_finite() && f.away > 0.0
+    let keep_deep = was.deep && (!hit_floor || deep >= 0.05) && (even || terminal)
     let deep_falling = start_deep || keep_deep
     let deep_active = deep_falling || was.deep || was.settling
 
@@ -406,9 +455,10 @@ pub fn Follow.step(mut f: Follow, target: Vec3, look_x: f32, look_y: f32, solids
     f.fall.sank = sank
     f.fall.faster = faster
     f.fall.stood = stood
+    f.fall.start_tilt = start_tilt
 
     if deep_active {
-        f.step_fall(over, go, sank, faster, even, deep, deep_falling, was.deep, solids)
+        f.step_fall(target, over, go, sank, faster, even, deep, deep_falling, was.deep, solids)
     } else {
         let prev_aim = f.aim
         let prev_out = f.out
@@ -416,7 +466,7 @@ pub fn Follow.step(mut f: Follow, target: Vec3, look_x: f32, look_y: f32, solids
         f.fall.vy = f.aim.y - prev_aim.y
         f.fall.on = was.on && f.aim.y > over.y + 0.02
         let room = f.room(solids)
-        let (soon, nearer) = if probe { f.foresee(target, over, room, go, faster, even, deep.min(30.0), solids) } else { (room, 0.0f32) }
+        let (soon, nearer) = if probe && hit_floor { f.foresee(target, over, room, go, faster, even, deep.min(30.0), solids) } else { (room, 0.0f32) }
         // in at once, or evenly when somebody falls and it is seen to come; out again softly
         f.out = if room < f.out { room } else if nearer > 0.0 { f.out - nearer } else { f.out + (soon - f.out) * 0.1 }
         f.fall.out_v = f.out - prev_out

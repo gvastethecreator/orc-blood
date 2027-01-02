@@ -318,3 +318,266 @@ test "deep falls under a ceiling, sideways, and from level aim stay clear and fr
         }
     }
 }
+
+test "moving the mouse during a deep fall follows at once and never jumps back" {
+    // Horizontal turning while falling off a 10 m edge.
+    let level = [ground(), block(vec3(0.0, 5.0, 15.0), vec3(40.0, 10.0, 30.0))]
+    let w = walker(vec3(0.0, 10.0, 1.5))
+    w.steer.speed = 3.0
+    let f = follow(w.at, level)
+    let yaw_at_stop: f32 = 0.0
+    for i in 0..240u64 {
+        let lx: f32 = if i >= 45 && i < 75 { 0.025 } else { 0.0 }
+        let before_yaw = yaw_of(f.seen(1.0).ahead)
+        w.step(AHEAD, false, false, level)
+        f.step(w.at, lx, 0.0, level)
+        let now = f.seen(1.0)
+        assert free_of(f.seen(0.5), level) && free_of(now, level) && can_see(f.aim, now.at, level)
+        if !(w.at.y < 0.05 && w.on_ground()) {
+            assert in_frame(now, w.at, 1.8, 16.0 / 9.0) && in_frame(now, w.at, 1.8, 9.0 / 16.0)
+        }
+        let after_yaw = yaw_of(now.ahead)
+        if lx != 0.0 {
+            // Turned right immediately in this step.
+            assert turn_between(before_yaw, after_yaw) < -0.02
+        }
+        if i == 75 { yaw_at_stop = after_yaw }
+        if i > 75 {
+            assert turn_between(yaw_at_stop, after_yaw).abs() < 0.002
+        }
+    }
+    // Vertical look during an open 10 m fall: responds at once relative to no-mouse and settles to the player's new tilt.
+    for ly in [-0.015f32, 0.015] {
+        let w2 = walker(vec3(0.0, 10.0, 1.5))
+        w2.steer.speed = 6.0
+        let f2 = follow(w2.at, level)
+        let f_still = follow(w2.at, level)
+        let expected_tilt = f2.tilt
+        for i in 0..260u64 {
+            let dy: f32 = if i >= 35 && i < 50 { ly } else { 0.0 }
+            expected_tilt = (expected_tilt + dy).clamp(f2.lowest, f2.highest)
+            w2.step(if w2.at.y < 0.05 && w2.on_ground() { Vec3 {} } else { AHEAD }, false, false, level)
+            f2.step(w2.at, 0.0, dy, level)
+            f_still.step(w2.at, 0.0, 0.0, level)
+            let now = f2.seen(1.0)
+            assert free_of(f2.seen(0.5), level) && free_of(now, level) && can_see(f2.aim, now.at, level)
+            if dy > 0.0 && i == 35 { assert now.ahead.y > f_still.seen(1.0).ahead.y }
+            if dy < 0.0 && i == 35 { assert now.ahead.y < f_still.seen(1.0).ahead.y }
+        }
+        assert (f2.tilt - expected_tilt).abs() < 0.001
+        assert f2.seen(1.0).ahead.dot(way_of(f2.yaw, expected_tilt)) > 0.999
+    }
+}
+
+test "a low roof over a cliff edge keeps the camera clear and the figure in view" {
+    for overhang in [0.0f32, 2.0] {
+        for speed in [1.5f32, 6.0] {
+            let roof = block(vec3(0.0, 12.6, 15.0 - overhang * 0.5), vec3(40.0, 2.0, 30.0 + overhang))
+            let level = [ground(), block(vec3(0.0, 5.0, 15.0), vec3(40.0, 10.0, 30.0)), roof]
+            let w = walker(vec3(0.0, 10.0, speed * 0.5))
+            w.steer.speed = speed
+            let f = follow(w.at, level)
+            let prev_at = f.seen(1.0).at
+            let prev_v = Vec3 {}
+            let landed = false
+            for i in 0..200u64 {
+                w.step(AHEAD, false, false, level)
+                f.step(w.at, 0.0, 0.0, level)
+                let mid = f.seen(0.5)
+                let now = f.seen(1.0)
+                assert free_of(mid, level) && free_of(now, level) && can_see(f.aim, now.at, level)
+                // Under a 2 m overhang 1.6 m above the edge, room opens once clear of the roof; without overhang, framed right away.
+                let clear_y: f32 = if overhang > 0.0 { 6.5 } else { 8.5 }
+                if !landed && w.at.y < clear_y {
+                    assert in_frame(now, w.at, 1.8, 16.0 / 9.0) && in_frame(now, w.at, 1.8, 9.0 / 16.0)
+                }
+                if w.at.y < 0.05 && w.on_ground() { landed = true }
+                let v = now.at.minus(prev_at)
+                if i > 1 && (!landed || f.fall.settling) { assert v.far_from(prev_v) < 0.14 }
+                prev_at = now.at
+                prev_v = v
+            }
+            assert landed
+        }
+    }
+}
+
+test "a deep fall ending on a slope or leading into a second fall stays framed and smooth" {
+    // Fall onto a walkable downward slope (~23 deg).
+    let slope = ramp(vec3(0.0, 2.0, -0.5), vec3(0.0, -4.0, -14.5), 30.0, 1.0)
+    let level_slope = [block(vec3(0.0, 5.0, 15.0), vec3(40.0, 10.0, 30.0)), slope]
+    for speed in [1.5f32, 6.0] {
+        let w = walker(vec3(0.0, 10.0, speed * 0.5))
+        w.steer.speed = speed
+        let f = follow(w.at, level_slope)
+        let prev_at = f.seen(1.0).at
+        let prev_v = Vec3 {}
+        let landed = false
+        for i in 0..260u64 {
+            w.step(if landed { Vec3 {} } else { AHEAD }, false, false, level_slope)
+            f.step(w.at, 0.0, 0.0, level_slope)
+            let now = f.seen(1.0)
+            assert free_of(f.seen(0.5), level_slope) && free_of(now, level_slope) && can_see(f.aim, now.at, level_slope)
+            if !landed {
+                assert in_frame(now, w.at, 1.8, 16.0 / 9.0) && in_frame(now, w.at, 1.8, 9.0 / 16.0)
+            }
+            if w.at.y < 3.0 && w.on_ground() { landed = true }
+            let v = now.at.minus(prev_at)
+            if i > 1 && (!landed || f.fall.settling) { assert v.far_from(prev_v) < 0.12 }
+            prev_at = now.at
+            prev_v = v
+        }
+        assert landed
+        assert f.seen(1.0).at.far_from(f.seen(0.0).at) < 0.01
+    }
+    // Two consecutive 10 m drops separated by a narrow ledge at y = 10 m.
+    let steps_level = [
+        ground(),
+        block(vec3(0.0, 10.0, 15.0), vec3(40.0, 20.0, 30.0)),
+        block(vec3(0.0, 5.0, -2.5), vec3(40.0, 10.0, 4.0)),
+    ]
+    let w2 = walker(vec3(0.0, 20.0, 1.5))
+    w2.steer.speed = 3.0
+    let f2 = follow(w2.at, steps_level)
+    let prev_at2 = f2.seen(1.0).at
+    let prev_v2 = Vec3 {}
+    let touched_mid = false
+    let landed_bottom = false
+    for i in 0..340u64 {
+        w2.step(if landed_bottom { Vec3 {} } else { AHEAD }, false, false, steps_level)
+        f2.step(w2.at, 0.0, 0.0, steps_level)
+        let now = f2.seen(1.0)
+        assert free_of(f2.seen(0.5), steps_level) && free_of(now, steps_level) && can_see(f2.aim, now.at, steps_level)
+        if !landed_bottom {
+            assert in_frame(now, w2.at, 1.8, 16.0 / 9.0) && in_frame(now, w2.at, 1.8, 9.0 / 16.0)
+        }
+        if w2.at.y > 9.5 && w2.at.y < 10.5 && w2.on_ground() { touched_mid = true }
+        if w2.at.y < 0.05 && w2.on_ground() { landed_bottom = true }
+        let v = now.at.minus(prev_at2)
+        if i > 1 && (!landed_bottom || f2.fall.settling) { assert v.far_from(prev_v2) < 0.14 }
+        prev_at2 = now.at
+        prev_v2 = v
+    }
+    assert touched_mid && landed_bottom
+    assert f2.seen(1.0).at.far_from(f2.seen(0.0).at) < 0.01
+}
+
+test "Follow.lift during a deep fall stays clear, framed and smooth" {
+    let level = [ground(), block(vec3(0.0, 5.0, 15.0), vec3(40.0, 10.0, 30.0))]
+    for lift in [1.5f32, 3.0] {
+        for speed in [1.5f32, 6.0] {
+            let w = walker(vec3(0.0, 10.0, speed * 0.5))
+            w.steer.speed = speed
+            let f = follow(w.at, level)
+            f.lift = lift
+            f.jump_to(w.at, level)
+            let prev_at = f.seen(1.0).at
+            let prev_v = Vec3 {}
+            let landed = false
+            for i in 0..240u64 {
+                w.step(if landed { Vec3 {} } else { AHEAD }, false, false, level)
+                f.step(w.at, 0.0, 0.0, level)
+                let now = f.seen(1.0)
+                assert free_of(f.seen(0.5), level) && free_of(now, level) && can_see(f.aim, now.at, level)
+                if !landed {
+                    assert in_frame(now, w.at, 1.8, 16.0 / 9.0) && in_frame(now, w.at, 1.8, 9.0 / 16.0)
+                }
+                if w.at.y < 0.05 && w.on_ground() { landed = true }
+                let v = now.at.minus(prev_at)
+                if i > 1 && (!landed || f.fall.settling) { assert v.far_from(prev_v) < 0.14 }
+                prev_at = now.at
+                prev_v = v
+            }
+            assert landed
+        }
+    }
+}
+
+test "gliding after a fall returns the camera tilt and lets the mouse look up" {
+    let level = [ground()]
+    for mouse in [0.0f32, 0.015] {
+        let f = follow(vec3(0.0, 60.0, 0.0), level)
+        let (y, v, z) = (60.0f32, 0.0f32, 0.0f32)
+        for k in 0..360u32 {
+            // Half a second of free fall, then gliding 3 m/s down and 12 m/s ahead.
+            if k < 30 { v -= 24.0 / 60.0 } else { v = (v + 1.0).min(-3.0) }
+            y += v / 60.0
+            z -= (if k < 30 { 3.0f32 } else { 12.0 }) / 60.0
+            f.step(vec3(0.0, y, z), 0.0, if k >= 100 && k < 130 { mouse } else { 0.0 }, level)
+        }
+        // By the end of the glide the camera must be back at the player's own tilt.
+        let deg = f.seen(1.0).ahead.y.clamp(-1.0, 1.0).asin() * 57.29578
+        let want_deg = f.tilt * 57.29578
+        assert (deg - want_deg).abs() < 1.0
+    }
+}
+
+test "jumps on level land with no floor solids never nod the camera" {
+    let f = follow(Vec3 {}, [])
+    for _ in 0..30u32 { f.step(Vec3 {}, 0.0, 0.0, []) }
+    let (y, v, z) = (0.0f32, 8.0f32, 0.0f32)
+    for _ in 0..160u32 {
+        if y > 0.0 || v > 0.0 { v -= 24.0 / 60.0 ; y = (y + v / 60.0).max(0.0) ; z -= 3.0 / 60.0 }
+        f.step(vec3(0.0, y, z), 0.0, 0.0, [])
+        assert f.seen(1.0).ahead == way_of(f.yaw, f.tilt)
+    }
+}
+
+test "moving the mouse up during a fall stays on top and is never pulled back down" {
+    // Jump off a 2 m box while turning the mouse up by ~23 degrees.
+    let level = [ground(), block(vec3(0.0, 1.0, 15.0), vec3(40.0, 2.0, 30.0))]
+    let f = follow(vec3(0.0, 2.0, 0.0), level)
+    for _ in 0..30u32 { f.step(vec3(0.0, 2.0, 0.0), 0.0, 0.0, level) }
+    let (y, v, z) = (2.0f32, 8.0f32, 0.0f32)
+    for k in 0..120u32 {
+        if y > 0.0 || v > 0.0 { v -= 24.0 / 60.0 ; y = (y + v / 60.0).max(0.0) ; z -= 3.0 / 60.0 }
+        f.step(vec3(0.0, y, z), 0.0, if k > 20 && k < 40 { 0.02 } else { 0.0 }, level)
+        if k == 45 {
+            // After raising the mouse +23 deg from -20 deg, the camera must not be pulled down to -54 deg.
+            let deg = f.seen(1.0).ahead.y.clamp(-1.0, 1.0).asin() * 57.29578
+            assert deg > -15.0
+        }
+    }
+}
+
+test "fall camera respects Follow.lowest and fall_tilt = false" {
+    let level = [ground(), block(vec3(0.0, 5.0, 15.0), vec3(40.0, 10.0, 30.0))]
+    let w = walker(vec3(0.0, 10.0, 0.75))
+    w.steer.speed = 1.5
+    let f = follow(w.at, level)
+    f.lowest = -0.5
+    f.jump_to(w.at, level)
+    for _ in 0..180u64 {
+        w.step(AHEAD, false, false, level)
+        f.step(w.at, 0.0, 0.0, level)
+        let pitch = f.seen(1.0).ahead.y.clamp(-1.0, 1.0).asin()
+        assert pitch >= f.lowest - 0.001
+        assert free_of(f.seen(0.5), level) && free_of(f.seen(1.0), level)
+    }
+    let w2 = walker(vec3(0.0, 10.0, 0.75))
+    w2.steer.speed = 1.5
+    let f2 = follow(w2.at, level)
+    f2.fall_tilt = false
+    f2.jump_to(w2.at, level)
+    for _ in 0..180u64 {
+        w2.step(AHEAD, false, false, level)
+        f2.step(w2.at, 0.0, 0.0, level)
+        assert f2.seen(1.0).ahead == way_of(f2.yaw, f2.tilt)
+        assert free_of(f2.seen(0.5), level) && free_of(f2.seen(1.0), level)
+    }
+}
+
+test "a two metre box jump stays gentle compared with 1.7 metres" {
+    let level2 = [ground(), block(vec3(0.0, 1.0, 15.0), vec3(40.0, 2.0, 30.0))]
+    let f = follow(vec3(0.0, 2.0, 0.0), level2)
+    for _ in 0..30u32 { f.step(vec3(0.0, 2.0, 0.0), 0.0, 0.0, level2) }
+    let (y, v, z) = (2.0f32, 8.0f32, 0.0f32)
+    let lowest_deg: f32 = 0.0
+    for _ in 0..160u32 {
+        if y > 0.0 || v > 0.0 { v -= 24.0 / 60.0 ; y = (y + v / 60.0).max(0.0) ; z -= 3.0 / 60.0 }
+        f.step(vec3(0.0, y, z), 0.0, 0.0, level2)
+        lowest_deg = lowest_deg.min(f.seen(1.0).ahead.y.clamp(-1.0, 1.0).asin() * 57.29578)
+    }
+    // Must not snap to -54 deg on an open 2 m box jump.
+    assert lowest_deg > -28.0
+}
