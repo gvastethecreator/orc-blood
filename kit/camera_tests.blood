@@ -581,3 +581,50 @@ test "a two metre box jump stays gentle compared with 1.7 metres" {
     // Must not snap to -54 deg on an open 2 m box jump.
     assert lowest_deg > -28.0
 }
+
+test "walking off a block onto hills without a floor solid moves the camera smoothly" {
+    for high in [1.5f32, 1.8, 3.0] {
+        for speed in [1.5f32, 4.0] {
+            let level = [block(vec3(0.0, high * 0.5, 15.0), vec3(40.0, high, 30.0))]
+            let (y, v, z) = (high, 0.0f32, 2.0f32)
+            let f = follow(vec3(0.0, y, z), level)
+            let was = f.seen(1.0).at
+            for i in 0..200u64 {
+                z -= speed / 60.0
+                if z < -0.3 { v -= 24.0 / 60.0 ; y += v / 60.0 ; if y <= 0.0 { y = 0.0 ; v = 0.0 } }
+                let at = vec3(0.0, y, z)
+                f.step(at, 0.0, 0.0, level)
+                let c = f.seen(1.0)
+                assert free_of(f.seen(0.5), level) && free_of(c, level)
+                assert can_see(at.plus(UP), c.at, level)
+                if i > 1 { assert c.at.far_from(was) < 0.60 }
+                was = c.at
+            }
+        }
+    }
+}
+
+test "jumping over a ditch at the same height never nods the camera" {
+    for deep in [3.0f32, 10.0] {
+        for (wide, held) in [(2.0f32, false), (2.0f32, true), (3.0f32, true)] {
+            let level = [
+                block(vec3(0.0, -deep - 0.5, 0.0), vec3(60.0, 1.0, 60.0)),
+                block(vec3(0.0, -deep * 0.5, 15.0), vec3(40.0, deep, 30.0)),
+                block(vec3(0.0, -deep * 0.5, -wide - 15.0), vec3(40.0, deep, 30.0)),
+            ]
+            let w = walker(vec3(0.0, 0.0, 3.0))
+            w.steer.speed = 6.0
+            let f = follow(w.at, level)
+            let jumped = false
+            for _ in 0..240u64 {
+                let leap = !jumped && w.at.z < 0.25
+                if leap { jumped = true }
+                w.step(AHEAD, leap, held, level)
+                f.step(w.at, 0.0, 0.0, level)
+                assert w.at.y >= -0.05
+                assert f.seen(1.0).ahead == way_of(f.yaw, f.tilt)
+            }
+            assert w.at.z < -wide - 1.0
+        }
+    }
+}

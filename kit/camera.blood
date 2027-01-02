@@ -435,18 +435,14 @@ pub fn Follow.step(mut f: Follow, target: Vec3, look_x: f32, look_y: f32, solids
     let stood = if airborne { was.stood } else { was.feet.y }
     let start_tilt = if airborne { was.start_tilt } else { f.tilt }
     let fell = stood - target.y
-    let probe = was.on || was.deep || was.settling || (even && (fell > 0.02 || (sank > 0.02 && target.y <= stood + 0.5)))
+    let probe = was.on || was.deep || was.settling || (even && fell > 0.02)
     let high = over.y - target.y
     let (hit_floor, deep) = if probe && over.is_finite() && target.is_finite() {
         if ray(over, DOWN).first(solids, high + 45.0) is .Some(h) { (true, (h.far - high).max(0.0)) } else { (false, 45.0f32) }
     } else { (false, 0.0f32) }
     // On hills or mesh ground (`solids` has no floor), only count as deep after genuinely falling `DEEP_FALL`.
     let known_depth = if hit_floor { fell + deep } else { fell }
-    let leap_abyss = hit_floor && even && sank > 0.02 && target.y <= stood + 0.5 && deep >= 0.05 && known_depth >= DEEP_FALL && {
-        let ahead = over.plus(go.level().times(6.0))
-        if ray(ahead, DOWN).first(solids, high + 45.0) is .Some(h) { fell + (h.far - high).max(0.0) >= DEEP_FALL } else { false }
-    }
-    let start_deep = even && (fell > 0.02 || leap_abyss) && (!hit_floor || deep >= 0.05) && known_depth >= DEEP_FALL && f.away.is_finite() && f.away > 0.0
+    let start_deep = even && fell > 0.02 && (!hit_floor || deep >= 0.05) && known_depth >= DEEP_FALL && f.away.is_finite() && f.away > 0.0
     let keep_deep = was.deep && (!hit_floor || deep >= 0.05) && (even || terminal)
     let deep_falling = start_deep || keep_deep
     let deep_active = deep_falling || was.deep || was.settling
@@ -466,7 +462,7 @@ pub fn Follow.step(mut f: Follow, target: Vec3, look_x: f32, look_y: f32, solids
         f.fall.vy = f.aim.y - prev_aim.y
         f.fall.on = was.on && f.aim.y > over.y + 0.02
         let room = f.room(solids)
-        let (soon, nearer) = if probe && hit_floor { f.foresee(target, over, room, go, faster, even, deep.min(30.0), solids) } else { (room, 0.0f32) }
+        let (soon, nearer) = if probe { f.foresee(target, over, room, go, faster, even, deep.min(30.0), solids) } else { (room, 0.0f32) }
         // in at once, or evenly when somebody falls and it is seen to come; out again softly
         f.out = if room < f.out { room } else if nearer > 0.0 { f.out - nearer } else { f.out + (soon - f.out) * 0.1 }
         f.fall.out_v = f.out - prev_out
