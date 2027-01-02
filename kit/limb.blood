@@ -6,7 +6,7 @@
 ///     // in `draw`: the figure without it, and the arm where it lies
 ///     p.actor(g.orc)
 ///     for arm in g.arms { p.limb(arm, g.h) }
-///     // and in `impl kit.Game`, for `p.limb`: a game without the word can't draw what fell, and doesn't carry that part of the painter
+///     // and in `impl kit.Game`, for `sever`, `lose` and `p.limb`: a game without the word draws figures whole and nothing that fell, and doesn't carry that part of the painter
 ///     fn severs() -> bool { true }
 ///
 /// Where it was joined the skin closes to a point. What the figure does then is the game's: another walk, no more blows with that arm.
@@ -59,6 +59,9 @@ pub fn Picture.limb(mut p: Picture, l: LostLimb, h: Heap) {
     let steps = (if h.steps > l.came.step { h.steps - l.came.step } else { 0 }).to_f32() - 1.0 + p.between
     p.limbs.push(LostLimbSeen { limb: l.clone(), at, turn, fit: soft(0.0, LIMB_FITS, steps) })
 }
+
+/// Whether anybody in it lost something, or a part of somebody lies in it.
+fn Picture.has_cut(p: Picture) -> bool { !p.limbs.is_empty() || (p.actors.any { a => a.is_cut() }) || (p.actors_on.any { h => h.by.is_cut() || h.carried.is_cut() }) }
 
 /// How the figure has to be turned and where its part's middle comes to lie. `middle` and `way`: of the part as the figure had it, in the world.
 pub fn LostLimbSeen.lies(l: LostLimbSeen, middle: Vec3, way: Vec3) -> (Turn, Vec3) {

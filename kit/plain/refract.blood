@@ -23,7 +23,8 @@ fn Painter.lenses(mut p: Painter, picture: kit.Picture, bending: [(u64, u32)], f
         let m = mesh.to_u64()
         // This finish takes the place of metal in the instance.
         t.metal = t.refract.clamp(0.0, 1.0)
-        if !thing_bytes(mut bytes, t, picture.camera.at) { p.says("Glass on thing $i has a bad place, size, turn or glow. Use finite numbers.") ; continue }
+        // glass has no roughness of its own: 2 more there say that it is a flat sheet
+        if !thing_bytes_with(mut bytes, t, picture.camera.at, if t.thin { 1 } else { 0 }, 0.0, 0) { p.says("Glass on thing $i has a bad place, size, turn or glow. Use finite numbers.") ; continue }
         let blown = if p.blows[m] { wind_reach(picture.wind, t.sway) } else { 0.0 }
         blocks.push(blown_block(t, p.boxes[m], blown))
         whose.push(i)

@@ -77,6 +77,7 @@ pub struct Thing {
     /// For `Limestone` that has stood outside for long: rain streaks, lichen, dirt in its corners, moss on what looks up.
     pub old: bool = false
     /// For `Leaves` that are leaves one by one (leaves.blood) and not a pattern on a body: the sun shines through them.
+    /// With `refract` and `glow`: a flat sheet of glass, such as a shard of a pane. It shows more glass the more it slants, and its cut edges catch the sun. Not for bubbles or bottles.
     pub thin: bool = false
     /// Equal things have the same spots in the same place. Another number for each, such as its place in the game's own list,
     /// and each shows another part of the picture. Keep it as long as the thing is there.

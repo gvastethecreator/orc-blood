@@ -20,7 +20,7 @@ Then show me the plan, on one page:
 - the three to five things one sees most
 - what we leave out
 
-Say now if the engine can't do something I want, and what comes nearest. Change the plan until I say yes. Then begin the game with `orc new`, from the starter that is nearer to my idea, save the plan as PLAN.md in the game's folder, and put the folder under Git, so that we can always go back. Build nothing else yet.
+Say now if the engine can't do something I want, and what comes nearest. Change the plan until I say yes. Then begin the game with `orc new`, from the starter that is nearer to my idea or with `--empty`, save the plan as PLAN.md in the game's folder, and put the folder under Git, so that we can always go back. Build nothing else yet.
 ```
 
 ## 2. Target picture

@@ -435,3 +435,30 @@ test('a file that is gone after a new upload: the page loads itself anew once, a
     assert.deepEqual([n, said], [3, []]);
   } finally { await two.close(); }
 });
+
+test('a part of the page that doesn\'t come and a new upload together: the page loads itself anew twice at most, and then it stays', async () => {
+  const renamed = (t) => t.replace(/("game\.wasm":)(\d+)/, (_, a, n) => `${a}${+n + 1}`), NEVER = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  // `parts`: the pages, counted from 1, that miss link.js. `old`: whoever loads the page gets the old one for ever, and only the look for a new upload sees that one.
+  for (const [what, parts, old, pages, says] of [
+    ['a part, then the upload', [1], false, 3, false],
+    ['a part, then the upload, then a part again', [1, 3], false, 3, true],
+    ['the upload, then a part', [2], false, 2, true],
+    ['a part, then the old page for ever', [1], true, 3, false],
+    ['a part that never comes', NEVER, false, 2, true],
+  ]) {
+    let here = 0;
+    const v = await visit({ files: (t) => t, before: async (page) => {
+      page.on('request', (r) => { if (r.isNavigationRequest()) here += 1; });
+      await page.route('**/link.js', (r) => (parts.includes(here) ? r.abort('connectionreset') : r.continue()));
+      await page.route('**/colours.txt', (r) => r.fulfill({ status: 404, body: '' }));
+      // The newest route counts, so this one stands in front of visit's own. The look for a new upload is no navigation.
+      await page.route('**/', async (r) => { const a = await r.fetch(), t = (await a.text()).replace('<meta name="orc-dev" content="1">', ''), first = here === 1 || (here === 2 && parts.includes(1)); await r.fulfill({ response: a, body: r.request().isNavigationRequest() && (old || first) ? t : renamed(t) }); });
+    } });
+    try {
+      if (says) assert.ok(await until(async () => await v.stopped().catch(() => false) && here === pages), `${what}: ${here} pages`); else assert.ok(await until(async () => here === pages && (await v.told())?.steps > 0), `${what}: ${here} pages`);
+      await new Promise((r) => { setTimeout(r, 1200); });
+      assert.equal(here, pages, what);
+      if (says) assert.match(await v.page.locator('#stop').innerText(), /didn’t load completely/, what); else assert.equal(await v.stopped(), false, what);
+    } finally { await v.close(); }
+  }
+});

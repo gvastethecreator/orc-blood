@@ -38,6 +38,8 @@ priv const HEAP_REST_STEPS: u32 = 24
 /// would else keep a whole pile awake for ever.
 priv const HEAP_ANYWHERE: f32 = 0.03
 priv const HEAP_ROUND: f32 = 0.15
+/// So far out on all sides of its middle a lump has to be borne before it counts as lying.
+priv const HEAP_LAIN: f32 = 0.015
 priv const HEAP_LONG: u32 = 300
 /// What comes together faster than this, m/s, is a blow and no resting.
 priv const HEAP_BLOW: f32 = -0.5
@@ -98,13 +100,15 @@ pub struct HeapPart {
     curved: bool = false
     /// The frame it hangs in or came out of, 0 for none: see `Heap.in_frame`.
     frame: u32 = 0
+    /// See `Heap.tips_once`.
+    once: bool = false
     /// Of a board of a leaf the way through the leaf, and the way its boards run: see `Heap.in_leaf`.
     leaf: Option<(Vec3, Vec3)> = .None
     /// Its real corners, in `Heap.tips`: from which one on, and how many. 0: it is a box.
     tip: u32 = 0
     tips: u32 = 0
     /// How much of its box it fills, each way: 1 all of it.
-    full: f32 = 1.0
+    full: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
 }
 
 @derive(Copy)
@@ -315,8 +319,16 @@ pub fn Heap.corners(mut h: Heap, part: u32, list: [Vec3], fills: f32) {
     if !h.knows(part) || list.is_empty() { return }
     h.parts[part].tip = h.tips.len().to_u32()
     h.parts[part].tips = list.len().to_u32()
-    h.parts[part].full = fills.clamp(0.1, 1.0).pow(1.0 / 3.0)
+    let k = fills.clamp(0.1, 1.0).pow(1.0 / 3.0)
+    h.parts[part].full = vec3(k, k, k)
     for c in list { h.tips.push(c) }
+}
+/// The same for a flat sheet: what its box has too much lies all in its plane.
+pub fn Heap.sheet(mut h: Heap, part: u32, list: [Vec3], fills: f32) {
+    if !h.knows(part) || list.is_empty() { return }
+    h.corners(part, list, fills)
+    let (k, half) = (fills.clamp(0.1, 1.0).sqrt(), h.parts[part].half)
+    h.parts[part].full = if half.x <= half.y && half.x <= half.z { vec3(1.0, k, k) } else if half.y <= half.z { vec3(k, 1.0, k) } else { vec3(k, k, 1.0) }
 }
 /// How low it reaches.
 fn Heap.lowest(h: Heap, part: u32) -> f32 {
@@ -350,8 +362,8 @@ priv fn Heap.meets(h: Heap, a: u32, b: u32, mut meet: HeapMeet) -> bool {
     if p.tips == 0 && p.body == HEAP_WORLD { return h.stands_on(p, q, 1.0, mut meet) }
     if q.tips == 0 && q.body == HEAP_WORLD { return h.stands_on(q, p, -1.0, mut meet) }
     // two pieces: boxes as large as they are themselves
-    p.half = p.half.times(p.full)
-    q.half = q.half.times(q.full)
+    p.half = p.fills_out()
+    q.half = q.fills_out()
     boxes_meet(p, q, mut meet)
 }
 /// The two edges of a box across `u`: where a piece crosses one, its lowest point there, on either side of its middle.
@@ -417,9 +429,11 @@ priv fn Heap.stands_on(h: Heap, q: HeapPart, p: HeapPart, sign: f32, mut meet: H
     // it lies across something narrower than itself: no corner is over it, but its middle is
     if to.dot(u).abs() > wide || to.dot(v).abs() > high { return false }
     let b = p
-    b.half = b.half.times(b.full)
+    b.half = b.fills_out()
     if sign > 0.0 { boxes_meet(q, b, mut meet) } else { boxes_meet(b, q, mut meet) }
 }
+/// The half of a box as large as it is itself.
+priv fn HeapPart.fills_out(p: HeapPart) -> Vec3 { vec3(p.half.x * p.full.x, p.half.y * p.full.y, p.half.z * p.full.z) }
 /// A corner of it in the world.
 @inline
 fn HeapPart.place(p: HeapPart, c: Vec3) -> Vec3 { p.mid.plus(p.x.times(c.x)).plus(p.y.times(c.y)).plus(p.z.times(c.z)) }
@@ -462,6 +476,8 @@ priv fn Heap.beside(h: Heap, a: u32, b: u32, n: Vec3) -> bool {
     if n.dot(along).abs() > 0.7 { return false }
     p.mid.minus(q.mid).dot(face).abs() < p.along(face) + q.along(face) - 0.008
 }
+/// A rough, heavy lump, such as a piece of a rock: once it has tipped onto another side it lies there, and doesn't roll on as a smooth one would.
+pub fn Heap.tips_once(mut h: Heap, part: u32) { if h.knows(part) { h.parts[part].once = true } }
 /// A bent or very thin piece, such as a shard of a pot: it doesn't stand on its edge or its tip as its box would, but falls over and lies.
 pub fn Heap.bends(mut h: Heap, part: u32) { if h.knows(part) { h.parts[part].curved = true } }
 /// Where a shard is touched. Flat on something, its rim carries it all round, as a box. Upright only a line below its middle does, for there is no more of it.
@@ -614,6 +630,52 @@ pub fn Heap.launch(mut h: Heap, body: u32, v: Vec3, spin: Vec3) {
     h.wake(body)
     h.go[body].v = v.at_most(HEAP_MOST_GO)
     h.go[body].w = spin.at_most(HEAP_MOST_SPIN)
+}
+/// Whether something bore this body in the last step: it stood fast, slept, or lay or leant on something. What flies or falls is borne by nothing.
+fn Heap.borne(h: Heap, body: u32) -> bool {
+    if body == HEAP_WORLD || !h.lives(body) || h.bodies[body].asleep { return true }
+    // a chip that flies along under it bears nothing
+    if h.go[body].v.y.abs() > 0.5 { return false }
+    for t in h.touches {
+        if (t.bb == body && t.n.y > 0.3) || (t.ba == body && t.n.y < -0.3) {
+            for q in t.first..t.first + t.many { if h.spots[q].most > 0.0 { return true } }
+        }
+    }
+    false
+}
+/// How fast and with what spin something that stands on a foot goes when a blow along `along` rocks it over the far edge of its foot, and shifts that by `slips` metres at most. One that
+/// stands evenly rocks and comes back. One whose weight lies near that edge, because much of it is gone on the near side, goes over. With no more push than `most`. None: it doesn't stand.
+fn Heap.rocks(h: Heap, body: u32, along: Vec3, slips: f32, grip: f32, most: f32) -> Option<(Vec3, Vec3)> {
+    if !h.lives(body) || h.bodies[body].turn.apply(UP).y < 0.9 { return .None }
+    let b = h.bodies[body]
+    let (low, edge, back): (f32, f32, f32) = (1.0e9, 0.0, 0.0)
+    for p in 1..h.parts.len().to_u32() { if h.parts[p].on && h.parts[p].body == body { low = low.min(h.lowest(p)) } }
+    for p in h.parts {
+        if !p.on || p.body != body { continue }
+        if p.tips == 0 {
+            if p.mid.y - p.reach.y > low + 0.01 { continue }
+            let (mid, wide) = (p.mid.minus(b.at).dot(along), (p.x.dot(along) * p.half.x).abs() + (p.y.dot(along) * p.half.y).abs() + (p.z.dot(along) * p.half.z).abs())
+            edge = edge.max(mid + wide)
+            back = back.max(wide - mid)
+        }
+        for k in p.tip..p.tip + p.tips { let c = p.place(h.tips[k]) ; if c.y < low + 0.01 { let x = c.minus(b.at).dot(along) ; edge = edge.max(x) ; back = back.max(-x) } }
+    }
+    let high = b.at.y - low
+    if edge < 0.002 || high < 0.002 { return .None }
+    // of what it takes to tip it over: 1 and more does
+    let share = 0.5 + 0.7 * (1.0 - edge / back.max(edge))
+    let (far, over, axis) = ((edge * edge + high * high).sqrt(), std.f32.atan2(edge, high), UP.cross(along))
+    let (x, y) = (b.turn.apply(RIGHT), b.turn.apply(UP))
+    // it turns about the edge, and that lifts its middle
+    let slow = b.heavy.turned(x, y, x.cross(y)).on(axis).dot(axis) + b.mass * far * far
+    let rise = if share < 1.0 { far * ((over - (over * share).min(0.28)).cos() - over.cos()) } else { far * (1.0 - over.cos()) * share }
+    let turn = (2.0 * b.mass * h.falls * rise / slow).max(0.0).sqrt()
+    // the foot that slides is braked, and that tips it, too: so it slides no faster than tips it as far as it shall
+    let slide = (2.0 * grip * h.falls * slips).max(0.0).sqrt().min(0.7 * turn * slow / (b.mass * high))
+    let spin = turn - b.mass * slide * high / slow
+    let v = along.times(spin * high + slide).plus(UP.times(spin * edge))
+    let k = (most / (b.mass * v.length()).max(0.001)).min(1.0)
+    .Some((v.times(k), axis.times(spin * k)))
 }
 pub fn Heap.spin(h: Heap, body: u32) -> Vec3 { if body.to_u64() < h.go.len() { h.go[body].w } else { Vec3 {} } }
 /// It sleeps, and lies on nothing else that can move.
@@ -1326,6 +1388,27 @@ priv fn Heap.finish(mut h: Heap) {
             grinds[t.bb] = true
         }
     }
+    let lumps = [false for _ in 0..n]
+    for t in h.touches {
+        if t.a != HEAP_FLOOR && h.parts[t.a].once { lumps[t.ba] = true }
+        if h.parts[t.b].once { lumps[t.bb] = true }
+    }
+    // a lump lies when what bears it is on all sides of its middle, and not while it only stands on an edge
+    let lain = [false for _ in 0..n]
+    if lumps.contains(true) {
+        let wide: Vec<[f32; 8]> = [[-1.0f32; 8] for _ in 0..n]
+        for t in h.touches {
+            let b = if t.n.y > 0.5 { t.bb } else if t.n.y < -0.5 { t.ba } else { continue }
+            if !lumps[b] || h.go[b].m <= 0.0 { continue }
+            let own = if t.a == HEAP_FLOOR { t.b } else { t.a }
+            for q in t.first..t.first + t.many {
+                if h.spots[q].most <= 0.0 { continue }
+                let from = h.parts[own].mid.plus(h.parts[own].way.apply(h.spots[q].own)).minus(h.bodies[b].at)
+                for k in 0..8u32 { let a = k.to_f32() * 0.7854 ; wide[b][k] = wide[b][k].max(from.x * a.cos() + from.z * a.sin()) }
+            }
+        }
+        for b in 1..n { if lumps[b] { lain[b] = true ; for x in wide[b] { if x < HEAP_LAIN { lain[b] = false } } } }
+    }
     // where things fall slowly, slow is slower
     let light = (h.falls / 9.81).clamp(0.05, 1.0)
     for b in 1..n {
@@ -1336,7 +1419,11 @@ priv fn Heap.finish(mut h: Heap) {
         let small = if h.fine { (1.0 - (h.bodies[b].heavy.xx + h.bodies[b].heavy.yy + h.bodies[b].heavy.zz).max(0.0).sqrt() / (0.35 * h.bodies[b].mass.sqrt())).clamp(0.0, 1.0) } else { 0.0 }
         // a stone loses 8 % a step of its last slow swings, and nothing of a fast tumble. Not a shard: it would stop half-way in falling over
         let rocks = if grinds[b] { 0.08 * (1.0 - small) * (1.0 - h.go[b].w.length() * 0.5).clamp(0.0, 1.0) } else { 0.0 }
-        let w = h.go[b].w.times(0.997 - 0.04 * small - rocks).at_most(HEAP_MOST_SPIN)
+        // it came down on its next side, hard: there the rough edges take what would roll it on. Until it lies nothing holds it, or it would hang on its edge and sink
+        let up = h.bodies[b].turn.apply(UP).y
+        let lies = if lain[b] && up < 0.94 { 0.45 } else { 0.0 }
+        let goes_over = lumps[b] && up < 0.965 && !lain[b]
+        let w = h.go[b].w.times(0.997 - 0.04 * small - (if goes_over { 0.0 } else { rocks }) - lies).at_most(HEAP_MOST_SPIN)
         // no torque: what stays is the momentum of its turning, not the speed. It never gains by it
         let t = h.bodies[b].turn
         let (x, y) = (t.apply(RIGHT), t.apply(UP))

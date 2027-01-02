@@ -25,7 +25,7 @@ struct Trails { fans: Vec<Fan> = [], strokes: Vec<Stroke> = [] }
 
 /// Where the blade was in the last nine hundredths of a second, newest first. How fast the tip went is measured against the figure
 /// itself: running with a sword or turning round mustn't leave a trail.
-fn Cast.sweep(mut c: Cast, s: kit.Sweep, between: f32, mut out: Trails) {
+fn Cast.sweep<G: kit.Game>(mut c: Cast, s: kit.Sweep, between: f32, mut out: Trails) {
     if s.bright <= 0.0 { return }
     let (near, far): (Vec<kit.Vec3>, Vec<kit.Vec3>) = (Vec.filled(PLACES, kit.Vec3 {}), Vec.filled(PLACES, kit.Vec3 {}))
     // Every other place first: whoever stands or walks needs no more than these four poses.
@@ -33,7 +33,7 @@ fn Cast.sweep(mut c: Cast, s: kit.Sweep, between: f32, mut out: Trails) {
     let quick = false
     for i in [0u64, 2, 4, 6, 1, 3, 5] {
         if i == 1 && !quick { return }
-        let .Some((place, turn)) = c.hand(s.by.before(i.to_f32() * APART), s.joint, false, between) else { return }
+        let .Some((place, turn)) = c.hand_of<G>(s.by.before(i.to_f32() * APART), s.joint, false, between) else { return }
         near[i] = place.plus(turn.apply(s.base))
         far[i] = place.plus(turn.apply(s.tip))
         if i >= 2 && i % 2 == 0 && far[i].far_from(far[i - 2]) > least { quick = true }

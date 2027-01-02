@@ -76,3 +76,18 @@ test "limb: first it is where the figure had it, then it lies along its box, whi
         assert p.limbs.len() == 2
     }
 }
+test "limb: one with a bad size is told and left out, and the next keeps its own figure" {
+    let (a, h, p) = (an_orc(), heap(20), Picture.new())
+    let .Some(arm) = a.sever(mut h, "shoulder.R", vec3(0.3, 1.1, 0.0), ARM, UP) else { assert false ; return }
+    let .Some(head) = a.sever(mut h, "head", vec3(0.0, 1.7, 0.0), ARM, UP) else { assert false ; return }
+    arm.size = vec3(NONE, 1.0, 1.0)
+    p.limb(arm, h)
+    p.limb(head, h)
+    let told = p.mend_limbs()
+    assert told.contains("shoulder.R") && told.contains("size")
+    assert p.limbs.len() == 1 && p.limbs[0].limb.joint == "head" && p.mend_limbs().is_empty()
+    // and it is still the figure of which the head alone is left, not that of the arm
+    let of = p.limbs[0].limb.figure.clone()
+    let .Some(k) = of.joint_names().find_index { n => n == "head" } else { assert false ; return }
+    assert of.left_at(k)
+}

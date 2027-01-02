@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { launch } from './browser.mjs';
 import { filesIn } from './project.mjs';
 import { stopped } from './say.mjs';
-import { Stage } from './stage.mjs';
+import { COME_AGAIN, Stage, didntCome, lostBy } from './stage.mjs';
 
 // What every web host knows. It doesn't know .wasm, .glb and the like, and the page has to live with that.
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.txt': 'text/plain' };
@@ -38,15 +38,24 @@ export async function visit(folder, keys = [], later = [], alone = null) {
     page.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith(home)) wrong('the page', `it asks another place: ${new URL(r.url()).host || 'a file beside it'}`, 'Bring what it needs into the folder. A game must work without anybody else\'s server, and tell nobody who plays.'); });
     page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) wrong('the page', m.text().split('\n')[0], 'Look at it with: orc see'); });
     page.on('pageerror', (e) => wrong('the page', e.message, 'Look at it with: orc see'));
+    // A page that misses a part of itself loads once more by itself, and only then says so (web/begin.js).
+    let loads = 0;
+    page.on('request', (r) => { if (r.isNavigationRequest()) loads += 1; });
+    const lost = lostBy(page), goes = (e) => { if (/Execution context was destroyed|navigat/i.test(e.message)) return 'goes'; throw e; };
     const began = performance.now(), play = async () => {
-      await page.goto(alone ? home : home + PLACE).catch((e) => { throw blocked(e); });
+      const at = alone ? home : home + PLACE;
+      await page.goto(at).catch((e) => { if (!lost.size) throw e; lost.clear(); return page.goto(at); }).catch((e) => { throw blocked(e); });
+      // A page that is just being loaded anew has neither of them yet: that is no fault.
       // A game that falls begins again by itself, and then nothing on the page tells of it any more but a mark.
-      const stopped = () => page.evaluate(() => { const s = document.querySelector('#stop'); return s.hidden ? performance.getEntriesByName('orc-fell', 'mark')[0]?.detail ?? null : s.innerText; });
+      const stopped = () => page.evaluate(() => { const s = document.querySelector('#stop'); return s?.hidden ?? true ? performance.getEntriesByName('orc-fell', 'mark')[0]?.detail ?? null : s.innerText; });
       for (;;) {
-        const why = await stopped();
+        const why = await stopped().catch(goes);
+        if (why === 'goes') { await wait(200); continue; }
+        if (why && lost.size && /didn’t load completely/.test(why)) { wrong('the page', `it didn't come whole${loads > 1 ? ', twice' : ''}: ${didntCome(lost)}`, COME_AGAIN); return null; }
         if (why) { wrong('the page', `the game stops at once: ${why.replaceAll('\n', ' ')}`, 'Look at it with: orc see'); return null; }
         if (problems.length) { await wait(500); return null; }      // what is wrong seldom comes alone
-        const look = await page.evaluate(() => { const c = document.querySelector('canvas'); return !document.querySelector('#loading') && (c.width > 300 || c.height > 150); }) ? await desk.colours(await desk.bare()) : { colours: 1 };
+        const drawn = await page.evaluate(() => { const c = document.querySelector('canvas'); return !!c && !document.querySelector('#loading') && (c.width > 300 || c.height > 150); }).catch(goes);
+        const look = drawn === true ? await desk.colours(await desk.bare()) : { colours: 1 };
         if (look.colours > 1) break;
         await wait(200);
       }

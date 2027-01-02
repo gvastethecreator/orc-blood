@@ -229,7 +229,9 @@ fn lit(s: Surface, even: vec4f, view: vec3f, place: vec3f, shade: f32, flat_: ve
   given = mix(given, vec3f(dot(given, vec3f(0.33))), 0.42);
   given /= 1.0 + max(given.r, max(given.g, given.b)) / 0.34;
   glint /= 1.0 + max(glint.r, max(glint.g, glint.b)) / 2.5;
-  let lamps = s.albedo * (1.0 - s.metallic) * given * mix(1.0, s.occlusion, 0.7) + glint;
+  // no wall stands in the way of a lamp that doesn't cast. Seen nearly from its edge even rough stone shines, so without the last factor
+  // a dark hollow beside something that glows has white lines in it. What mirrors the sky goes dark there in the same way
+  let lamps = s.albedo * (1.0 - s.metallic) * given * mix(1.0, s.occlusion, 0.7) + glint * s.occlusion;
   // end: lamps
   return direct_light(s, view, sun.to_sun.xyz, sun.sun_light.rgb * shade) + from_everywhere(s, view, place, shade, given) + lamps;
 }

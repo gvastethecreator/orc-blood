@@ -316,6 +316,10 @@ export function validateInspect(v) {
   checkList('actors', 2048, (a, i) => {
     if (typeof a.file !== 'string' || !isVec3(a.at) || !isBounds(a.bounds) || !isNonNegInt(a.triangles)) bad(`actors[${i}] needs file, finite at, bounds, and triangles`);
   });
+  // since limbs can come off a figure
+  if (v.limbs !== undefined) checkList('limbs', 2048, (a, i) => {
+    if (typeof a.file !== 'string' || typeof a.joint !== 'string' || !isVec3(a.at) || !isBounds(a.bounds)) bad(`limbs[${i}] needs file, joint, finite at, and bounds`);
+  });
   checkList('lamps', 1024, (l, i) => {
     if (typeof l.source !== 'string' || !isVec3(l.at) || !(typeof l.reach === 'number' && Number.isFinite(l.reach)) || !isVec3(l.color)) bad(`lamps[${i}] needs source, finite at, reach, and color`);
     if (typeof l.selected !== 'boolean' || typeof l.rejected !== 'boolean' || typeof l.casts !== 'boolean' || typeof l.priority !== 'boolean') bad(`lamps[${i}] needs boolean selected, rejected, casts, and priority`);
