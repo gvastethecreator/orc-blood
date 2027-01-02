@@ -70,14 +70,49 @@ pub fn bits_of(format: u32, stuff: Brittle, grain: Vec3, lo: Vec3, hi: Vec3, bit
     b
 }
 
-/// The corners of one shard of a pane, `thick` apart on its two faces, from the pane's own origin. Empty when the file has none.
+/// How far corner `c` of an outline lies to the left of the line from `a` to `b`. Two numbers for each corner.
+priv fn left_of(rim: [f32], a: u64, b: u64, c: u64) -> f32 {
+    let (x, y) = (rim[b * 2] - rim[a * 2], rim[b * 2 + 1] - rim[a * 2 + 1])
+    (x * (rim[c * 2 + 1] - rim[a * 2 + 1]) - y * (rim[c * 2] - rim[a * 2])) / (x * x + y * y).sqrt().max(1.0e-6)
+}
+/// On which corners of its outline a shard can lie: the outermost, without those that stand out by less than a millimetre. One that bends nowhere inwards keeps all.
+/// The heap looks at 40 corners at most, both faces together, and a bent outline may have more: so of more than 20 those go first that stand out least.
+priv fn lies_on(rim: [f32]) -> Vec<u64> {
+    let many = rim.len() / 2
+    let inwards = false
+    for i in 0..many { if left_of(rim, (i + many - 1) % many, (i + 1) % many, i) > 1.0e-4 { inwards = true } }
+    if many < 4 || !inwards { return [i for i in 0..many] }
+    let first: u64 = 0
+    for i in 1..many { if rim[i * 2] < rim[first * 2] { first = i } }
+    let out: Vec<u64> = []
+    let at = first
+    while out.len() < many {
+        out.push(at)
+        let next = (at + 1) % many
+        for i in 0..many { if i != at && left_of(rim, at, next, i) < 0.0 { next = i } }
+        if next == first { break }
+        at = next
+    }
+    while out.len() > 3 {
+        let least = if out.len() > 20 { 1.0e9f32 } else { 0.001 }
+        let which = out.len()
+        for i in 0..out.len() {
+            let off = -left_of(rim, out[(i + out.len() - 1) % out.len()], out[(i + 1) % out.len()], out[i])
+            if off < least { least = off ; which = i }
+        }
+        if which == out.len() { break }
+        let _ = out.remove(which) catch { _ => break }
+    }
+    out
+}
+/// The corners on which one shard of a pane lies, `thick` apart on its two faces, from the pane's own origin. Empty when the file has none.
 fn Bits.rim(b: Bits, set: u32, k: u32, thick: f32) -> Vec<Vec3> {
     let out: Vec<Vec3> = []
     if b.rim_at.is_empty() { return out }
     let n = b.rim_at[(b.sets[set - set % 4].bits.0 / 4 + k).to_u64()].to_u64()
     let (size, mid) = (b.hi.minus(b.lo), b.lo.plus(b.hi).times(0.5))
     let (right, up) = (if set % 2 == 1 { -1.0f32 } else { 1.0 }, if set % 4 > 1 { -1.0f32 } else { 1.0 })
-    for i in 0..b.rims[n].to_u64() {
+    for i in lies_on(b.rims[n + 1..n + 1 + 2 * b.rims[n].to_u64()]) {
         let (x, y) = (b.rims[n + 1 + i * 2] * right, b.rims[n + 2 + i * 2] * up)
         for z in [-0.5 * thick, 0.5 * thick] { out.push(mid.plus(if size.x <= size.y && size.x <= size.z { vec3(z, y, x) } else if size.y <= size.z { vec3(x, z, y) } else { vec3(x, y, z) })) }
     }
@@ -847,10 +882,10 @@ fn Wreck.let_go(mut w: Wreck, thing: u32, at: Vec3, way: Vec3, joules: f32) -> f
             let same: u64 = 0
             for p in w.heap.parts { if p.on && p.body == body { same += 1 } }
             if same == list.len() {
-                // what is left of a pot when its chips went off first: it is struck as well, whichever of them comes first in the list
+                // what is left when its chips went off first: it is struck as well, whichever of them comes first in the list
                 let shared: u32 = 0
                 for b in on { if b == on[k] { shared += 1 } }
-                if shared > 1 && w.cut(thing).stuff == .Clay { fell.push(true) ; borne.push(stood[k]) ; let m = w.heap.bodies[body].mass ; all += m ; fresh.push((body, m, w.heap.bodies[body].at, list[0])) }
+                if shared > 1 { fell.push(true) ; borne.push(stood[k]) ; let m = w.heap.bodies[body].mass ; all += m ; fresh.push((body, m, w.heap.bodies[body].at, list[0])) }
                 continue
             }
         }
@@ -1030,6 +1065,38 @@ pub fn Wreck.piece(w: Wreck, thing: u32, piece: u32, between: f32) -> Option<(Ve
     if piece >= w.pieces(thing) || w.things[thing].shards[piece].gone { return .None }
     let first = w.cut(thing).sets[w.things[thing].set ?? 0].bits.0
     .Some(w.cut(thing).bits[first + piece].shown(w.heap, w.things[thing].shards[piece].part, between))
+}
+/// One box until the first crack, then one for each piece that still stands. None for an unknown thing.
+pub fn Wreck.solids(w: Wreck, thing: u32) -> Vec<Solid> {
+    let out: Vec<Solid> = []
+    if thing.to_u64() < w.things.len() { w.boxes_of(thing, false, mut out) }
+    out
+}
+/// What fell and lies still, of all things in order. Nothing in flight, and no blocks of the game's own.
+pub fn Wreck.lying(w: Wreck) -> Vec<Solid> {
+    let out: Vec<Solid> = []
+    for t in 0..w.things.len().to_u32() { w.boxes_of(t, true, mut out) }
+    out
+}
+priv fn Wreck.boxes_of(w: Wreck, thing: u32, lying: bool, mut out: Vec<Solid>) {
+    let cut = w.things[thing].set.is_some()
+    let many = if cut { w.pieces(thing) } else { 1u32 }
+    for k in 0..many {
+        let p = w.heap.parts[if cut { w.things[thing].shards[k].part } else { w.things[thing].whole }]
+        if !p.on { continue }
+        if p.body == HEAP_WORLD {
+            // When the heap fills, what sleeps can become fixed too. A shard that slipped still hangs in its frame.
+            let stands = w.at_home(thing, k, p.mid) || cut && w.slipping(thing, k)
+            if stands == lying { continue }
+        } else if !lying || !w.heap.bodies[p.body].asleep { continue }
+        out.push(Solid { form: .Block { half: p.half }, middle: p.mid, turn: p.way })
+    }
+}
+priv fn Wreck.at_home(w: Wreck, thing: u32, k: u32, mid: Vec3) -> bool {
+    if w.things[thing].fell { return false }
+    let .Some(set) = w.things[thing].set else { return true }
+    let b = w.cut(thing).bits[w.cut(thing).sets[set].bits.0 + k]
+    mid.minus(w.things[thing].at.plus(w.things[thing].turn.apply(b.mid))).length() < 0.0001
 }
 // ---- saves
 priv const WRECK_SIGNS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"

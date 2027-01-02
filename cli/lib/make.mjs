@@ -11,7 +11,7 @@ import { filesIn, findGame, fromBlood } from './project.mjs';
 import { options, stopped, tell } from './say.mjs';
 import { dotsOf } from './png.mjs';
 import { planted } from './tree.mjs';
-import { BLOOD, clangHints, installs, runBlood, systemClang } from './tools.mjs';
+import { BLOOD, clangHints, installs, judgeClang, runBlood } from './tools.mjs';
 import { REPO } from './version.mjs';
 
 const CARVE = path.join(REPO, 'carve'), MOST = 15 * 60;      // seconds that a shape's program may take: the largest pictures on a slow computer take some minutes
@@ -155,7 +155,8 @@ export async function make(argv) {
   const whole = (k, from, to, other) => { const n = named[k] === undefined ? other : Number(named[k]); if (!Number.isInteger(n) || n < from || n > to) throw stopped(`--${k} is a whole number from ${from} to ${to}`, `For example: --${k} ${other}`); return n; };
   const words = fs.readFileSync(path.join(game, 'models', `${name}.blood`), 'utf8'), drawn = isDrawn(name, words);
   const many = whole('triangles', 100, 200000, drawn ? 20000 : 9000), size = whole('size', 256, 2048, named.draft ? 512 : 1024), triangles = named.draft ? Math.max(100, Math.round(many / 3)) : many;
-  if (systemClang() < 16) throw stopped('making a model needs clang 16 or newer, and this computer has none', `Install it: ${installs('clang')}`, 'clang');
+  const clang = judgeClang();
+  if (!clang.ok) throw stopped(`making a model needs ${clang.need}, and ${clang.found ? `this computer has ${clang.found}` : 'this computer has none'}`, `Install it: ${installs('clang')}`, 'clang');
 
   // refused before anything is built: what orc would have to follow, or write over
   const tree = isTree(name, words);

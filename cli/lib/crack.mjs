@@ -456,8 +456,11 @@ function fissureOf(net, place) {
   for (const way of [u, v, u, v]) { let best = n, least = spreadBy(n); for (let i = -40; i <= 40; i++) { const m = unit(n.map((x, k) => x + way[k] * i * 0.01)), h = spreadBy(m); if (h < least) { least = h; best = m; } } n = best; }
   const a = unit(cross(n, u)), e = cross(a, n), long = Math.max(...[a, e].map((way) => { const l = gaps.map((g) => dot(g.at, way)); return highest(l) - lowest(l); }));
   if (long < net.size * 0.35 || Math.sqrt(spreadBy(n)) > net.size * 0.05) return null;
-  const marks = gaps.map((g) => ({ x: dot(g.at, a), y: dot(g.at, e), off: dot(sub(g.at, mid), n), area: g.area / sum })), round = 2 * (net.size * 0.03) ** 2;
-  const off = (o) => { const x = dot(o, a), y = dot(o, e); let all = 0.0005, s = 0; for (const m of marks) { const w = m.area * Math.exp(-((x - m.x) ** 2 + (y - m.y) ** 2) / round); all += w; s += w * m.off; } return s / all; };
+  const marks = gaps.map((g) => ({ x: dot(g.at, a), y: dot(g.at, e), off: dot(sub(g.at, mid), n), area: g.area / sum })), round = 2 * (net.size * 0.03) ** 2, near = 2 * (net.size * 0.007) ** 2;
+  const broad = (x, y) => { let all = 0.0005, s = 0; for (const m of marks) { const w = m.area * Math.exp(-((x - m.x) ** 2 + (y - m.y) ** 2) / round); all += w; s += w * m.off; } return s / all; };
+  // Broadly it goes on into the stone. Where the crack itself is, closely: it is narrow, and a cut that left it and came back would leave a tooth each time
+  for (const m of marks) m.more = m.off - broad(m.x, m.y);
+  const off = (o) => { const x = dot(o, a), y = dot(o, e); let all = 0, s = 0, most = 0; for (const m of marks) { const h = ((x - m.x) ** 2 + (y - m.y) ** 2) / near; if (h > 12) continue; const w = Math.exp(-h); most = Math.max(most, w); all += w * m.area; s += w * m.area * m.more; } return broad(x, y) + (all > 0 ? s / all * most : 0); };
   return { n, d: dot(mid, n), off };
 }
 /** All pieces of a solid: [{ at, tris }], each closed, `cut` of a triangle saying through which other piece's side it was made. */
@@ -677,9 +680,9 @@ function rough(c, as, size, wide) {
       if (far < least) return;
       const v = tris[inside], [x, y, z] = v.map(flat), whole = side2(x, y, z), share = [side2(y, z, p) / whole, side2(z, x, p) / whole, side2(x, y, p) / whole], sum3 = (f) => [0, 1, 2].map((k) => share.reduce((s, e, n) => s + e * f(v[n])[k], 0));
       const q = sum3(qAt), real = c.back(q), off = sum3((n) => offOf(n)), place = real.map((e, k) => e + off[k]), deep = Math.min(1, far / wide / 1.6);
-      // stone: ledges and hollows, each step smaller than the one before; split wood: fibres that stand up; torn wood: single ones that reach out
+      // stone: a wide bulge, broad ledges that are calm in themselves, and only here and there a patch of small ones; split wood: fibres that stand up; torn wood: single ones that reach out
       const a = place.map((e, k) => (k === c.axis ? e / 10 : e));
-      const high = wood ? (split ? 0.0030 * wavy(a.map((e) => e / 0.011), 5) : 0.35 * 0.03 * Math.max(0, wavy(a.map((e) => e / 0.012), 6))) : size * (0.038 * ledges(place.map((e) => e / size / 0.15), 1) + 0.010 * ledges(place.map((e) => e / size / 0.055), 2));
+      const high = wood ? (split ? 0.0030 * wavy(a.map((e) => e / 0.011), 5) : 0.35 * 0.03 * Math.max(0, wavy(a.map((e) => e / 0.012), 6))) : size * (0.030 * wavy(place.map((e) => e / size / 0.42), 4) + 0.052 * ledges(place.map((e) => e / size / 0.19), 1) + (0.004 + 0.014 * Math.min(1, Math.max(0, wavy(place.map((e) => e / size / 0.3), 3) * 2.2 - 0.5))) * ledges(place.map((e) => e / size / 0.06), 2));
       const n = at.length, m = wood ? sum3(here) : metres(q);
       // never further from the flat face than a part of what it is from the rim: so it stays within the thing, whose skin begins there
       // Torn wood goes on behind its rim as it was torn there, or there would be a step at each tooth
@@ -841,34 +844,86 @@ function again(poly, most, r) {
   for (let k = 0; k < 30; k++) { const d = (lo + hi) / 2, part = clip2(poly, n, d); if (part.length > 2 && area2(part) > whole * share) hi = d; else lo = d; }
   return [clip2(poly, n, lo), clip2(poly, [-n[0], -n[1]], -lo)].flatMap((p) => again(p, most, r));
 }
+/** How far `c` lies to the left of the way from `a` to `b`, times how long that is. */
+const leftOf = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+/** An outline that may bend inwards, as triangles: the best shaped ear first. So no triangle lies outside it, and none is turned over. */
+function earsOf(rim) {
+  const left = [...rim], out = [];
+  while (left.length > 3) {
+    let best = 0, most = 0;
+    for (let i = 0; i < left.length; i++) {
+      const [a, b, c] = [left.at(i - 1), left[i], left[(i + 1) % left.length]], big = leftOf(a, b, c);
+      if (big <= 0 || left.some((q) => q !== a && q !== b && q !== c && leftOf(a, b, q) >= 0 && leftOf(b, c, q) >= 0 && leftOf(c, a, q) >= 0)) continue;
+      const good = big / Math.max(...[[a, b], [b, c], [c, a]].map(([x, y]) => (x[0] - y[0]) ** 2 + (x[1] - y[1]) ** 2));
+      if (good > most) { most = good; best = i; }
+    }
+    // none at all: what is left lies on one line, as along the frame. Its corners stay in, or the sides would find nothing to close with
+    out.push([left.at(best - 1), left[best], left[(best + 1) % left.length]]);
+    left.splice(best, 1);
+  }
+  return [...out, left];
+}
+/** Whether two sides of an outline cross, or it runs the wrong way round. Sides on one line, as along the frame, don't. */
+function crossesItself(rim) {
+  const n = rim.length, apart = (x, y) => Math.min(Math.abs(x), Math.abs(y)) > 1e-12 && x * y < 0;
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue;
+    const [a, b, c, d] = [rim[i], rim[i + 1], rim[j], rim[(j + 1) % n]];
+    if (apart(leftOf(a, b, c), leftOf(a, b, d)) && apart(leftOf(c, d, a), leftOf(c, d, b))) return true;
+  }
+  return area2(rim) <= 0;
+}
 function panePieces(net, { seed }) {
   const spread = sub(net.hi, net.lo), thin = spread.indexOf(Math.min(...spread)), [ax, ay] = [[2, 1], [0, 2], [0, 1]][thin], wide = spread[ax], high = spread[ay], thick = spread[thin], mid = [0, 1, 2].map((k) => (net.lo[k] + net.hi[k]) / 2);
   const whole = volumeOf(net.at, net.tris);
   if (whole < wide * high * thick * 0.97) throw no('it is flat, but no whole rectangle', 'A pane is a rectangle of one thickness. For any other glass thing take --as clay with a glass material.');
-  const r = dice(seed * 7919 + 29), sets = [], pieces = [], joints = [], spot = (p, z) => { const o = [...mid]; o[ax] += p[0]; o[ay] += p[1]; o[thin] += z; return o; };
+  const small = Math.min(wide, high), r = dice(seed * 7919 + 29), sets = [], pieces = [], joints = [], spot = (p, z) => { const o = [...mid]; o[ax] += p[0]; o[ay] += p[1]; o[thin] += z; return o; };
   // spread so that no place of a pane of 1 by 1.2 m, its edges and corners too, is further from one than 16 cm: about the best that six can do. So no chance in
   // them; the rays have enough of it. Mirrored both ways here, so that the game knows nothing of mirrors
   const centres = [[0.366, 0.056], [0.112, 0.283], [0.138, 0.443], [0.097, 0.089], [0.394, 0.401], [0.376, 0.211]].map(([x, y]) => [x * wide, y * high]);
   for (const c of centres) {
+    const pattern = sets.length;
     // with chance of its own, so that the rays are the same with it and without
-    const second = dice(seed * 6151 + sets.length * 97 + 5);
-    const parts = patternOf(wide, high, c, r, LIMITS.pieces).flatMap(({ poly }, shard) => again(poly, Math.min(wide, high) ** 2 * SECOND, second).map((poly) => ({ poly, shard }))), own = parts.map((p) => p.poly), touching = [];
-    // joined where an edge of one lies along an edge of the other
-    for (let a = 0; a < own.length; a++) for (let b = a + 1; b < own.length; b++) for (let i = 0; i < own[a].length; i++) for (let j = 0; j < own[b].length; j++) {
-      const [p, q] = [own[a][i], own[a][(i + 1) % own[a].length]], [s, t] = [own[b][j], own[b][(j + 1) % own[b].length]], l = Math.hypot(q[0] - p[0], q[1] - p[1]), e = [(q[0] - p[0]) / l, (q[1] - p[1]) / l], away = (x) => Math.abs((x[0] - p[0]) * e[1] - (x[1] - p[1]) * e[0]), along = (x) => (x[0] - p[0]) * e[0] + (x[1] - p[1]) * e[1];
-      if (away(s) > 1e-5 || away(t) > 1e-5) continue;
-      const [lo, hi] = [Math.max(0, Math.min(along(s), along(t))), Math.min(l, Math.max(along(s), along(t)))];
-      if (hi - lo > 1e-4) touching.push({ a, b, ends: [lo, hi].map((x) => [p[0] + e[0] * x, p[1] + e[1] * x]), out: [e[1], -e[0]], long: hi - lo, later: parts[a].shard === parts[b].shard });
+    const second = dice(seed * 6151 + pattern * 97 + 5);
+    const most = small ** 2 * SECOND;
+    let parts = patternOf(wide, high, c, r, LIMITS.pieces).flatMap(({ poly }, shard) => again(poly, most, second).map((poly) => ({ poly, shard }))), own, touching, around, strong = 1;
+    // No crack in a pane runs by a ruler. All of them are shifted by one gentle wave, which is nothing at the frame, and between the same places from both sides: so shards still fit.
+    // Where it would bend a narrow shard across itself, the whole pattern gets half the wave
+    const wander = (p) => { const k = Math.min(1, Math.max(0, Math.min(wide / 2 - Math.abs(p[0]), high / 2 - Math.abs(p[1])) / small * 20)) * small * strong; return [0, 1].map((e) => p[e] + k * (0.027 * wavy([p[0] / small / 0.3, p[1] / small / 0.3, pattern], 31 + e) + 0.003 * wavy([p[0] / small / 0.075, p[1] / small / 0.075, pattern], 33 + e))); };
+    const bent = (a, b) => { const many = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / small / 0.11); return Array.from({ length: many + 1 }, (_, k) => wander(mixed(a, b, k / many))); };
+    for (;;) {
+      own = parts.map((p) => p.poly);
+      touching = [];
+      // joined where an edge of one lies along an edge of the other
+      for (let a = 0; a < own.length; a++) for (let b = a + 1; b < own.length; b++) for (let i = 0; i < own[a].length; i++) for (let j = 0; j < own[b].length; j++) {
+        const [p, q] = [own[a][i], own[a][(i + 1) % own[a].length]], [s, t] = [own[b][j], own[b][(j + 1) % own[b].length]], l = Math.hypot(q[0] - p[0], q[1] - p[1]), e = [(q[0] - p[0]) / l, (q[1] - p[1]) / l], away = (x) => Math.abs((x[0] - p[0]) * e[1] - (x[1] - p[1]) * e[0]), along = (x) => (x[0] - p[0]) * e[0] + (x[1] - p[1]) * e[1];
+        if (away(s) > 1e-5 || away(t) > 1e-5) continue;
+        const [lo, hi] = [Math.max(0, Math.min(along(s), along(t))), Math.min(l, Math.max(along(s), along(t)))];
+        if (hi - lo > 1e-4) touching.push({ a, b, ends: [lo, hi].map((x) => [p[0] + e[0] * x, p[1] + e[1] * x]), out: [e[1], -e[0]], long: hi - lo, later: parts[a].shard === parts[b].shard });
+      }
+      // where others begin and end along its sides it has a corner, too
+      around = own.map((o, i) => o.flatMap((p, k) => {
+        const q = o[(k + 1) % o.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]), e = [(q[0] - p[0]) / l, (q[1] - p[1]) / l], on = touching.filter((t) => t.a === i || t.b === i).flatMap((t) => t.ends).filter((x) => Math.abs((x[0] - p[0]) * e[1] - (x[1] - p[1]) * e[0]) < 2e-5).map((x) => (x[0] - p[0]) * e[0] + (x[1] - p[1]) * e[1]).filter((x) => x > 1e-4 && x < l - 1e-4).sort((x, y) => x - y).filter((x, n, all) => !n || x - all[n - 1] > 1e-4);
+        const stops = [p, ...on.map((x) => [p[0] + e[0] * x, p[1] + e[1] * x]), q];
+        return stops.slice(1).flatMap((to, n) => bent(stops[n], to).slice(0, -1));
+      }));
+      if (strong > 0 && around.some(crossesItself)) { strong = strong > 0.1 ? strong / 2 : 0; continue; }
+      // a bend can add a fifth to a shard. What is too great with it goes in two, and all others stay as they are
+      const great = around.map((rim) => area2(rim) > most);
+      if (!great.includes(true)) break;
+      parts = parts.flatMap((p, i) => (great[i] ? again(p.poly, area2(p.poly) * 0.99, second).map((poly) => ({ ...p, poly })) : [p]));
     }
+    const paths = touching.map(({ ends }) => bent(...ends));
     const base = [pieces.length, joints.length];
     for (const m of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
       const from = pieces.length, first = joints.length, turned = ([x, y]) => [x * m[0], y * m[1]], like = m[0] > 0 && m[1] > 0 ? null : m;
       own.forEach((o, i) => {
         const poly = o.map(turned);
-        if (m[0] * m[1] < 0) poly.reverse();
-        pieces.push({ poly, like: like && { of: base[0] + i, mirror: like }, volume: area2(poly) * thick, held: poly.some((p, k) => { const q = poly[(k + 1) % poly.length], on = (x, half) => Math.abs(Math.abs(p[x]) - half) < 1e-6 && Math.abs(p[x] - q[x]) < 1e-6; return on(0, wide / 2) || on(1, high / 2); }) });
+        const rim = around[i].map(turned);
+        if (m[0] * m[1] < 0) { poly.reverse(); rim.reverse(); }
+        pieces.push({ poly, rim, like: like && { of: base[0] + i, mirror: like }, volume: area2(rim) * thick, held: poly.some((p, k) => { const q = poly[(k + 1) % poly.length], on = (x, half) => Math.abs(Math.abs(p[x]) - half) < 1e-6 && Math.abs(p[x] - q[x]) < 1e-6; return on(0, wide / 2) || on(1, high / 2); }) });
       });
-      touching.forEach(({ a, b, ends, out, long, later }, i) => { const e = ends.map(turned), o = turned(out), normal = [0, 0, 0]; normal[ax] = o[0]; normal[ay] = o[1]; joints.push({ a: from + a, b: from + b, at: spot(mixed(e[0], e[1], 0.5), 0), normal, area: long * thick, later, ends: e, like: like && { of: base[1] + i, mirror: like } }); });
+      touching.forEach(({ a, b, ends, out, long, later }, i) => { const e = ends.map(turned), o = turned(out), normal = [0, 0, 0]; normal[ax] = o[0]; normal[ay] = o[1]; joints.push({ a: from + a, b: from + b, at: spot(mixed(e[0], e[1], 0.5), 0), normal, area: long * thick, later, path: paths[i].map(turned), from: turned(c), like: like && { of: base[1] + i, mirror: like } }); });
       sets.push({ at: spot(turned(c), 0), pieces: [from, pieces.length], joints: [first, joints.length] });
     }
   }
@@ -880,24 +935,30 @@ function panePieces(net, { seed }) {
     // where a mirrored piece of the file goes: about the pane's middle
     placed: (l) => { const scale = [1, 1, 1], translation = [0, 0, 0]; for (const [k, axis] of [ax, ay].entries()) if (l.mirror[k] < 0) { scale[axis] = -1; translation[axis] = 2 * mid[axis]; } return { of: l.of, scale, translation }; },
     pieces: pieces.map((p) => {
-      const tris = [], n = p.poly.length;
-      for (let i = 1; i + 1 < n; i++) tris.push(...face([[spot(p.poly[0], thick / 2), spot(p.poly[i], thick / 2), spot(p.poly[i + 1], thick / 2)]], axis(1), m), ...face([[spot(p.poly[0], -thick / 2), spot(p.poly[i + 1], -thick / 2), spot(p.poly[i], -thick / 2)]], axis(-1), m));
-      for (let i = 0; i < n; i++) { const a = p.poly[i], b = p.poly[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]), out = [0, 0, 0]; out[ax] = (b[1] - a[1]) / l; out[ay] = (a[0] - b[0]) / l;
+      const tris = [], n = p.rim.length;
+      for (const [a, b, c] of earsOf(p.rim)) tris.push(...face([[spot(a, thick / 2), spot(b, thick / 2), spot(c, thick / 2)]], axis(1), m), ...face([[spot(a, -thick / 2), spot(c, -thick / 2), spot(b, -thick / 2)]], axis(-1), m));
+      const outs = p.rim.map((a, i) => { const b = p.rim[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]), out = [0, 0, 0]; out[ax] = (b[1] - a[1]) / l; out[ay] = (a[0] - b[0]) / l; return out; });
+      // along a bend two sides share their light, and the corner with it; at a real corner each has its own
+      const shared = (i, k) => { const [x, y] = [outs[i], outs[(k + n) % n]]; return dot(x, y) > 0.9 ? unit([0, 1, 2].map((e) => x[e] + y[e])) : x; };
+      for (let i = 0; i < n; i++) { const a = p.rim[i], b = p.rim[(i + 1) % n], out = outs[i], [na, nb] = [shared(i, i - 1), shared(i, i + 1)];
         // Of the same glass as the pane, not of a stuff of its own: that would be solid, and its shadow on itself and on the bright line beside it, all of them thinner than a
         // pixel, made dashes along the edge of a flying shard that changed all the time. So a shard is one part, too
-        tris.push(...face([[spot(a, -thick / 2), spot(b, -thick / 2), spot(b, thick / 2)], [spot(a, -thick / 2), spot(b, thick / 2), spot(a, thick / 2)]], out, m));
+        const near = (q) => Math.hypot(q[ax] - spot(a, 0)[ax], q[ay] - spot(a, 0)[ay]) < Math.hypot(q[ax] - spot(b, 0)[ax], q[ay] - spot(b, 0)[ay]);
+        tris.push(...face([[spot(a, -thick / 2), spot(b, -thick / 2), spot(b, thick / 2)], [spot(a, -thick / 2), spot(b, thick / 2), spot(a, thick / 2)]], out, m).map((t) => ({ ...t, n: t.places.map((q) => (near(q) ? na : nb)) })));
       }
       return { ...p, tris };
     }),
-    // a broken edge catches the light in a broad place here and a narrow one there: so each side of a line has its own width at each end, and a long one a bend between
-    lines: joints.map(({ ends: [a, b] }) => {
-      const l = Math.hypot(b[0] - a[0], b[1] - a[1]), o = [(b[1] - a[1]) / l, (a[0] - b[0]) / l], steps = l > 0.09 ? 2 : 1;
-      const half = (p, s) => { const x = Math.sin(p[0] * 917.3 + p[1] * 473.1 + s * 57.7) * 43758.5; return wideLine / 2 * (0.25 + 1.6 * (x - Math.floor(x)) ** 1.5); };
-      const at = Array.from({ length: steps + 1 }, (_, k) => mixed(a, b, k === 0 ? 0 : k === steps ? 1 : 0.5 + 0.3 * Math.sin(a[0] * 311 + b[1] * 173)));
+    // a broken edge catches the light in a broad place here and a narrow one there: so each side of a line has its own width at each of its bends. Near the blow a crack is
+    // broader; far from it never finer than this, or it would be less than a pixel wide and break up into dashes
+    lines: joints.map(({ path: at, from: hit }) => {
+      const sides = at.slice(1).map((b, k) => { const a = at[k], l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[1] - a[1]) / l, (a[0] - b[0]) / l]; });
+      // at a bend, halfway between the two
+      const outs = at.map((_, k) => { const [x, y] = [sides[Math.max(0, k - 1)], sides[Math.min(sides.length - 1, k)]], o = [x[0] + y[0], x[1] + y[1]], l = Math.hypot(...o) || 1; return [o[0] / l, o[1] / l]; });
+      const half = (p, s) => { const x = Math.sin(p[0] * 917.3 + p[1] * 473.1 + s * 57.7) * 43758.5, far = Math.hypot(p[0] - hit[0], p[1] - hit[1]) / Math.min(wide, high); return wideLine / 2 * (0.25 + 1.6 * (x - Math.floor(x)) ** 1.5) * (1 + 0.6 * Math.exp(-far / 0.25)); };
       return [1, -1].flatMap((z) => [1, -1].flatMap((s) => at.slice(1).flatMap((to, k) => {
-        const from = at[k], h = z * (thick / 2 + 0.0004), e = (p, w) => spot([p[0] + o[0] * s * w, p[1] + o[1] * s * w], h), q = [e(from, half(from, s)), e(to, half(to, s)), e(to, 0), e(from, 0)];
-        const bevel = axis(z).map((x) => x * 0.8); bevel[ax] = o[0] * s * 0.6; bevel[ay] = o[1] * s * 0.6;
-        return [[q[0], q[1], q[2]], [q[0], q[2], q[3]]].map((v) => { const n = cross(sub(v[1], v[0]), sub(v[2], v[0])); return { places: n[thin] * z > 0 ? v : [v[0], v[2], v[1]], n: bevel }; });
+        const from = at[k], h = z * (thick / 2 + 0.0004), e = (p, o, w) => spot([p[0] + o[0] * s * w, p[1] + o[1] * s * w], h), q = [e(from, outs[k], half(from, s)), e(to, outs[k + 1], half(to, s)), e(to, outs[k + 1], 0), e(from, outs[k], 0)];
+        const bevel = (o) => { const v = axis(z).map((x) => x * 0.8); v[ax] = o[0] * s * 0.6; v[ay] = o[1] * s * 0.6; return v; }, ns = [bevel(outs[k]), bevel(outs[k + 1]), axis(z), axis(z)];
+        return [[0, 1, 2], [0, 2, 3]].map((c) => { const v = c.map((i) => q[i]), n = cross(sub(v[1], v[0]), sub(v[2], v[0])), way = n[thin] * z > 0 ? c : [c[0], c[2], c[1]]; return { places: way.map((i) => q[i]), ns: way.map((i) => ns[i]) }; });
       })));
     }),
   };
@@ -940,7 +1001,7 @@ function written(glb, whole, bits, lines, kind, same = { bits: [], lines: [] }) 
       return { attributes, indices: accessors.length - 1, material };
     }) };
   };
-  const named = [['whole', whole], ...bits.map((t, i) => [`bit.${i}`, t]), ...lines.map((t, i) => [`crack.${i}`, t.map((x) => ({ places: x.places, n: [x.n, x.n, x.n], uv: [[0, 0], [0, 0], [0, 0]], m: x.m ?? -3 }))])].filter(([, t]) => t.length), meshAt = new Map(), meshes = [];
+  const named = [['whole', whole], ...bits.map((t, i) => [`bit.${i}`, t]), ...lines.map((t, i) => [`crack.${i}`, t.map((x) => ({ places: x.places, n: x.ns ?? [x.n, x.n, x.n], uv: [[0, 0], [0, 0], [0, 0]], m: x.m ?? -3 }))])].filter(([, t]) => t.length), meshAt = new Map(), meshes = [];
   // three of four patterns of a pane are mirrored ones: a node of their own, and the same triangles
   const likeOf = (name) => { const [word, n] = name.split('.'); return word === 'bit' ? same.bits[n] : word === 'crack' ? same.lines[n] : null; };
   const nodes = named.map(([name, t]) => { const l = likeOf(name), of = l && meshAt.get(`${name.split('.')[0]}.${l.of}`); if (of !== undefined && of !== null) return { name, mesh: of, scale: l.scale, ...(l.translation.some((x) => x) && { translation: l.translation }) }; meshAt.set(name, meshes.length); meshes.push(meshOf(t)); return { name, mesh: meshes.length - 1 }; });
@@ -1002,7 +1063,7 @@ export function cracked(bytes, { as, pieces, grain = 'y', seed = 1, close = fals
     ({ joints, sets, lines } = p);
     const placed = (l) => (l ? p.placed(l) : null);
     same = { bits: p.pieces.map((x) => placed(x.like)), lines: joints.map((x) => placed(x.like)) };
-    made = p.pieces.map((x) => ({ tris: x.tris, volume: x.volume, held: x.held, poly: x.poly, like: x.like }));
+    made = p.pieces.map((x) => ({ tris: x.tris, volume: x.volume, held: x.held, poly: x.rim ?? x.poly, like: x.like }));
   } else {
     const t = together(solidPieces(net, { as, pieces: many, grain, seed }), whole * 0.0015);
     for (const [i, p] of t.pieces.entries()) for (const c of p.parts) if (openEdges(c.tris).length) throw no(`piece ${i} isn't closed`, 'Take another --seed.');

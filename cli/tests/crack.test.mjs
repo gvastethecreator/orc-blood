@@ -584,6 +584,65 @@ test('7. Single-sided glass sheet: refused without thick; with thick:0.005 build
     assert.ok(heldCount > 0 && freeCount > 0, `Pane set at (${at.map((v) => v.toFixed(2))}) must have both held (${heldCount}) and free (${freeCount}) shards`);
   }
   assert.ok(qPP > 0 && qPM > 0 && qMP > 0 && qMM > 0, '24 mirrored pane centres must span all four quadrants');
+
+  // No crack runs by a ruler: the middle of its line leaves the straight way from end to end. And near the blow its line is wider than far from it
+  const { json, bin } = parseGlb(res.glb), set = res.bits.sets[0], centre = vec(set.at, 3), wide = { near: [], far: [] };
+  let long = 0, bent = 0;
+  for (let k = set.joints[0]; k < set.joints[1]; k++) {
+    const node = json.nodes.find((n) => n.name === `crack.${k}`), prim = json.meshes[node.mesh].primitives[0], at = readAccessor(json, bin, prim.attributes.POSITION), turned = readAccessor(json, bin, prim.attributes.NORMAL);
+    const spots = [], sides = [];
+    for (let i = 0; i < at.length / 3; i++) (Math.abs(turned[i * 3 + 2]) > 0.999 ? spots : sides).push([at[i * 3], at[i * 3 + 1]]);
+    let ends = [spots[0], spots[0]], most = 0;
+    for (const p of spots) for (const q of spots) { const l = Math.hypot(p[0] - q[0], p[1] - q[1]); if (l > most) { most = l; ends = [p, q]; } }
+    const off = Math.max(...spots.map((p) => Math.abs((p[0] - ends[0][0]) * (ends[1][1] - ends[0][1]) - (p[1] - ends[0][1]) * (ends[1][0] - ends[0][0])) / most));
+    if (most > 0.25) { long++; if (off > 0.003) bent++; }
+    const way = Math.hypot(...[0, 1].map((e) => spots.reduce((a, p) => a + p[e], 0) / spots.length - centre[e]));
+    (way < 0.2 ? wide.near : way > 0.5 ? wide.far : []).push(...sides.map((p) => Math.min(...spots.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1])))));
+  }
+  const mean = (l) => l.reduce((a, x) => a + x, 0) / l.length;
+  assert.ok(long > 3 && bent > long * 0.7, `only ${bent} of ${long} long cracks bend`);
+  assert.ok(wide.near.length > 0 && wide.far.length > 0 && mean(wide.near) > 1.2 * mean(wide.far), `cracks are ${(mean(wide.near) * 1000).toFixed(2)} mm wide near the blow and ${(mean(wide.far) * 1000).toFixed(2)} mm far from it`);
+});
+
+test('7b. Shards with bent outlines: no triangle is turned over, no outline crosses itself, and each weighs what its real area does', () => {
+  // the long panes are those in which one wave as strong as in a square one bent two narrow shards across themselves
+  for (const [wide, high, thick, seeds] of [[1, 1.2, 0.005, [1, 2]], [2.4, 1, 0.008, [1, 5, 9]], [0.3, 1.5, 0.004, [1, 6]]]) for (const seed of seeds) {
+    const res = cracked(buildGlb({ meshes: [makeBox('pane', 0, 0, 0, wide, high, thick)], nodes: [{ name: 'pane', mesh: 0 }] }), { as: 'glass', seed }), { json, bin } = parseGlb(res.glb), where = `${wide} x ${high} m, seed ${seed}`;
+    let sharp = 0;
+    res.bits.pieces.forEach((piece, i) => {
+      if (!piece.rim) return;
+      const rim = piece.rim, n = rim.length, turn = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]), real = rim.reduce((a, p, k) => a + p[0] * rim[(k + 1) % n][1] - p[1] * rim[(k + 1) % n][0], 0) / 2;
+      assert.ok(real > 0, `${where}: the outline of shard ${i} runs the wrong way round`);
+      for (let a = 0; a < n; a++) for (let b = a + 2; b < n; b++) {
+        if (a === 0 && b === n - 1) continue;
+        const [p, q, s, t] = [rim[a], rim[a + 1], rim[b], rim[(b + 1) % n]], [x, y, z, w] = [turn(p, q, s), turn(p, q, t), turn(s, t, p), turn(s, t, q)];
+        assert.ok(!(Math.min(...[x, y, z, w].map(Math.abs)) > 1e-10 && x * y < 0 && z * w < 0), `${where}: the outline of shard ${i} crosses itself`);
+      }
+      if (rim.some((p, k) => turn(rim.at(k - 1), p, rim[(k + 1) % n]) < -1e-5)) sharp++;
+      // its front: as large as its outline, and nowhere the wrong way. A triangle that is turned over counts as minus, so the sum alone would not tell
+      let front = 0, over = 0;
+      for (const prim of json.meshes[json.nodes.find((x) => x.name === `bit.${i}`).mesh].primitives) {
+        const at = readAccessor(json, bin, prim.attributes.POSITION), turned = readAccessor(json, bin, prim.attributes.NORMAL), list = readAccessor(json, bin, prim.indices);
+        for (let k = 0; k < list.length; k += 3) { const v = [0, 1, 2].map((e) => list[k + e]); if (!v.every((e) => turned[e * 3 + 2] > 0.99)) continue; const area = turn(...v.map((e) => [at[e * 3], at[e * 3 + 1]])) / 2; front += area; if (area < -1e-9) over++; }
+      }
+      assert.equal(over, 0, `${where}: ${over} triangles of shard ${i} are turned over`);
+      assert.ok(Math.abs(front - real) < real * 0.01 + 1e-7, `${where}: the front of shard ${i} has ${front} m2, its outline ${real}`);
+      assert.ok(Math.abs(piece.kg / (real * thick * 2500) - 1) < 0.01, `${where}: shard ${i} weighs ${piece.kg} kg, and its glass ${real * thick * 2500}`);
+    });
+    assert.ok(sharp > 20, `${where}: only ${sharp} shards bend inwards, so this asked nothing`);
+  }
+});
+
+test('7c. A crack in a pane is broader near the blow, and far from it as broad as ever: finer, it would break up into dashes', () => {
+  const { json, bin } = parseGlb(cracked(buildGlb({ meshes: [makeBox('pane', 0, 0, 0, 1, 1.2, 0.005)], nodes: [{ name: 'pane', mesh: 0 }] }), { as: 'glass', seed: 1 }).glb), of = json.materials.findIndex((m) => m.name === 'crack'), all = [];
+  for (const mesh of json.meshes) for (const part of mesh.primitives) if (part.material === of) {
+    const at = readAccessor(json, bin, part.attributes.POSITION), order = readAccessor(json, bin, part.indices), p = (i) => [at[3 * i], at[3 * i + 1], at[3 * i + 2]];
+    // the height of each triangle above its longest side: the breadth of one half of the line there
+    for (let i = 0; i < order.length; i += 3) { const [a, b, c] = [p(order[i]), p(order[i + 1]), p(order[i + 2])], d = (x, y) => Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]), sides = [d(a, b), d(b, c), d(c, a)], long = Math.max(...sides), half = sides.reduce((x, y) => x + y) / 2, area = Math.sqrt(Math.max(0, sides.reduce((x, y) => x * (half - y), half))); if (long > 0.02) all.push(2 * area / long); }
+  }
+  assert.ok(all.length > 500, `${all.length}`);
+  const least = [...all].sort((x, y) => x - y)[Math.floor(all.length * 0.02)];
+  assert.ok(least > 0.9 * 0.25 * 0.0042 / 2, `half a line is only ${(least * 1000).toFixed(2)} mm broad`);
 });
 
 test('8. Node with non-uniform scale and a mirrored negative-scale node: transforms baked, positive volumes', () => {
@@ -734,7 +793,8 @@ test('14. The corners that a piece lies on are real ones, and none of it is left
 });
 
 test('14b. A great sheet of a pane has cracks across it that open only where it lands, and no part of it is a big one', () => {
-  for (const seed of [1, 2, 3]) {
+  // 2 and 6 are the heaviest when only the straight outline is measured and not the bent one
+  for (const seed of [1, 2, 3, 6]) {
     const { bits } = cracked(buildGlb({ meshes: [makeBox('pane', 0, 0, 0, 1.0, 1.2, 0.005)], nodes: [{ name: 'pane', mesh: 0 }] }), { as: 'glass', seed }), later = bits.joints.filter((j) => j.later);
     assert.ok(Math.max(...bits.pieces.map((p) => p.kg)) < 1.0, 'a shard of a kilo lies there like a tabletop');
     assert.ok(later.length > 24 && later.length < bits.joints.length / 3, `${later.length} of ${bits.joints.length}`);
@@ -745,16 +805,23 @@ test('14b. A great sheet of a pane has cracks across it that open only where it 
   }
 });
 
-test('14c. A stone with an old crack in it splits along that crack, and one without is cut as before', () => {
-  // a block with a groove across its top, a third deep: two walls that face each other 2 cm apart, askew to its sides
-  const [w, h, d, deep, half] = [0.4, 0.4, 0.3, 0.14, 0.01], at = [], idx = [], out = [[-w, 0], [-half, 0], [half, 0], [w, 0], [w, h - deep], [w, h], [half, h], [half, h - deep], [-half, h - deep], [-half, h], [-w, h], [-w, h - deep]], steps = 12;
-  const lean = (x, z) => x + 0.15 * z;
-  const quad = (p) => { const n = at.length / 3; for (const [x, y, z] of p) at.push(lean(x, z), y, z); idx.push(n, n + 1, n + 2, n, n + 2, n + 3); };
+/** A block of stone with a groove across its top, a third deep: two walls that face each other. `way` says how far to the side everything lies at a place along the groove. */
+function grooved({ half, way, steps, levels }) {
+  const [w, h, d, deep] = [0.4, 0.4, 0.3, 0.14], at = [], idx = [], ys = Array.from({ length: levels + 1 }, (_, k) => h - deep + deep * k / levels), down = [...ys].reverse();
+  const out = [[-w, 0], [-half, 0], [half, 0], [w, 0], ...ys.map((y) => [w, y]), ...down.map((y) => [half, y]), ...ys.map((y) => [-half, y]), ...down.map((y) => [-w, y])];
+  const quad = (p) => { const n = at.length / 3; for (const [x, y, z] of p) at.push(x + way(z), y, z); idx.push(n, n + 1, n + 2, n, n + 2, n + 3); };
   for (let i = 0; i < out.length; i++) { const [a, b] = [out[i], out[(i + 1) % out.length]]; for (let k = 0; k < steps; k++) { const [z, y] = [-d + 2 * d * k / steps, -d + 2 * d * (k + 1) / steps]; quad([[a[0], a[1], z], [a[0], a[1], y], [b[0], b[1], y], [b[0], b[1], z]].reverse()); } }
-  const ends = [[[-w, 0], [-half, 0], [-half, h - deep], [-w, h - deep]], [[-w, h - deep], [-half, h - deep], [-half, h], [-w, h]], [[-half, 0], [half, 0], [half, h - deep], [-half, h - deep]], [[half, 0], [w, 0], [w, h - deep], [half, h - deep]], [[half, h - deep], [w, h - deep], [w, h], [half, h]]];
+  const ends = [[-w, -half], [-half, half], [half, w]].map(([a, b]) => [[a, 0], [b, 0], [b, h - deep], [a, h - deep]]);
+  for (let k = 0; k < levels; k++) for (const [a, b] of [[-w, -half], [half, w]]) ends.push([[a, ys[k]], [b, ys[k]], [b, ys[k + 1]], [a, ys[k + 1]]]);
   for (const q of ends) { quad(q.map(([x, y]) => [x, y, d])); quad(q.map(([x, y]) => [x, y, -d]).reverse()); }
   const normals = new Float32Array(at.length); for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
-  const glb = (places) => buildGlb({ meshes: [{ name: 'rock', positions: new Float32Array(places), normals, uvs: new Float32Array(at.length / 3 * 2), indices: new Uint32Array(idx) }], nodes: [{ name: 'rock', mesh: 0 }] });
+  const glb = (places = at) => buildGlb({ meshes: [{ name: 'rock', positions: new Float32Array(places), normals, uvs: new Float32Array(at.length / 3 * 2), indices: new Uint32Array(idx) }], nodes: [{ name: 'rock', mesh: 0 }] });
+  return { at, h, deep, glb };
+}
+
+test('14c. A stone with an old crack in it splits along that crack, and one without is cut as before', () => {
+  // its walls lie 2 cm apart, askew to the sides of the block
+  const { at, h, deep, glb } = grooved({ half: 0.01, way: (z) => 0.15 * z, steps: 12, levels: 1 });
   const torn = (bits) => { let across = 0; for (const p of bits.pieces) { const sides = p.corners.map((c) => c[0] - 0.15 * c[2]); if (Math.min(...sides) < -0.05 && Math.max(...sides) > 0.05) across++; } return across; };
   for (const seed of [1, 2, 3]) {
     const { bits } = cracked(glb(at), { as: 'stone', pieces: 16, seed });
@@ -764,6 +831,24 @@ test('14c. A stone with an old crack in it splits along that crack, and one with
   // the same block with its groove filled nearly to the top: a notch is no crack
   const filled = at.map((y, i) => (i % 3 === 1 && Math.abs(y - (h - deep)) < 1e-9 ? h - 0.01 : y));
   assert.ok(torn(cracked(glb(filled), { as: 'stone', pieces: 16, seed: 1 }).bits) > 0);
+});
+
+test('14d. Where an old crack is narrow and winds, the cut stays in it: each time it came out it would leave a tooth on the rim', () => {
+  const half = 0.005, way = (z) => 0.15 * z + 0.02 * Math.sin(14 * z), { h, deep, glb } = grooved({ half, way, steps: 60, levels: 14 });
+  for (const seed of [1, 2, 3]) {
+    const { json, bin } = parseGlb(cracked(glb(), { as: 'stone', pieces: 12, seed }).glb); let out = 0;
+    for (const node of json.nodes) if (/^bit\./.test(node.name)) for (const part of json.meshes[node.mesh].primitives) {
+      if (json.materials[part.material].name !== 'broken stone') continue;
+      const at = readAccessor(json, bin, part.attributes.POSITION), order = readAccessor(json, bin, part.indices), off = node.translation ?? [0, 0, 0], corner = (i) => [0, 1, 2].map((k) => at[3 * i + k] + off[k]);
+      let side = 0; for (let i = 0; i < at.length / 3; i++) { const [x, , z] = corner(i); side += x - way(z); }
+      for (let i = 0; i < order.length; i += 3) {
+        const [a, b, c] = [corner(order[i]), corner(order[i + 1]), corner(order[i + 2])], u = b.map((x, k) => x - a[k]), v = c.map((x, k) => x - a[k]), twice = Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]), mid = a.map((x, k) => (x + b[k] + c[k]) / 3);
+        // stone from beyond the crack, higher than its bottom
+        if (mid[1] > h - deep + 0.01 && (mid[0] - way(mid[2])) * Math.sign(side) < -half) out += twice / 2;
+      }
+    }
+    assert.ok(out < 0.02 * 0.6 * deep, `seed ${seed}: ${(out * 1e4).toFixed(1)} cm2 of broken face beyond the crack`);
+  }
 });
 
 test('15. Pieces that still sit together leave no pinhole: their outside is closed to the last digit, and so is every broken face', () => {

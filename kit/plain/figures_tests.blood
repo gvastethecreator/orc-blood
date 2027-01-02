@@ -93,6 +93,41 @@ test "whatever stands there is in the depth before the light on every level" {
         assert s.p.wrong.is_empty()
     }
 }
+test "a figure that opens does so in the depth and in the light, and nobody else pays for it" {
+    for (opens, sees) in [(true, true), (true, false), (false, true)] {
+        let s = a_stage(1)
+        let made = read(s.p.out.bytes())
+        let q = kit.Picture.new()
+        q.camera = kit.camera(kit.vec3(0.0, 1.0, 20.0), kit.Vec3 {}, 50.0)
+        if sees { q.see = .Some(kit.See { at: kit.Vec3 {} }) }
+        for x in [0.0f32, 2.0] { let a = post(1.8, kit.vec3(x, 0.0, 4.0)) ; a.opens = opens && x == 0.0 ; q.actor(a) }
+        let all = s.shows(move q)
+        let used = before_the_light(made, all)
+        // one that opens and one that doesn't go to the card together
+        assert used.contains(OPEN_FIGURES + 4) == (opens && sees) && used.contains(FIGURE_PIPELINES + 1) != (opens && sees)
+        // made only for a game that has one, and then also while there is nothing to see
+        assert of(all, 11).any({ w => w[0] == OPEN_FIGURES + 4 }) == opens
+        // a second row for the first of them, which says that it opens
+        let looks = of(all, 3).filter { w => w[0] == LOOKS }
+        assert looks.len() == 1 && looks[0].len() == 3 + 4 * (if opens && sees { 3u64 } else { 2u64 })
+        if opens && sees { assert std.f32.from_bits(looks[0][3 + 6]) == 1.0 }
+        assert s.p.wrong.is_empty()
+    }
+}
+test "the depth of a figure that opens knows its looks, and that of the others has no hole in it" {
+    let s = a_stage(0)
+    let q = kit.Picture.new()
+    let a = post(1.8, kit.Vec3 {})
+    a.opens = true
+    q.actor(a)
+    let _ = s.shows(move q)
+    assert !FIGURE_FORM_WGSL.contains("figure_looks") && !FIGURE_FORM_WGSL.contains("discard")
+    for mark in ["// opening looks", "// opening input", "// opening corner", "// mask input", "// mask corner"] { assert FIGURE_FORM_WGSL.split(mark).len() == 2 }
+    for (both, mask) in [(false, false), (true, false), (false, true), (true, true)] {
+        let code = form_kind(FIGURE_FORM_WGSL, both, mask)
+        assert code.contains("out.face = 2u;") != both && code.contains("cut: vec2f") == mask
+    }
+}
 test "only those that throw a shadow are in it, and all are in the light" {
     let s = a_stage(1)
     let q = kit.Picture.new()

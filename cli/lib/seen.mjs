@@ -162,8 +162,9 @@ export function posed(reader, nameOf, people = reader.people) {
       }
       const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
       for (let k = d.from; k < d.from + d.count; k++) for (let n = 0; n < 3; n++) { const at = mesh.corners[all[k] * CORNER + n]; if (at < lo[n]) lo[n] = at; if (at > hi[n]) hi[n] = at; }
-      const tint = (number & 0x7fffffff) * 4;
-      if (lo[0] <= hi[0]) out.push({ name: nameOf(d.corners), number, look: tints && tint + 4 <= tints.length ? tints.subarray(tint, tint + 4) : undefined, lo, hi, draw: { mesh, crew: { skin: d.skin, first, lo, hi }, surface: d.surface, body: true, from: d.from, count: d.count, base: 0, cull: d.cull, cuts: d.cuts, loose: d.loose } });
+      // a number from 2^31 on has a second row of looks, and its third number says that the figure gives way
+      const tint = (number & 0x7fffffff) * 4, opens = number > 0x7fffffff && tints?.[tint + 6] > 0;
+      if (lo[0] <= hi[0]) out.push({ name: nameOf(d.corners), number, look: tints && tint + 4 <= tints.length ? tints.subarray(tint, tint + 4) : undefined, lo, hi, opens, draw: { mesh, crew: { skin: d.skin, first, lo, hi }, surface: d.surface, body: true, from: d.from, count: d.count, base: 0, cull: d.cull, cuts: d.cuts, loose: d.loose } });
     }
   }
   return out;
@@ -189,7 +190,7 @@ export function people(reader, nameOf, actors, eye) {
   return boxes.flatMap((b, n) => {
     if (!b) return [];
     const from = actors[n].at?.map((x, i) => x - eye[i]) ?? b.from;
-    return parts.has(n) ? parts.get(n).map((p) => ({ name: b.name, from, rows: STILL, look: p.look, draw: p.draw, limb: actors[n].joint })) : [{ ...b, from, limb: actors[n].joint }];
+    return parts.has(n) ? parts.get(n).map((p) => ({ name: b.name, from, rows: STILL, look: p.look, opens: p.opens, draw: p.draw, limb: actors[n].joint })) : [{ ...b, from, limb: actors[n].joint }];
   });
 }
 const STILL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
@@ -209,7 +210,7 @@ export function paint(reader, one, v, put) {
     if (mark) { sway(x, y, z, b - r[7], mark, go); a += go[0]; b += go[1]; d += go[2]; }
     c[k * 3] = a * g[0] + b * g[1] + d * g[2]; c[k * 3 + 1] = a * u[0] + b * u[1] + d * u[2]; c[k * 3 + 2] = a * h[0] + b * h[1] + d * h[2];
   }
-  const cx = wide / 2, cy = high / 2, open = one.opens && !draw.loose && v.opening?.wide > 0;
+  const cx = wide / 2, cy = high / 2, open = one.opens && (draw.body || !draw.loose) && v.opening?.wide > 0;
   // the three corners in the picture of a cut-out, each divided by how far it is: so they can be mixed on the screen
   const on = new Float64Array(6), solid = [1, 1, 1];
   let card = 0, least = holes?.least, piece = 0;
@@ -234,7 +235,7 @@ export function paint(reader, one, v, put) {
       if (b0 < 0 || b1 < 0 || b2 < 0) continue;
       const w = b0 * w0 + b1 * w1 + b2 * w2;
       if (holes && !covers(holes, (b0 * on[0] + b1 * on[2] + b2 * on[4]) / w, (b0 * on[1] + b1 * on[3] + b2 * on[5]) / w, size, card, one.year, there ? least * w / (b0 * solid[0] + b1 * solid[1] + b2 * solid[2]) : least)) continue;
-      if (open && opensHere(v, v.opening, y * wide + x, w)) continue;
+      if (open && !(one.draw.body && (y * wide + x) % 6 === 0) && opensHere(v, v.opening, y * wide + x, w)) continue;
       put(y * wide + x, w, piece);
     }
   };
@@ -269,7 +270,7 @@ export function paint(reader, one, v, put) {
   }
 }
 
-/** Whether a wall is open at this point of the picture, `nearness` away: as opens_here in frame.wgsl has it, a round hole for who stands behind. Its rim is stippled from 0.84
+/** Whether a wall is open at this point of the picture, `nearness` away: as opens_here in frame.wgsl has it, a round hole for who stands behind. Of a figure every sixth point stays there. Its rim is stippled from 0.84
  *  to 0.98 of the way out; here it ends in the middle of that. */
 export function opensHere(v, { at, wide: half }, point, nearness) {
   const far = at[0] * v.ahead[0] + at[1] * v.ahead[1] + at[2] * v.ahead[2];
@@ -289,7 +290,7 @@ export function picture(reader, camera, nameOf, { boxes = [], wide = WIDE, high 
     things[k].parts.push(one);
     one.k = k;
     // leaves whose holes nobody knows, a wall that may open for the camera, and a figure that is only a box
-    if (one.draw.loose && !one.holes || one.opens && (!opening || one.draw.loose) || one.draw.mesh && !one.draw.body) things[k].unsure = true;
+    if (one.draw.loose && !one.holes || one.opens && (!opening || one.draw.loose && !one.draw.body) || one.draw.mesh && !one.draw.body) things[k].unsure = true;
     const n = parts.push(one) - 1;
     const name = names.get(kind) ?? names.size;
     names.set(kind, name);

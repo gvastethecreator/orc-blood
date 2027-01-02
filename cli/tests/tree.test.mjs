@@ -5,11 +5,11 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { flatten, measure, nearestOnly, numbers, readGlb } from '../lib/glb.mjs';
 import { isTree, mendOf } from '../lib/make.mjs';
-import { systemClang } from '../lib/tools.mjs';
+import { judgeClang } from '../lib/tools.mjs';
 import { formsIn } from '../lib/tree.mjs';
 import { game, says } from './kit.mjs';
 
-const GUIDE = fs.readFileSync(path.join(import.meta.dirname, '../../docs/models.md'), 'utf8'), OAK = /```blood tree\n([^]*?)```/.exec(GUIDE)[1], skip = systemClang() < 16 && 'no clang 16 here';
+const GUIDE = fs.readFileSync(path.join(import.meta.dirname, '../../docs/models.md'), 'utf8'), OAK = /```blood tree\n([^]*?)```/.exec(GUIDE)[1], clang = judgeClang(), skip = !clang.ok && `needs ${clang.need}`;
 const g = game(({ write }) => {
   write('models/oak.blood', OAK);
   write('models/facets.blood', 'namespace models\npub fn facets() -> carve.Tree { carve.Tree { seed: 2, high: 6.0, wide: 6.0, clear: 1.2, thick: 0.4, twigs: 200, cards: 150, flat: true } }\n');

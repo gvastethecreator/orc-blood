@@ -11,7 +11,7 @@ import { after, before, test } from 'node:test';
 import zlib from 'node:zlib';
 import { bringsLibrary } from '../lib/browser.mjs';
 import { inLine } from '../lib/line.mjs';
-import { clangHints, PARTS, TAR, bloodEnv, fetchPart, installs, judgeLlvm, pins, sweep, wrongWith } from '../lib/tools.mjs';
+import { BLOOD, clangFloor, clangHints, judgeClang, parseClang, PARTS, TAR, bloodEnv, fetchPart, installs, judgeLlvm, pins, sweep, wrongWith } from '../lib/tools.mjs';
 import { unzip } from '../lib/unzip.mjs';
 import { WINDOWS, importable, link } from './windows.mjs';
 
@@ -84,6 +84,111 @@ test('what Blood says of a clang with a fault comes with a way out that orc has'
   assert.match(hint.fix, /^Bring clang 23\.1\.8 or newer: /);
   assert.doesNotMatch(JSON.stringify(hint), /BLOOD_CC/);
   assert.deepEqual(clangHints('ok: built made.main'), []);
+});
+
+test('system clang banners and floors: Apple, Homebrew, Debian, Ubuntu, upstream, and none', () => {
+  const apple16 = 'Apple clang version 16.0.0 (clang-1600.0.26.6)\nTarget: arm64-apple-darwin24.0.0\nThread model: posix\n';
+  const apple17 = 'Apple clang version 17.0.0 (clang-1700.0.13.3)\nTarget: arm64-apple-darwin24.4.0\nInstalledDir: /Library/Developer/CommandLineTools/usr/bin\n';
+  const brew17 = 'Homebrew clang version 17.0.6\nTarget: arm64-apple-darwin24.0.0\n';
+  const brew18 = 'Homebrew clang version 18.1.8\nTarget: arm64-apple-darwin24.0.0\n';
+  const deb16 = 'Debian clang version 16.0.6 (15~deb12u1)\nTarget: aarch64-unknown-linux-gnu\n';
+  const deb19 = 'Debian clang version 19.1.7 (3~deb12u1)\nTarget: aarch64-unknown-linux-gnu\n';
+  const ubu17 = 'Ubuntu clang version 17.0.6 (9ubuntu1)\nTarget: aarch64-unknown-linux-gnu\n';
+  const ubu18 = 'Ubuntu clang version 18.1.3 (1ubuntu1)\nTarget: x86_64-pc-linux-gnu\n';
+  const up16 = 'clang version 16.0.6\nTarget: x86_64-pc-linux-gnu\n';
+  const up15 = 'clang version 15.0.7\nTarget: x86_64-pc-linux-gnu\n';
+
+  assert.deepEqual(parseClang(apple16), { major: 16, apple: true, vendor: 'Apple' });
+  assert.deepEqual(parseClang(apple17), { major: 17, apple: true, vendor: 'Apple' });
+  assert.deepEqual(parseClang(brew17), { major: 17, apple: false, vendor: 'Homebrew' });
+  assert.deepEqual(parseClang(brew18), { major: 18, apple: false, vendor: 'Homebrew' });
+  assert.deepEqual(parseClang(deb16), { major: 16, apple: false, vendor: 'Debian' });
+  assert.deepEqual(parseClang(deb19), { major: 19, apple: false, vendor: 'Debian' });
+  assert.deepEqual(parseClang(ubu17), { major: 17, apple: false, vendor: 'Ubuntu' });
+  assert.deepEqual(parseClang(ubu18), { major: 18, apple: false, vendor: 'Ubuntu' });
+  assert.deepEqual(parseClang(up16), { major: 16, apple: false, vendor: '' });
+  for (const bad of ['', 'gcc (Ubuntu 13.3.0) 13.3.0\n', 'Apple LLVM version 10.0.1 (clang-1001.0.46.4)\n', `${up16}${apple16}`, 'clang version 18.1.3\nclang version 17.0.6\n']) {
+    assert.deepEqual(parseClang(bad), { major: 0, apple: false, vendor: '' }, bad);
+  }
+
+  // On Blood 0.0.29 nobody's behaviour changes: 16+ passes everywhere, only <16 or missing fails.
+  assert.equal(BLOOD, '0.0.29');
+  for (const [text, system, want] of [
+    [apple16, 'darwin-arm64', true],
+    [apple17, 'darwin-arm64', true],
+    [brew17, 'darwin-arm64', true],
+    [deb16, 'linux-arm64', true],
+    [ubu17, 'linux-arm64', true],
+    [up16, 'linux-x64', true],
+    [up16, 'win32-x64', true],
+    [up15, 'linux-x64', false],
+    ['', 'darwin-arm64', false],
+  ]) {
+    const r = judgeClang(parseClang(text), { system, blood: '0.0.29' });
+    assert.equal(r.ok, want, `0.0.29 ${system} ${text}`);
+    assert.equal(r.floor, 16);
+  }
+
+  // On Blood 0.0.30+, non-Windows arm64 requires Apple clang 17+ or upstream clang 18+; others stay at 16+.
+  assert.equal(clangFloor({ apple: true, system: 'darwin-arm64', blood: '0.0.30' }), 17);
+  assert.equal(clangFloor({ apple: false, system: 'darwin-arm64', blood: '0.0.30' }), 18);
+  assert.equal(clangFloor({ apple: false, system: 'linux-arm64', blood: '0.0.30' }), 18);
+  assert.equal(clangFloor({ apple: false, system: 'linux-x64', blood: '0.0.30' }), 16);
+  assert.equal(clangFloor({ apple: false, system: 'win32-arm64', blood: '0.0.30' }), 16);
+  for (const [text, system, want, floor] of [
+    [apple16, 'darwin-arm64', false, 17],
+    [apple17, 'darwin-arm64', true, 17],
+    [brew17, 'darwin-arm64', false, 18],
+    [brew18, 'darwin-arm64', true, 18],
+    [up16, 'darwin-arm64', false, 18],
+    ['', 'darwin-arm64', false, 18],
+    [deb16, 'linux-arm64', false, 18],
+    [ubu17, 'linux-arm64', false, 18],
+    [deb19, 'linux-arm64', true, 18],
+    [ubu18, 'linux-arm64', true, 18],
+    ['', 'linux-arm64', false, 18],
+    [up16, 'linux-x64', true, 16],
+    [up15, 'linux-x64', false, 16],
+    [up16, 'win32-x64', true, 16],
+  ]) {
+    const r = judgeClang(parseClang(text), { system, blood: '0.0.30' });
+    assert.equal(r.ok, want, `0.0.30 ${system} ${text}`);
+    assert.equal(r.floor, floor);
+  }
+  assert.match(judgeClang(parseClang(apple16), { system: 'darwin-arm64', blood: '0.0.30' }).need, /Apple clang 17.*clang 18/);
+  assert.equal(judgeClang({ major: 16, apple: true }, { system: 'darwin-arm64', blood: '0.0.30' }).found, 'Apple clang 16');
+});
+
+test('doctor names which clang it found and whose, and notes when BLOOD_CC is set', { skip: WINDOWS && 'no shell script stands for clang on Windows' }, () => {
+  const at = temp(), bin = temp(), run = (env = {}) => {
+    const r = spawnSync(process.execPath, [ORC, 'doctor', '--json'], { encoding: 'utf8', env: { ...process.env, ORC_HOME: at, PATH: bin, BLOOD_CC: '', ...env } });
+    return JSON.parse(r.stdout).checks.find((c) => c.name === 'clang');
+  };
+  const miss = run();
+  assert.equal(miss.ok, false);
+  assert.match(miss.what, /no clang 16 or newer/);
+  assert.doesNotMatch(miss.what, /BLOOD_CC/);
+
+  for (const [banner, label] of [
+    ['Apple clang version 16.0.0 (clang-1600.0.26.6)', 'Apple clang 16'],
+    ['Homebrew clang version 18.1.8', 'Homebrew clang 18'],
+    ['Debian clang version 19.1.7 (3~deb12u1)', 'Debian clang 19'],
+    ['Ubuntu clang version 18.1.3 (1ubuntu1)', 'Ubuntu clang 18'],
+  ]) {
+    fs.writeFileSync(path.join(bin, 'clang'), `#!/bin/sh\necho '${banner}'\n`, { mode: 0o755 });
+    const c = run();
+    assert.equal(c.ok, true, banner);
+    assert.match(c.what, new RegExp(`^${label} of this computer, for orc make`));
+    assert.doesNotMatch(c.what, /BLOOD_CC/);
+  }
+  const withCc = run({ BLOOD_CC: '/opt/homebrew/opt/llvm/bin/clang' });
+  assert.equal(withCc.ok, true);
+  assert.match(withCc.what, /BLOOD_CC is set in this shell, and orc drops it/);
+
+  fs.writeFileSync(path.join(bin, 'clang'), '#!/bin/sh\necho "Apple clang version 15.0.0 (clang-1500.0.40.1)"\n', { mode: 0o755 });
+  const old = run();
+  assert.equal(old.ok, false);
+  assert.match(old.what, /^Apple clang 15 of this computer is older than 16 \(needs clang 16 or newer\)/);
 });
 
 test('the way out is a command of this computer', { skip: process.platform !== 'linux' && 'only for Linux' }, () => {

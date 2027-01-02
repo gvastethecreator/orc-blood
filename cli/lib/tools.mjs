@@ -301,8 +301,50 @@ export function systemGit() {
 }
 export const NO_GIT = 'this computer has no Git, and a game\'s packages are fetched with it', bringsGit = () => { const how = installs('git'); return /^your /.test(how) ? `Use ${how}.` : `Run: ${how}`; };
 
-/** The version of the system's clang, or 0. Only `blood test` needs it: tests run as a program of this computer. */
+const atLeast = (v, min) => {
+  const a = String(v).split('.').map(Number), b = String(min).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  return true;
+};
+
+/** Parses `clang --version` text into `{ major, apple, vendor }`. Rejects Apple LLVM and conflicting banners as `major: 0`. */
+export function parseClang(text) {
+  const none = { major: 0, apple: false, vendor: '' };
+  if (!text || /\bapple llvm version /i.test(text)) return none;
+  let found = null;
+  for (const line of String(text).split(/\r?\n/)) {
+    for (const m of line.matchAll(/(?:^|[\s;,(])(?:(Apple|Homebrew|Debian|Ubuntu)\s+)?clang version (\S*)/gi)) {
+      const digits = /^(\d+)/.exec(m[2]);
+      if (!digits) return none;
+      const vendor = m[1] ? m[1][0].toUpperCase() + m[1].slice(1).toLowerCase() : '';
+      const apple = vendor === 'Apple', major = Number(digits[1]);
+      if (!found) found = { major, apple, vendor };
+      else if (found.major !== major || found.apple !== apple) return none;
+    }
+  }
+  return found ?? none;
+}
+
+/** The system's clang: `{ major, apple, vendor }` (`major: 0` when missing or unreadable). Only native builds need it. */
 export function systemClang() {
   const r = spawnSync(program('clang'), ['--version'], { encoding: 'utf8' });
-  return Number(/clang version (\d+)/.exec(r.stdout ?? '')?.[1] ?? 0);
+  return r.status === 0 ? parseClang(`${r.stdout ?? ''}\n${r.stderr ?? ''}`) : { major: 0, apple: false, vendor: '' };
+}
+
+/** Minimum system clang major for `system` and `blood`: Blood 0.0.30+ needs Apple clang 17+ or clang 18+ on non-Windows arm64; else 16+. */
+export function clangFloor({ apple = false, system = systemName, blood = BLOOD } = {}) {
+  if (atLeast(blood, '0.0.30') && (system === 'darwin-arm64' || system === 'linux-arm64')) return apple ? 17 : 18;
+  return 16;
+}
+
+/** Whether `clang` meets the floor for `system` and `blood`, with plain words for messages: `{ ok, floor, need, found, major, apple, vendor }`. */
+export function judgeClang(clang = systemClang(), { system = systemName, blood = BLOOD } = {}) {
+  const arm64 = atLeast(blood, '0.0.30') && (system === 'darwin-arm64' || system === 'linux-arm64');
+  const floor = clangFloor({ apple: clang.apple, system, blood });
+  const ok = clang.major >= floor;
+  const found = clang.major ? `${clang.vendor ? `${clang.vendor} ` : clang.apple ? 'Apple ' : ''}clang ${clang.major}` : '';
+  const need = arm64
+    ? (system === 'darwin-arm64' ? 'Apple clang 17 (Xcode 16.3+) or clang 18 or newer' : 'clang 18 or newer')
+    : 'clang 16 or newer';
+  return { ok, floor, need, found, ...clang };
 }

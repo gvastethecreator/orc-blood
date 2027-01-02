@@ -5,11 +5,11 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { numbers, readGlb } from '../lib/glb.mjs';
 import { MOVE_GENERATOR } from '../lib/skeleton.mjs';
-import { systemClang } from '../lib/tools.mjs';
+import { judgeClang } from '../lib/tools.mjs';
 import { game, says } from './kit.mjs';
 import { makeGlb } from './skeleton.test.mjs';
 
-const skip = systemClang() < 16 && 'no clang 16 here';
+const clang = judgeClang(), skip = !clang.ok && `needs ${clang.need}`;
 const GUIDE = fs.readFileSync(path.join(import.meta.dirname, '../../docs/models.md'), 'utf8');
 
 /** Builds a real, closed, properly skinned 2-legged figure .glb with cm armature scale, non-identity bone rest rotations,
