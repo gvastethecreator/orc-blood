@@ -47,7 +47,7 @@ fn Painter.send_rings(mut p: Painter, picture: kit.Picture) {
     let (count, low, high) = (0u64, kit.vec3(1.0e12, 0.0, 1.0e12), kit.vec3(-1.0e12, 0.0, -1.0e12))
     for r in picture.rings {
         if count == MOST_RINGS { break }
-        if !(r.radius >= 0.0 && r.long > 0.0 && r.steep > 0.0) { continue }
+        if !(r.radius >= 0.0 && r.long > 0.0 && (r.steep > 0.0 || r.foam > 0.0)) { continue }
         let at = r.at.minus(picture.camera.at)
         let band = r.long * 0.8
         if !put(mut rows, [at.x, at.y, at.z, r.radius, std.f32.TAU / r.long, r.steep.min(1.0), r.foam.clamp(0.0, 1.0), band]) { continue }

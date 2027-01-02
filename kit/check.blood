@@ -244,13 +244,16 @@ fn Picture.mend_pools(mut p: Picture) -> str {
     if p.sea is .Some(s) && !(whole(s.caustics) && whole(s.surf)) { complain(mut why, "The picture's `sea` has `caustics` ${s.caustics} and `surf` ${s.surf}. $WHY") ; p.sea = .None }
     why
 }
-priv fn odd_ripple(r: Ripple) -> bool { !(whole3(r.at) && whole(r.radius) && whole(r.long) && whole(r.steep) && whole(r.foam)) }
+priv fn odd_ripple(r: Ripple) -> bool {
+    !(whole3(r.at) && whole(r.radius) && whole(r.long) && whole(r.steep) && whole(r.foam)) || r.radius < 0.0 || r.long < 0.001 || r.steep < 0.0 || r.foam < 0.0
+}
 fn Picture.mend_rings(mut p: Picture) -> str {
     let why = ""
     for i in 0..p.rings.len() {
-        if odd_ripple(p.rings[i]) { complain(mut why, "Ring $i on the water needs finite numbers. Check at, radius, long, steep and foam.") }
+        if odd_ripple(p.rings[i]) { complain(mut why, "Ring $i on the water needs finite numbers, none below 0, and waves that are longer than 0. Check at, radius, long, steep and foam.") }
     }
-    p.rings.retain { r => !odd_ripple(r) }
+    // one that has only begun, or is nearly gone, can have nothing to see: no fault, and no place taken from another
+    p.rings.retain { r => !odd_ripple(r) && (r.steep > 0.0 || r.foam > 0.0) }
     if p.rings.len() > 64 { complain(mut why, "The picture has ${p.rings.len()} rings on the water, and only the first 64 are painted. Keep all of them in one kit.ripples().") ; p.rings.truncate(64) }
     why
 }
