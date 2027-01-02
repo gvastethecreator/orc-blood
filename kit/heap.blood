@@ -23,7 +23,7 @@ pub const HEAP_FLOOR: u32 = 0xFFFFFFFF
 pub const HEAP_WORLD: u32 = 0
 
 priv const HEAP_SUBS: u32 = 4
-priv const HEAP_H: f32 = 1.0 / 240.0
+const HEAP_H: f32 = 1.0 / 240.0
 /// Nearer than this two boxes already look at each other, metres.
 priv const HEAP_NEAR: f32 = 0.015
 /// So deep two boxes may lie in each other without being pushed apart. It keeps them touching at rest.
@@ -48,7 +48,7 @@ priv const HEAP_MOST_SPIN: f32 = 25.0
 
 /// Three rows that are the same across: inertia.
 @derive(Copy)
-priv struct HeapSix { xx: f32 = 0.0, yy: f32 = 0.0, zz: f32 = 0.0, xy: f32 = 0.0, xz: f32 = 0.0, yz: f32 = 0.0 }
+struct HeapSix { xx: f32 = 0.0, yy: f32 = 0.0, zz: f32 = 0.0, xy: f32 = 0.0, xz: f32 = 0.0, yz: f32 = 0.0 }
 @inline
 fn HeapSix.on(s: HeapSix, v: Vec3) -> Vec3 {
     Vec3 { x: s.xx * v.x + s.xy * v.y + s.xz * v.z, y: s.xy * v.x + s.yy * v.y + s.yz * v.z, z: s.xz * v.x + s.yz * v.y + s.zz * v.z }
@@ -133,7 +133,7 @@ pub struct HeapBody {
 
 /// How it moves, apart from the rest because the solver reads nothing else.
 @derive(Copy)
-priv struct HeapGo {
+struct HeapGo {
     v: Vec3 = Vec3 {}
     w: Vec3 = Vec3 {}
     /// One through its mass and its inertia along the world's axes; 0 for what stands fast or sleeps.
@@ -281,6 +281,7 @@ pub struct Heap {
     pairs_up: bool = true
     pub steps: u64 = 0
     pub pairs: u32 = 0
+    links: Vec<HeapLink> = []
 }
 priv const HEAP_TABLE: u64 = 8192
 
@@ -792,6 +793,8 @@ priv fn Heap.free_again(mut h: Heap, list: [u32], body: u32) -> bool {
 }
 priv fn Heap.drop_body(mut h: Heap, body: u32) {
     if !h.lives(body) { return }
+    // A new body may take this number even in the same step.
+    for l in mut h.links { if l.a == body || l.b == body { l.on = false } }
     h.bodies[body] = HeapBody {}
     h.go[body] = HeapGo {}
     h.loose -= 1
@@ -868,6 +871,11 @@ pub fn Heap.awake(h: Heap) -> u32 {
 
 /// 1/60 s.
 pub fn Heap.step(mut h: Heap) {
+    for l in h.links { assert !l.on }
+    h.step_with(Loose {})
+}
+
+fn Heap.step_with<J: Connections>(mut h: Heap, j: J) {
     h.steps += 1
     h.hits.clear()
     for b in h.disturbed.clone() { h.wake(b) }
@@ -881,22 +889,28 @@ pub fn Heap.step(mut h: Heap) {
         if !h.bodies[b].asleep { any = true }
     }
     if !any { h.touches.clear() ; h.spots.clear() ; return }
-    h.find()
+    h.find(j)
     let blow = false
     for q in h.spots { if q.came < HEAP_BLOW { blow = true } }
     for k in 0..HEAP_SUBS {
         for b in 1..h.go.len() { if h.go[b].m > 0.0 { h.go[b].v.y -= h.falls * HEAP_H } }
         h.warm()
+        j.start_links(mut h)
         h.solve(true, k % 2 == 1)
+        j.pull(mut h, true, k % 2 == 1)
         h.advance()
         h.solve(false, k % 2 == 0)
+        j.pull(mut h, false, k % 2 == 0)
         // a blow has to go up through a whole stack at once. With one look the upper ones would still be coming down on what has stopped
         // already, and be thrown up again by it
-        if blow { for more in 0..4u32 { h.solve(false, (k + more) % 2 == 1) } }
+        if blow { for more in 0..4u32 {
+            h.solve(false, (k + more) % 2 == 1)
+            j.pull(mut h, false, (k + more) % 2 == 1)
+        } }
     }
     h.bounce()
     h.tell()
-    h.finish()
+    h.finish(j)
 }
 
 priv fn Heap.advance(mut h: Heap) {
@@ -924,7 +938,7 @@ priv fn Heap.advance(mut h: Heap) {
 // ---- who is near whom
 
 /// All touches of this step, with the forces of the last where they are the same.
-priv fn Heap.find(mut h: Heap) {
+priv fn Heap.find<J: Connections>(mut h: Heap, jn: J) {
     std.mem.swap(mut h.touches, mut h.old_touches)
     std.mem.swap(mut h.spots, mut h.old_spots)
     h.touches.clear()
@@ -942,6 +956,7 @@ priv fn Heap.find(mut h: Heap) {
     for p in h.parts { if p.on { lo = vec3(lo.x.min(p.mid.x), 0.0, lo.z.min(p.mid.z)) ; hi = vec3(hi.x.max(p.mid.x), 0.0, hi.z.max(p.mid.z)) } }
     let (wide, deep) = (hi.x - lo.x, hi.z - lo.z)
     if deep > wide * 1.3 { h.along_z = true } else if wide > deep * 1.3 { h.along_z = false }
+    jn.stir_all(mut h)
     // each part is as large as its way in this step
     for i in 0..h.parts.len() {
         let g = h.go[h.parts[i].body]
@@ -961,8 +976,9 @@ priv fn Heap.find(mut h: Heap) {
     for round in 0..4u32 {
         h.touches.clear()
         h.spots.clear()
-        h.look()
+        h.look(jn)
         if round == 3 || !h.wake_touched() { break }
+        jn.stir_all(mut h)
     }
     // those that have parted, and those that sleep, are strangers from now on
     if !h.mates.is_empty() { h.mates = [m for m in h.mates if m.give > 0.001 && (m.seen || h.rests(m))] }
@@ -1010,7 +1026,7 @@ priv fn Heap.mind_leans(mut h: Heap) {
 @inline
 priv fn Heap.key(h: Heap, v: Vec3) -> f32 { if h.along_z { v.z } else { v.x } }
 /// Every pair that is near each other, and all that is near the floor.
-priv fn Heap.look(mut h: Heap) {
+priv fn Heap.look<J: Connections>(mut h: Heap, jn: J) {
     h.pairs = 0
     for m in mut h.mates { m.seen = false }
     let last: Vec<(u32, u32, f32)> = []
@@ -1033,6 +1049,7 @@ priv fn Heap.look(mut h: Heap) {
             let near = HEAP_NEAR + h.far[a] + h.far[b]
             if (ma.y - mb.y).abs() > ra.y + rb.y + near || (ma.z - mb.z).abs() > ra.z + rb.z + near || (ma.x - mb.x).abs() > ra.x + rb.x + near { continue }
             if !up_a && (bb == HEAP_WORLD || h.bodies[bb].asleep) { continue }
+            if jn.together(h, ba, bb) { continue }
             h.pairs += 1
             meet.near = near
             // always the lower number first, so that a touch is known again whichever lies further left
@@ -1239,7 +1256,7 @@ priv fn heap_across(a: HeapGo, b: HeapGo, ra: Vec3, rb: Vec3, d: Vec3) -> f32 {
 // ---- the solver: small steps with soft contacts, each first with and then without what pushes them apart
 
 @inline
-priv fn HeapGo.add(mut g: HeapGo, r: Vec3, f: Vec3) {
+fn HeapGo.add(mut g: HeapGo, r: Vec3, f: Vec3) {
     g.v = g.v.plus(f.times(g.m))
     g.w = g.w.plus(g.i.on(r.cross(f)))
 }
@@ -1266,7 +1283,7 @@ priv fn Heap.warm(mut h: Heap) {
     }
 }
 @inline
-priv fn Heap.keep(mut h: Heap, b: u32, g: HeapGo) { if g.m > 0.0 { h.go[b].v = g.v ; h.go[b].w = g.w } }
+fn Heap.keep(mut h: Heap, b: u32, g: HeapGo) { if g.m > 0.0 { h.go[b].v = g.v ; h.go[b].w = g.w } }
 
 priv fn Heap.solve(mut h: Heap, apart: bool, back: bool) {
     // a spring of 30 Hz, far beyond what trembles
@@ -1368,7 +1385,7 @@ priv fn Heap.tell(mut h: Heap) {
         h.hits.push(if first { HeapHit { part: t.a, other: t.b, at, normal: t.n.times(-1.0), speed: quick, push } } else { HeapHit { part: t.b, other: t.a, at, normal: t.n, speed: quick, push } })
     }
 }
-priv fn Heap.finish(mut h: Heap) {
+priv fn Heap.finish<J: Connections>(mut h: Heap, jn: J) {
     // which bodies lean on each other: they fall asleep together or not at all
     let n = h.bodies.len()
     h.root.clear()
@@ -1380,6 +1397,7 @@ priv fn Heap.finish(mut h: Heap) {
         let (x, y) = (h.root_of(a), h.root_of(b))
         if x < y { h.root[y] = x } else { h.root[x] = y }
     }
+    jn.groups(mut h)
     // what lies on the ground on real corners: rocking to and fro it grinds, and loses by it
     let grinds = [false for _ in 0..n]
     for t in h.touches {
@@ -1502,7 +1520,7 @@ priv fn Heap.finish(mut h: Heap) {
         if !known { h.leans.push(now) }
     }
 }
-priv fn Heap.root_of(mut h: Heap, b: u32) -> u32 {
+fn Heap.root_of(mut h: Heap, b: u32) -> u32 {
     let r = b
     while h.root[r] != r { r = h.root[r] }
     let k = b

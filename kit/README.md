@@ -1553,10 +1553,25 @@ for c in crates {
 - The floor is level, at y = 0; `lay_floor(.Some(-3.0))` or `.None` changes that. Walls, tables and steps are parts that are never loosened. It knows nothing of `kit.Solid`, colliders or the walker: add boxes for what they should bump into, and give the walker solids of your own where a pile blocks the way.
 - What lies still falls asleep and costs next to nothing. It wakes when something strikes it or when what it lies on moves away. `take(part)` removes one, `settle(body)` makes a sleeping body part of the world.
 - `h.hits` is for sound and dust: what struck what (`kit.HEAP_FLOOR` is the floor), where, how fast and how hard. `h.presses()` tells what weighs on what, `h.ray(from, way, most)` which part a shot meets.
-- Some hundred bodies in one place, not a whole level. Only boxes: a barrel is a box here, or two turned by 45 degrees in one body, each with half the weight. Nothing is joined by hinges or ropes. Two thin plates that meet faster than about 12 m/s may pass through each other.
+- Some hundred bodies in one place, not a whole level. Only boxes: a barrel is a box here, or two turned by 45 degrees in one body, each with half the weight. Two thin plates that meet faster than about 12 m/s may pass through each other.
 - A slab that leans less than two degrees past its edge may fall asleep there.
 - **Small or thin things,** chips, splinters, anything under 2 cm: set `h.fine = true` right after `kit.heap(..)`, or they tremble for ever. It changes how things fall, so set it before the first step and leave it.
 - **What is no box,** a shard, a broken stone: `h.corners(part, list, 0.5)` right after `h.add(..)` names its real corners, from its middle and along its own axes, some thirty that stand out most, and how much of its box it fills. Floors, tables and walls then carry those, so it neither hovers nor sinks in, and falls over where a box would stand. Pieces meet each other as boxes all the same. `kit.wreck` does it by itself.
+
+### Joints
+
+Use `h.step_joined()` **instead of** `h.step()` in every step of a game with joints. Calling the ordinary step with a live joint is an error.
+
+```blood
+// Body numbers from free. The places and the hinge axis are in the world.
+let hip = h.ball(body, leg, at_hip, kit.BallJoint { swing: 0.9, twist: 0.3, rubs: 4.0 })
+let knee = h.hinge(leg, shin, at_knee, kit.RIGHT, kit.HingeJoint { from: -2.3, to: 0.0, rubs: 2.0 })
+if knee is .Some(id) { let _ = h.cut(id) }
+```
+
+Angles are radians from the pose at joining. A ball swings in a cone and twists either way about the line from the joint to the second body's centre (up if they coincide). A hinge turns the second body about the axis as `turn_about` does. `rubs` is friction in newton metres. Give the first body as `kit.HEAP_WORLD` to pin the second in place.
+
+Both give `.None` for a bad body, the same body twice, a missing axis, negative friction or limits outside −π to π or excluding zero. Direct neighbours ignore each other but meet all other bodies. They wake and sleep together. Taking a body apart or settling it ends its joints. `cut` returns false for a joint already gone.
 
 ## Things that break
 

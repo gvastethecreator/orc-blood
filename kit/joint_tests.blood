@@ -1,0 +1,40 @@
+namespace kit
+
+priv fn joint_box(mut h: Heap, at: Vec3, size: Vec3, kg: f32) -> u32 {
+    let p = h.add(at, Turn {}, size, kg / (size.x * size.y * size.z))
+    h.free([p]) ?? HEAP_WORLD
+}
+
+test "joint: a ball pendulum takes the period of a cube on a light one metre rod" {
+    let h = heap(1)
+    let b = joint_box(mut h, vec3(0.1, 1.0, 0.0), vec3(0.1, 0.1, 0.1), 1.0)
+    let pin = vec3(0.0, 1.0 + (0.99f32).sqrt(), 0.0)
+    assert h.ball(HEAP_WORLD, b, pin, BallJoint { swing: 1.0, twist: 0.5, rubs: 0.0 }) is .Some(_)
+    let last: f32 = 0.1
+    let crosses: Vec<f32> = []
+    for k in 0..300u32 {
+        h.step_joined()
+        let x = h.bodies[b].at.x
+        if last > 0.0 && x <= 0.0 { crosses.push((k.to_f32() + last / (last - x)) * STEP) }
+        last = x
+    }
+    assert crosses.len() >= 2
+    let period = crosses[1] - crosses[0]
+    let expect = std.f32.TAU * ((1.0 + 0.01 / 6.0) / h.falls).sqrt()
+    assert (period / expect - 1.0).abs() < 0.02
+}
+
+test "joint: a hinge turns only on its own axis and stops at either end" {
+    let h = heap(1)
+    h.falls = 0.0
+    let b = joint_box(mut h, UP, vec3(0.2, 0.2, 0.2), 1.0)
+    let .Some(id) = h.hinge(HEAP_WORLD, b, UP, RIGHT, HingeJoint { from: -0.6, to: 0.4, rubs: 0.0 }) else { assert false ; return }
+    for end in [0.4f32, -0.6f32] {
+        h.launch(b, Vec3 {}, vec3(end * 20.0, 3.0, 2.0))
+        for _ in 0..20u32 { h.step_joined() }
+        let y = h.bodies[b].turn.apply(UP)
+        let angle = std.f32.atan2(y.z, y.y)
+        assert (angle - end).abs() < 0.005 && y.x.abs() < 0.001
+    }
+    assert h.cut(id) && !h.cut(id)
+}

@@ -1,0 +1,178 @@
+/// Joints in a heap. Places and axes are in the world at the time the joint is made.
+/// Use step_joined in place of step in a game that makes joints.
+namespace kit
+
+/// Radians from the starting pose, and friction in newton metres.
+pub struct BallJoint { pub swing: f32, pub twist: f32, pub rubs: f32 }
+pub struct HingeJoint { pub from: f32, pub to: f32, pub rubs: f32 }
+
+/// A ball swings about the anchor. It twists about the line from there to the second body's centre.
+pub fn Heap.ball(mut h: Heap, a: u32, b: u32, at: Vec3, joint: BallJoint) -> Option<u64> {
+    if !h.lives(b) || !(joint.twist >= 0.0) { return .None }
+    let axis = h.bodies[b].at.minus(at).unit_or(UP)
+    h.join_at(a, b, at, axis, joint.swing, -joint.twist, joint.twist, joint.rubs)
+}
+/// The angle starts at zero. A positive angle turns b about axis as turn_about does.
+pub fn Heap.hinge(mut h: Heap, a: u32, b: u32, at: Vec3, axis: Vec3, joint: HingeJoint) -> Option<u64> {
+    h.join_at(a, b, at, axis.unit(), 0.0, joint.from, joint.to, joint.rubs)
+}
+priv fn Heap.join_at(mut h: Heap, a: u32, b: u32, at: Vec3, axis: Vec3, swing: f32, low: f32, high: f32, rubs: f32) -> Option<u64> {
+    if a == b || (a != HEAP_WORLD && !h.lives(a)) || !h.lives(b) || !at.is_finite() || !axis.is_finite() || axis.length() < 0.99 { return .None }
+    let pi = std.f32.TAU * 0.5
+    if !(swing >= 0.0 && swing <= pi && low >= -pi && low <= 0.0 && high >= 0.0 && high <= pi && rubs >= 0.0 && rubs.is_finite()) { return .None }
+    let (x, y) = (h.bodies[a], h.bodies[b])
+    let (u, v) = (x.turn.back(), y.turn.back())
+    let id = h.links.len()
+    h.links.push(HeapLink { a, b, u, v, axis, swing, low, high, rubs, left: u.apply(at.minus(x.at)), right: v.apply(at.minus(y.at)) })
+    h.wake(a)
+    h.wake(b)
+    .Some(id)
+}
+/// Joint numbers are never given out twice.
+pub fn Heap.cut(mut h: Heap, id: u64) -> bool {
+    if id >= h.links.len() || !h.links[id].on { return false }
+    h.links[id].on = false
+    let (a, b) = (h.links[id].a, h.links[id].b)
+    h.wake(a)
+    h.wake(b)
+    true
+}
+
+@derive(Copy)
+struct HeapLink {
+    on: bool = true
+    a: u32, b: u32, left: Vec3, right: Vec3
+    u: Turn, v: Turn, axis: Vec3
+    swing: f32, low: f32, high: f32, rubs: f32
+    // Arms, error and effective mass at the start of the small step.
+    ra: Vec3 = Vec3 {}, rb: Vec3 = Vec3 {}, gap: Vec3 = Vec3 {}, mass: HeapSix = HeapSix {}
+    bend: JointAxis = JointAxis {}, across: JointAxis = JointAxis {}, roll: JointAxis = JointAxis {}
+    push: Vec3 = Vec3 {}
+}
+@derive(Copy)
+struct JointAxis {
+    n: Vec3 = Vec3 {}, k: f32 = 0.0
+    low: f32 = 0.0, high: f32 = 0.0, push: f32 = 0.0
+}
+
+/// The ordinary heap gets none of the solver.
+trait Connections {
+    fn stir_all(j: Self, mut h: Heap) {}
+    fn together(j: Self, h: Heap, a: u32, b: u32) -> bool { false }
+    fn start_links(j: Self, mut h: Heap) {}
+    fn pull(j: Self, mut h: Heap, bias: bool, back: bool) {}
+    fn groups(j: Self, mut h: Heap) {}
+}
+struct Loose {}
+impl Connections for Loose {}
+struct Joined {}
+pub fn Heap.step_joined(mut h: Heap) { h.step_with(Joined {}) }
+
+impl Connections for Joined {
+    fn stir_all(j: Self, mut h: Heap) {
+        let again = true
+        while again {
+            again = false
+            for i in 0..h.links.len() {
+                let (a, b) = (h.links[i].a, h.links[i].b)
+                if !h.links[i].on || a == HEAP_WORLD || h.bodies[a].asleep == h.bodies[b].asleep { continue }
+                h.wake(if h.bodies[a].asleep { a } else { b })
+                again = true
+            }
+        }
+    }
+    fn together(j: Self, h: Heap, a: u32, b: u32) -> bool {
+        // Pinning a pendulum to the world doesn't let it pass through a wall.
+        if a == HEAP_WORLD || b == HEAP_WORLD { return false }
+        for l in h.links { if l.on && ((l.a == a && l.b == b) || (l.b == a && l.a == b)) { return true } }
+        false
+    }
+    fn groups(j: Self, mut h: Heap) {
+        for i in 0..h.links.len() {
+            let (a, b) = (h.links[i].a, h.links[i].b)
+            if !h.links[i].on || a == HEAP_WORLD { continue }
+            let (x, y) = (h.root_of(a), h.root_of(b))
+            if x < y { h.root[y] = x } else { h.root[x] = y }
+        }
+    }
+    fn start_links(j: Self, mut h: Heap) {
+        for i in 0..h.links.len() {
+            if !h.links[i].on || h.bodies[h.links[i].b].asleep { continue }
+            let l = h.links[i]
+            let (a, b) = (h.go[l.a], h.go[l.b])
+            l.prepare_link(h.bodies[l.a], h.bodies[l.b], a, b)
+            let torque = l.bend.impulse().plus(l.across.impulse()).plus(l.roll.impulse())
+            a.w = a.w.minus(a.i.on(torque))
+            b.w = b.w.plus(b.i.on(torque))
+            a.add(l.ra, l.push.times(-1.0))
+            b.add(l.rb, l.push)
+            h.keep(l.a, a)
+            h.keep(l.b, b)
+            h.links[i] = l
+        }
+    }
+    fn pull(j: Self, mut h: Heap, bias: bool, back: bool) {
+        for k in 0..h.links.len() {
+            let i = if back { h.links.len() - 1 - k } else { k }
+            if !h.links[i].on || h.bodies[h.links[i].b].asleep { continue }
+            let l = h.links[i]
+            let (a, b) = (h.go[l.a], h.go[l.b])
+            let drag = HEAP_H * l.rubs
+            l.bend.stop(mut a, mut b, drag, bias)
+            l.across.stop(mut a, mut b, drag, bias)
+            l.roll.stop(mut a, mut b, drag, bias)
+            let speed = b.v.plus(b.w.cross(l.rb)).minus(a.v).minus(a.w.cross(l.ra))
+            // A soft correction before moving, then take out the separating speed.
+            let f = if bias { l.mass.on(speed.plus(l.gap.times(0.36 / HEAP_H))).times(-0.995).minus(l.push.times(0.005)) } else { l.mass.on(speed).times(-1.0) }
+            l.push = l.push.plus(f)
+            a.add(l.ra, f.times(-1.0))
+            b.add(l.rb, f)
+            h.keep(l.a, a)
+            h.keep(l.b, b)
+            h.links[i] = l
+        }
+    }
+}
+
+/// Change in relative speed at the anchor for a unit push along d.
+priv fn HeapLink.response(l: HeapLink, a: HeapGo, b: HeapGo, d: Vec3) -> Vec3 {
+    d.times(a.m + b.m).plus(a.i.on(l.ra.cross(d)).cross(l.ra)).plus(b.i.on(l.rb.cross(d)).cross(l.rb))
+}
+priv fn HeapLink.prepare_link(mut l: HeapLink, x: HeapBody, y: HeapBody, a: HeapGo, b: HeapGo) {
+    l.ra = x.turn.apply(l.left)
+    l.rb = y.turn.apply(l.right)
+    l.gap = y.at.plus(l.rb).minus(x.at.plus(l.ra))
+    let (cx, cy, cz) = (l.response(a, b, RIGHT), l.response(a, b, UP), l.response(a, b, vec3(0.0, 0.0, 1.0)))
+    l.mass = HeapSix { xx: cx.x, xy: cx.y, xz: cx.z, yy: cy.y, yz: cy.z, zz: cz.z }.back()
+    // The two turns since joining, in world axes. The projection of the relative turn on the axis gives the twist.
+    let (p, q) = (l.u.then(x.turn), l.v.then(y.turn))
+    let (s, t) = (p.apply(l.axis), q.apply(l.axis))
+    let rel = p.back().then(q)
+    let along = vec3(rel.x, rel.y, rel.z).dot(s)
+    let twist = 2.0 * std.f32.atan2(if rel.w < 0.0 { -along } else { along }, rel.w.abs())
+    let cross = s.cross(t)
+    let angle = std.f32.atan2(cross.length(), s.dot(t))
+    let n = cross.unit_or(s.cross(if s.x.abs() < 0.8 { RIGHT } else { UP }).unit())
+    let axis = s.plus(t).unit_or(s)
+    let old = l.bend.impulse().plus(l.across.impulse()).plus(l.roll.impulse())
+    l.bend = joint_axis(a, b, n, -l.swing - angle, l.swing - angle, old)
+    l.across = joint_axis(a, b, axis.cross(n), -l.swing, l.swing, old)
+    l.roll = joint_axis(a, b, axis, l.low - twist, l.high - twist, old)
+}
+priv fn joint_axis(a: HeapGo, b: HeapGo, n: Vec3, low: f32, high: f32, old: Vec3) -> JointAxis {
+    let k = n.dot(a.i.on(n).plus(b.i.on(n)))
+    JointAxis { n, low, high, push: old.dot(n), k: if k > 0.0 { 1.0 / k } else { 0.0 } }
+}
+priv fn JointAxis.impulse(r: JointAxis) -> Vec3 { r.n.times(r.push) }
+priv fn JointAxis.stop(mut r: JointAxis, mut a: HeapGo, mut b: HeapGo, drag: f32, bias: bool) {
+    // Friction can hold it still up to drag. At a stop the push may be stronger, but only inwards.
+    let rate = if bias { 0.35 / HEAP_H } else { 0.0 }
+    let lo = if r.low > 0.0 { r.low * rate } else { r.low / HEAP_H }
+    let hi = if r.high < 0.0 { r.high * rate } else { r.high / HEAP_H }
+    let rest = r.push - b.w.minus(a.w).dot(r.n) * r.k
+    let now = rest.clamp(-drag, drag).clamp(rest + lo * r.k, rest + hi * r.k)
+    let d = r.n.times(now - r.push)
+    r.push = now
+    a.w = a.w.minus(a.i.on(d))
+    b.w = b.w.plus(b.i.on(d))
+}
