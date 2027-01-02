@@ -18,6 +18,8 @@
 
 ORC BLOOD is a game engine for coding agents, written in [Blood](https://blood-lang.org/). Your agent writes the game, looks at pictures of it, plays it and checks it. There is no editor: everything goes through files and one command, `orc`. Today you play in your browser and say what should be different.
 
+**Why ORC BLOOD and not just Blood?** Everything a 3D game for one player needs is already inside. Not in it yet: endless landscapes, and boxes joined by hinges or ropes. [What that is, what it costs, and when plain Blood is enough](https://www.orcblood.dev/why).
+
 The engine core and your game are pure Blood (`caps: []`): they write a portable drawing command stream and WGSL shaders, and are not tied to the browser. What ships in `orc` today is the built-in WebGPU browser runner (`cli/web/`) and a headless software renderer (`orc see`). A native desktop or other host is meant to run the same games by reading [`cli/CONTRACT.md`](cli/CONTRACT.md), without changing game code; no native desktop runner ships in `orc` yet.
 
 <p align="center">

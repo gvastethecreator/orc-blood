@@ -54,3 +54,41 @@ export function lookedFor(canvas = document.createElement('canvas')) {
     return /swiftshader|llvmpipe|softpipe|swrast|basic render|software/i.test(text) ? { seen: 'soft', name: null } : { seen: 'held', name: cardName(text) };
   } catch { return { seen: 'none', name: null }; } finally { gl.getExtension('WEBGL_lose_context')?.loseContext(); }
 }
+
+/** What may lie before the card, in milliseconds of its work: two pictures at 60 a second. Counted in time and not in pictures, or a quick screen with 144 a
+ *  second would lose some: there the third is due before the browser has passed on that the first is done. */
+const AHEAD = 34;
+/** When the oldest has been on its way for so long, the card has become slow, whatever it took for the ones before. A quick one is asked and heard well within that. */
+const OLDEST = 50;
+/** A card that has said nothing for so long gets its next picture all the same. */
+const SILENT = 4000;
+
+/** What is on its way to the card. Nothing else stops a page from handing over more than a slow one can do, and then each picture waits for all that lie before
+ *  it: on a small chip more than half a second. The turn that finds it full draws nothing. That costs hardly a picture, for the card shows no more anyway. */
+export class Ahead {
+  constructor(now = () => performance.now()) { this.now = now; this.way = []; this.heard = 0; this.took = []; }
+  full() {
+    const now = this.now();
+    if (this.way.length < 2) return false;
+    // what the card needs for one: the least of the last three, so that one that was late for another reason costs nothing
+    const each = this.took.length ? Math.min(...this.took) : (now - this.way[0]) / 2;
+    if (this.way.length * each <= AHEAD && now - this.way[0] <= OLDEST) return false;
+    if (now - Math.max(this.heard, this.way.at(-1)) < SILENT) return true;
+    this.way = [];
+    return false;
+  }
+  /** One more is on its way. Gives what to call when it is done. */
+  sent() {
+    const way = this.way, at = this.now();
+    way.push(at);
+    return () => {
+      const i = way.indexOf(at), now = this.now();
+      // an answer to what nobody waits for any more
+      if (way !== this.way || i < 0) return;
+      way.splice(0, i + 1);
+      // it began when the one before it was done
+      this.took = [...this.took.slice(-2), now - Math.max(at, this.heard)];
+      this.heard = now;
+    };
+  }
+}

@@ -19,8 +19,9 @@ pub enum Gait { Walk, Trot, Gallop }
 /// `.Act(name, seconds, keys)`: poses in time, once through; see act.blood.
 pub enum Move { Go(str, Gait, f32), GoWith(str, Gait, f32, Vec<Do>), Rest(str), RestWith(str, Vec<Do>), Act(str, f32, Vec<Key>) }
 /// Whose legs it goes on, in `.Walk` and `.Trot`. `.Plain`: as every figure does. `.Cat`: on four legs, as a cat was measured; see cat.blood.
+/// `.Hoofed`: on four legs, and only in `.Walk`, as horses, sheep and reindeer were measured; see hoof.blood.
 @derive(Copy, Eq)
-pub enum Like { Plain, Cat }
+pub enum Like { Plain, Cat, Hoofed }
 pub struct Figure { pub lines: Vec<Line>, pub moves: Vec<Move>, pub like: Like = .Plain }
 
 /// A turn as four numbers, as the file has it.
@@ -546,7 +547,7 @@ priv fn stands(r: Rig, w: Way, t: f32, stride: f32, sink: f32, pace: f32, free: 
                     all[b] = glide
                     top = glide.p.add(glide.q.of(row.line[0].sub(rest)))
                 }
-                let (knee, heel, more) = bent(row.line.view_of(), top, end, s.more, s.flat)
+                let (knee, heel, more) = if w.like == .Hoofed { on_hoof(row.line.view_of(), row.pair == 1, top, end, part(t - down)) } else { bent(row.line.view_of(), top, end, s.more, s.flat) }
                 short = high(short, more)
                 let way = if n == 4 { [top, knee, heel, end] } else { [top, knee, end, end] }
                 for i in 0..n - 1 { all[first + i] = Stand { p: way[i], q: aimed(row.line[i + 1].sub(row.line[i]), way[i + 1].sub(way[i])) } }
@@ -575,6 +576,7 @@ pub fn tracked(r: Rig, name: str, gait: Gait, speed: f32, with: Vec<Do> = []) ->
     }
     if gait == .Gallop && r.pairs != 2 { fail beyond("$name has ${r.pairs * 2} legs: .Gallop is for four legs, use .Trot to run") }
     if r.like == .Cat { goes_like_a_cat(r, name, gait)? }
+    if r.like == .Hoofed && gait == .Walk { goes_on_hooves(r, name)? }
     let (w, h) = (Way { braced: both_hold(r, with.view_of()), ..way_of(gait, r.pairs) }, r.tall)
     w = way_like(w, r.like)
     if !(speed > 0.0 && speed < 1000.0) { fail beyond("$name goes $speed metres a second: that has to be above 0") }

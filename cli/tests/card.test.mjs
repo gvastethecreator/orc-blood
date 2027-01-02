@@ -9,7 +9,7 @@ import { after, before, test } from 'node:test';
 import { launch } from '../lib/browser.mjs';
 import { cannot, chromeHere, noWindow, switches } from '../lib/window.mjs';
 import { noCard } from '../web/cannot.js';
-import { LATER, PAUSES, cardName, findCard } from '../web/card.js';
+import { Ahead, LATER, PAUSES, cardName, findCard } from '../web/card.js';
 import { game } from './kit.mjs';
 import { APART, WINDOWS, interrupt } from './windows.mjs';
 
@@ -232,4 +232,93 @@ test('Chrome is only taken from where programs lie, and a window only opens wher
   assert.equal(noWindow({ platform: 'linux', env: { WAYLAND_DISPLAY: 'w' } }), null);
   assert.equal(noWindow({ platform: 'darwin', env: {} }), null);
   for (const env of [{}, { DISPLAY: ':0', CI: '1' }, { DISPLAY: ':0', SSH_TTY: 'x' }, { DISPLAY: ':0', ORC_NO_BROWSER: '1' }]) assert.ok(noWindow({ platform: 'linux', env }), JSON.stringify(env));
+});
+
+/** A card that needs `ms` for a picture, or `ms(now)`, does one after the other and says so `late` ms afterwards, behind a screen that asks for `hz` pictures a second.
+ *  `drawn`: when; `most`: so many were on their way at once; `waits`: how long each one took from handing over until it was done.
+ *  With `looks` the browser hears of it only every so many ms and when something is handed over; `kick`: a turn that draws nothing hands over an empty list. */
+function played({ ms, hz, late = 0, seconds = 10, looks = 0, kick = true, ahead = (now) => new Ahead(now) }) {
+  let now = 0, free = 0, most = 0, timer = 37;
+  const a = ahead(() => now), ends = [], drawn = [], waits = [];
+  for (let k = 0; k < seconds * hz; k++) {
+    const turn = k * 1000 / hz;
+    const hear = (until, at) => { while (ends.length && ends[0].at <= until) { const e = ends.shift(); now = at ?? e.at; e.done(); } };
+    if (looks) for (; timer <= turn; timer += looks) hear(timer, timer); else hear(turn);
+    now = turn;
+    const full = a.full();
+    if (looks && (!full || kick)) hear(turn, turn);
+    if (full) continue;
+    free = Math.max(free, now) + (typeof ms === 'function' ? ms(now) : ms);
+    drawn.push(now);
+    waits.push(free - now);
+    ends.push({ at: free + late, done: a.sent() });
+    most = Math.max(most, ends.length);
+  }
+  return { drawn, most, waits, each: (drawn.length - 1) / (drawn.at(-1) - drawn[0]) * 1000 };
+}
+const long = (list) => Math.max(...list.slice(30));
+
+test('a slow card never has a long line before it, and shows as many pictures as it can', () => {
+  for (const hz of [60, 120, 144]) for (const ms of [20, 24, 31, 42, 90]) {
+    const p = played({ ms, hz }), what = `${ms} ms at ${hz} a second: waits ${long(p.waits)} ms, ${p.each.toFixed(1)} a second`;
+    // what may lie before it, or the one the card is at, and itself
+    assert.ok(long(p.waits) <= Math.max(34, ms) + ms + 1, what);
+    // and evenly: no burst and then a pause
+    const between = p.drawn.slice(31).map((at, k) => at - p.drawn[30 + k]);
+    assert.ok(Math.max(...between) <= ms + 2 * 1000 / hz + 1, `${what}, up to ${Math.max(...between)} ms apart`);
+    // nothing is given away but what falls between two turns of the screen
+    assert.ok(p.each >= 1000 / (ms + 1000 / hz), what);
+  }
+});
+
+test('a quick card misses no turn, on a quick screen and with a browser that answers late', () => {
+  for (const [hz, ms] of [[60, 3], [60, 12], [60, 16], [120, 7], [144, 3], [144, 6.5], [240, 3]]) for (const late of [0, 4, 12, 20]) {
+    const p = played({ ms, hz, late });
+    const missed = Array.from({ length: 10 * hz }, (_, k) => k * 1000 / hz).filter((at) => !p.drawn.includes(at));
+    // at the very beginning, before the card has answered twice, nothing is known of it yet
+    assert.ok(missed.every((at) => at < 100), `${ms} ms at ${hz} a second, told ${late} ms late: missed at ${missed.slice(0, 9).map(Math.round)}`);
+  }
+});
+
+test('a browser that looks for finished pictures only now and then shows as many, because a turn that draws nothing hands over an empty list', () => {
+  let lost = 0;
+  for (const [hz, ms] of [[60, 12], [60, 20], [60, 24], [60, 31], [60, 42], [144, 8], [144, 15], [144, 31]]) {
+    const p = played({ ms, hz, looks: 100 }), most = Math.min(hz, 1000 / ms), what = `${ms} ms at ${hz} a second: ${p.each.toFixed(1)} of ${most.toFixed(1)}`;
+    assert.ok(p.each > most * 0.97, what);
+    const gaps = p.drawn.slice(31).map((at, k) => at - p.drawn[30 + k]);
+    // one turn more than with a browser that hears at once: it hears only when the next turn hands something over
+    assert.ok(Math.max(...gaps) <= ms + 3 * 1000 / hz + 1, `${what}, up to ${Math.max(...gaps).toFixed(0)} ms apart`);
+    lost = Math.max(lost, 1 - played({ ms, hz, looks: 100, kick: false }).each / most);
+  }
+  assert.ok(lost > 0.2, 'and without it some are lost, or this test would say nothing');
+});
+
+test('a quick card that is suddenly slow is noticed at once, not when a long line has come together', () => {
+  for (const hz of [60, 144]) for (const [before, then] of [[2.5, 300], [3, 50], [6, 40]]) {
+    const p = played({ ms: (now) => (now < 3000 ? before : then), hz }), what = `${before} to ${then} ms at ${hz} a second: waits ${Math.max(...p.waits).toFixed(0)} ms`;
+    // 50 ms of pictures may have come before anybody can know, and the turn after
+    assert.ok(Math.max(...p.waits) <= (Math.ceil(50 * hz / 1000) + 2) * then, what);
+    // and quick again when the card is
+    const q = played({ ms: (now) => (now < 3000 ? then : before), hz, seconds: 12 });
+    assert.equal(q.drawn.filter((at) => at > 5000).length, Array.from({ length: 12 * hz }, (_, k) => k * 1000 / hz).filter((at) => at > 5000).length, `${what}, and back`);
+  }
+});
+
+test('a card that says nothing gets its next picture after a while, and an answer from before counts for nothing', () => {
+  let now = 0;
+  const a = new Ahead(() => now), first = [a.sent(), a.sent()];
+  now = 100;
+  assert.ok(a.full());
+  now = 3900;
+  assert.ok(a.full());
+  now = 4100;
+  assert.ok(!a.full(), 'nobody waits for ever');
+  const next = a.sent();
+  for (const done of first) done();
+  now = 4200;
+  assert.ok(!a.full(), 'one is no line');
+  a.sent();
+  assert.ok(a.full(), 'the old answers have taken none of the new ones away');
+  next();
+  assert.ok(!a.full());
 });

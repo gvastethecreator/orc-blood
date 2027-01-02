@@ -1,0 +1,105 @@
+/// How an animal on hooves walks, for a figure that says `like: .Hoofed`. Nobody has published the whole walk of a deer joint by joint, so these are figures of horses, sheep and reindeer:
+/// - Hodson, Clayton and Lanovaz 2000 and 2001, horses: the wrist goes from 125 to 182 degrees and is bent most at 76 % of a step, the hock goes from 125 to 168, and stifle and hock bend together in the swing.
+/// - Faria and others 2014, sheep: the wrist goes from 105 to 176 degrees, the hock from 119 to 156, the stifle from 96 to 136.
+/// - Li and others 2020, reindeer: as long as the hoof carries, the wrist moves by about 5 degrees only.
+/// - Alexander and Jayes 1983: how long a step is for the speed and the height of the hips. Faber and others 2000, horses: the back bends by only a few degrees, twice in a step.
+/// The times of the hooves, how high they are lifted, the shoulder blade and how the body bobs are set by eye.
+namespace carve
+
+/// The wrist is this much more bent than at rest, in degrees, ten times in a step from when the hoof comes down. Horses: 57 between straightest and most bent, and that at 76 % of a step
+/// (Hodson and others 2000); next to nothing while the hoof carries (Li and others 2020).
+priv const WRIST: [f32; 10] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 48.0, 57.0, 22.0]
+/// Further than this, in radians, a hock never opens: at half a turn the leg would be straight, and beyond that it would fold ahead, which no hock can.
+priv const HOCK_OPEN: f32 = 2.97
+/// A hoof goes by what its joints do, not by how steep the bone over it stands.
+priv const UNUSED: [f32; 10] = [90.0, 90.0, 90.0, 90.0, 90.0, 90.0, 90.0, 90.0, 90.0, 90.0]
+/// `steps`: at a calm walk as long as Alexander and Jayes found them, 2.4 times the height of the hips at a Froude number of 1 and less with its power 0.34. All the rest by eye.
+priv const HOOF_WALK: Goes = Goes {
+    lag: 0.25, duty: 0.62, steps: 2.25, bob: 0.018, arch: 0.012,
+    legs: .Some(Legs {
+        hind: Paw { duty: 0.62, flat: 0.62, mid: 0.0, track: 0.85, out: 0.0, lift: 0.115, top: 0.42, steep: UNUSED, toes: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 24.0, 16.0, 2.0], meets: 0.6 },
+        front: Paw { duty: 0.62, flat: 0.62, mid: 0.0, track: 0.85, out: 0.0, lift: 0.125, top: 0.42, steep: UNUSED, toes: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 30.0, 20.0, 2.0], meets: 0.6 },
+        blade: Blade { turns: [-8.0, -6.0, -3.0, 0.0, 3.0, 6.0, 8.0, 5.0, -1.0, -6.5],
+        up: [-0.010, 0.0, 0.010, 0.014, 0.010, 0.0, -0.010, -0.012, -0.010, -0.012],
+        ahead: [0.040, 0.030, 0.015, 0.0, -0.015, -0.030, -0.040, -0.028, 0.002, 0.030] } }),
+}
+
+/// How a bone leans from `a` down to `b`, seen from the side, in radians: 0 is upright, above it the lower end is ahead.
+priv fn leans(a: V3, b: V3) -> f32 { std.f32.atan2(b.z - a.z, a.y - b.y) }
+/// The stifle and the hock of a hind leg, in radians, measured on the side to which they close: below half a turn they are bent the right way, above it the wrong one.
+priv fn stifle_of(l: [V3]) -> f32 { PI - leans(l[0], l[1]) + leans(l[1], l[2]) }
+priv fn hock_angle(l: [V3]) -> f32 { PI - leans(l[2], l[3]) + leans(l[1], l[2]) }
+priv const PI: f32 = 3.1415927
+
+/// Knee and heel of a hoofed leg from `top` to the ball at `end`, and how much too short it is. `a`: how far it is in its step.
+priv fn on_hoof(rest: [V3], front: bool, top: V3, end: V3, a: f32) -> (V3, V3, f32) { if front { strut(rest, top, end, high(ringed(WRIST, a), -3.0) * DEGREE) } else { tied(rest, top, end) } }
+
+/// A front leg is a strut: its wrist is as at rest but for `fold`, and the elbow does what is left. Where it doesn't come so far, the wrist opens.
+priv fn strut(rest: [V3], top: V3, end: V3, fold: f32) -> (V3, V3, f32) {
+    let (arm, fore, cannon) = (rest[1].distance(rest[0]), rest[2].distance(rest[1]), rest[3].distance(rest[2]))
+    let d = end.sub(top)
+    let far = d.length()
+    if !(far > 0.000001) { return (top, end, arm + fore + cannon) }
+    let bent_by = leans(rest[1], rest[2]) - leans(rest[2], rest[3]) + fold
+    let long = high(std.f32.sqrt(high(fore * fore + cannon * cannon + 2.0 * fore * cannon * bent_by.cos(), 0.0)), low(far - 0.998 * arm, 0.9999 * (fore + cannon)))
+    let (ahead, behind) = (at3(0.0, 0.0, 1.0), at3(0.0, 0.0, -1.0))
+    let elbow = between(top, d.unit(), far, arm, long, behind, behind)
+    let down = end.sub(elbow)
+    let wrist = between(elbow, down.unit(), down.length(), fore, cannon, if bent_by < 0.0 { behind } else { ahead }, ahead)
+    (elbow, wrist, high(far - arm - long, 0.0))
+}
+
+/// A hind leg with its heel so steep over the ball, in radians: hip, stifle, hock and ball, or nothing where thigh and shin don't reach.
+priv fn leg_with(rest: [V3], top: V3, end: V3, steep: f32) -> Option<Vec<V3>> {
+    let d = end.sub(top)
+    let heel = end.add(at3(-d.x / high(d.length(), 0.000001), steep.sin(), -steep.cos()).unit().mul(rest[3].distance(rest[2])))
+    let (thigh, shin, down) = (rest[1].distance(rest[0]), rest[2].distance(rest[1]), heel.sub(top))
+    let far = down.length()
+    if !(far > (thigh - shin).abs() * 1.0001 && far < (thigh + shin) * 0.9999 && far > 0.000001) { return .None }
+    .Some([top, between(top, down.unit(), far, thigh, shin, at3(0.0, 0.0, 1.0), at3(0.0, 0.0, 1.0)), heel, end])
+}
+/// How much further than the stifle the hock is from how it stands at rest, in radians, with the heel so steep.
+priv fn untied(rest: [V3], top: V3, end: V3, steep: f32) -> Option<f32> {
+    if leg_with(rest, top, end, steep) is .Some(l) { .Some(hock_angle(l.view_of()) - low(hock_angle(rest) + stifle_of(l.view_of()) - stifle_of(rest), HOCK_OPEN)) } else { .None }
+}
+/// Stifle and hock of a hoofed animal are tied together by sinews and can't bend one without the other. So both are always as far from how they stand at rest, and that leaves one way for the leg.
+/// It is sought from the steepness at rest outwards.
+priv fn tied(rest: [V3], top: V3, end: V3) -> (V3, V3, f32) {
+    let usual = std.f32.atan2(rest[2].y - rest[3].y, rest[3].z - rest[2].z)
+    let best: Option<(f32, f32)> = .None
+    let first = untied(rest, top, end, usual)
+    for way in [1.0f32, -1.0] {
+        let before = first
+        for i in 1..61u64 {
+            let (from, to) = (usual + way * (i - 1).to_f32() * 0.03, usual + way * i.to_f32() * 0.03)
+            let now = untied(rest, top, end, to)
+            if before is .Some(p) { if now is .Some(q) { if p * q <= 0.0 {
+                let (x, y) = (from, to)
+                for _ in 0..18u64 { let m = 0.5 * (x + y) ; if untied(rest, top, end, m) is .Some(o) { if o * p > 0.0 { x = m } else { y = m } } else { y = m } }
+                let far = (x - usual).abs()
+                if best is .Some(b) { if far < b.1 { best = .Some((x, far)) } } else { best = .Some((x, far)) }
+                break
+            } } }
+            before = now
+        }
+    }
+    if best is .Some(b) { if leg_with(rest, top, end, b.0) is .Some(l) { return (l[1], l[2], 0.0) } }
+    // there is no such way: the body has to come nearer
+    let (knee, heel, short) = bent(rest, top, end, 0.0, false)
+    (knee, heel, high(short, 0.01 * (rest[0].y - rest[3].y)))
+}
+
+/// Whether a leg with four points is bent like one on a hoof: behind the stifle points ahead and the hock back, and in front the elbow points back.
+priv fn bends_on_hooves(l: [V3], front: bool) -> bool { l[2].y > l[3].y && (if front { leans(l[0], l[1]) < leans(l[1], l[2]) } else { stifle_of(l) < HOCK_OPEN && hock_angle(l) < HOCK_OPEN }) }
+/// What keeps a figure from going on hooves, in words.
+priv fn goes_on_hooves(r: Rig, name: str) fails { Error } {
+    let placed: Vec<u64> = Vec.filled<u64>(4, 0)
+    let legs: u64 = 0
+    for l in r.rows { if l.does == .Leg { legs += 1 ; if l.side != 0.0 && l.pair < 2 { placed[l.pair * 2 + (if l.side < 0.0 { 1 } else { 0 })] += 1 } } }
+    if r.pairs != 2 || r.upright || legs != 4 || (placed.any { n => n != 1 }) { fail beyond("$name goes like .Hoofed, and that is for four legs under a level back, behind and in front a left and a right one") }
+    for l in r.rows {
+        if l.does != .Leg { continue }
+        if l.line.len() != 4 { fail beyond("$name goes like .Hoofed, and its leg ${l.name} has ${l.line.len()} points: it needs four, hip, stifle, hock and ball behind, and shoulder, elbow, wrist and ball in front") }
+        if !bends_on_hooves(l.line.view_of(), l.pair == 1) { fail beyond("$name goes like .Hoofed, and its leg ${l.name} doesn't bend like one: behind, the stifle points ahead and the hock back, and in front the elbow points back") }
+    }
+}
