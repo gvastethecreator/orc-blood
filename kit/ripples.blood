@@ -1,0 +1,133 @@
+/// Rings where something falls into water, and the wake of who wades, swims or drives in it. A game that paints them says so:
+/// `fn ripples() -> bool { true }` in its `impl kit.Game`.
+///
+///     // in `start`: lake: kit.water_plane(0.0, kit.Vec3 {}), rings: kit.ripples()
+///     // every step, after the hero's own:
+///     g.rings.wake([g.lake], g.hero.at, 0.4, g.hero.steer.velocity)           // for everybody in the water, and for boats
+///     if g.swim.splashed { g.rings.splash([g.lake], g.hero.at, 0.4, g.swim.splash_speed) }
+///     g.rings.step()                                                         // once
+///     p.ripples(g.rings)                                                     // in `draw`, beside `p.sea` or `p.pool`
+///
+/// They find the water by themselves, so ask for everybody, on dry land too: nothing happens there. They are only for the eye. The
+/// water stays as high as it is, nothing is pushed by them, and they don't belong in a save.
+namespace kit
+
+/// One ring as the picture gets it. `Picture.ripples` makes them.
+@derive(Copy, Eq, Show)
+pub struct Ripple {
+    /// Its middle, at the height of the water.
+    pub at: Vec3
+    /// From there to the ring, metres.
+    pub radius: f32
+    /// From one crest to the next, metres.
+    pub long: f32
+    /// How steep its waves are, 0 to 1. 0.1 is seen well.
+    pub steep: f32
+    /// How much foam it carries, 0 to 1.
+    pub foam: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct RingWave {
+    at: Vec3
+    flow: Vec3
+    /// Of what made it, metres from its middle.
+    wide: f32
+    long: f32
+    steep: f32
+    foam: f32
+    age: f32 = 0.0
+    life: f32
+    wake: bool
+}
+
+/// The rings of a game, at most 64. One more takes the place of the one that is nearly gone.
+pub struct Ripples { priv all: Vec<RingWave> = [] }
+pub fn ripples() -> Ripples { Ripples {} }
+
+/// So many are painted.
+priv const MOST_RINGS: u64 = 64
+/// So far above the water it still touches it, metres, and more when it is wide: a boat bobs.
+priv const TOUCHES: f32 = 0.1
+/// Slower than this against the water, metres a second, nobody leaves a wake.
+priv const TOO_SLOW: f32 = 0.3
+
+/// Something falls into the water at `at` or comes out of it. `wide`: metres from its middle to its side. `speed`: how fast up or down,
+/// metres a second. 12 is a leap from a rock three metres high. A little thing makes little rings that are soon gone.
+pub fn Ripples.splash(mut r: Ripples, fluids: [Fluid], at: Vec3, wide: f32, speed: f32) {
+    if !(speed.abs() > 0.2 && whole(speed)) { return }
+    let .Some((f, near)) = touched(fluids, at, wide) else { return }
+    let strong = near * speed.abs() / (speed.abs() + 3.0)
+    r.begin(f, at, wide, 0.8 * strong, 1.3 * strong - 0.4, 1.4, false)
+}
+
+/// Somebody or something moves through the water: `at` where the feet are, or the middle of a boat. Call it in every step for everybody
+/// who could be in it. `velocity` is the whole one, as `steer.velocity` or `raft.velocity` have it: what only drifts with a
+/// stream leaves no wake, and who stands in the stream has one.
+pub fn Ripples.wake(mut r: Ripples, fluids: [Fluid], at: Vec3, wide: f32, velocity: Vec3) {
+    if !whole3(velocity) { return }
+    let .Some((f, near)) = touched(fluids, at, wide) else { return }
+    let speed = velocity.minus(prop_vector(f.current)).level().length()
+    if !(speed > TOO_SLOW) { return }
+    // one after the other, closely enough that they join into a wedge. Old ones don't count, or nobody left a wake on the way back
+    let apart = (wide * 0.7).max(speed * 0.1)
+    let lately = 1.5 * apart / speed + STEP
+    if r.all.any({ w => w.wake && w.age <= lately && w.at.minus(at).level().length() < apart }) { return }
+    let strong = near * speed / (speed + 3.0)
+    r.begin(f, at, wide, 0.55 * strong, 1.1 * strong - 0.4, 1.1, true)
+}
+
+/// Once in every step.
+pub fn Ripples.step(mut r: Ripples) {
+    for k in 0..r.all.len() {
+        r.all[k].age += STEP
+        r.all[k].at = r.all[k].at.plus(r.all[k].flow.times(STEP))
+    }
+    r.all.retain { w => w.age < w.life }
+}
+/// None any more, after the hero was put elsewhere.
+pub fn Ripples.clear(mut r: Ripples) { r.all.clear() }
+/// How many there are just now.
+pub fn Ripples.count(r: Ripples) -> u64 { r.all.len() }
+
+/// Paints them on the sea and the pools of this picture, where the water is as high as it was when they began, to half a metre.
+pub fn Picture.ripples(mut p: Picture, r: Ripples) {
+    let back = (1.0 - p.between) * STEP
+    for w in r.all {
+        let age = (w.age - back).max(0.0)
+        let gone = age / w.life
+        // waves as long as these go as fast as this, and the further round the ring, the less is left for each place
+        let radius = w.wide + age * (9.8 * w.long / std.f32.TAU).sqrt()
+        let left = (1.0 - gone) * (1.0 - gone) * (w.wide / radius).sqrt() * (age * 12.0).min(1.0)
+        let froth = (1.0 - gone * 1.6).max(0.0)
+        p.rings.push(Ripple { at: w.at.minus(w.flow.times(back)), radius, long: w.long, steep: w.steep * left, foam: w.foam * froth * froth })
+    }
+}
+
+/// The water that something touches, and how much of its stir reaches the surface: 1 near it, 0 deep below.
+priv fn touched(fluids: [Fluid], at: Vec3, wide: f32) -> Option<(Fluid, f32)> {
+    if !(whole3(at) && wide > 0.0 && whole(wide)) { return .None }
+    let .Some(f) = fluid_round(fluids, at.minus(UP.times((wide * 0.15).clamp(TOUCHES, 0.5))), wide.max(0.1)) else { return .None }
+    let deep = wide * 4.0
+    let near = 1.0 - soft(deep * 0.7, deep, f.surface_y - at.y)
+    if near > 0.0 { .Some((f, near)) } else { .None }
+}
+
+priv fn Ripples.begin(mut r: Ripples, f: Fluid, at: Vec3, wide: f32, steep: f32, foam: f32, life: f32, wake: bool) {
+    // mud gives way and closes again
+    let (stir, stays) = if f.sink_pull > 0.0 { (0.5f32, 0.6f32) } else { (1.0f32, 1.0f32) }
+    let long = (wide * 1.2).clamp(0.15, 3.0)
+    // a pebble or a drop throws up none
+    let froth = if f.sink_pull > 0.0 { 0.0 } else { foam.clamp(0.0, 1.0) * soft(0.1, 0.4, wide) }
+    let w = RingWave {
+        at: vec3(at.x, f.surface_y, at.z), flow: prop_vector(f.current).level(), wide, long, wake,
+        steep: steep * stir, foam: froth, life: (life + 1.2 * long.sqrt()) * stays,
+    }
+    if r.all.len() < MOST_RINGS { r.all.push(w) ; return }
+    let (last, least) = (0u64, std.f32.INFINITY)
+    for k in 0..r.all.len() {
+        let left = r.all[k].life - r.all[k].age
+        if left < least { last = k ; least = left }
+    }
+    r.all[last] = w
+}

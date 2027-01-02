@@ -13,9 +13,9 @@ const NO_BELOW: str = "fn below(s: Spot, there: f32) -> vec4f { return vec4f(0.0
 
 fn Painter.prepare_pools(mut p: Painter) {
     p.pool_room = true
-    p.out.shader(POOL_SHADER, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$POOL_WGSL")
+    p.out.shader(POOL_SHADER, p.ringed("$FRAME_WGSL${sun.WGSL}$AIR_WGSL$POOL_WGSL"))
     let slot = render.VertexSlot { stride: POOL_BYTES, per_instance: true, attrs: [(0, 0, .F32x4), (1, 16, .F32x4), (2, 32, .F32x4), (3, 48, .F32x4)] }
-    p.out.pipeline(POOL_PIPELINE, render.Pipeline { shader: POOL_SHADER, layouts: [FRAME_LAYOUT, p.light.layout()], slots: [slot], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
+    p.out.pipeline(POOL_PIPELINE, render.Pipeline { shader: POOL_SHADER, layouts: [p.water_layout(), p.light.layout()], slots: [slot], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     p.out.buffer(POOLS, MOST_POOLS * POOL_BYTES.to_u64(), render.VERTEX)
 }
 
@@ -57,7 +57,7 @@ fn Painter.paint_pools(mut p: Painter, picture: kit.Picture, view: View) {
     p.out.write_buffer(POOLS, 0, b.view_of())
     p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .Some(render.DepthTarget { texture: DEPTH }))
     p.out.use_pipeline(POOL_PIPELINE)
-    p.out.use_group(0, FRAME_GROUP)
+    p.out.use_group(0, p.water_group())
     p.out.use_group(1, p.light.group())
     p.out.vertices(0, POOLS, 0)
     p.out.draw(6, count.to_u32(), 0, 0)

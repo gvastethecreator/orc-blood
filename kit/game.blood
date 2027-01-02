@@ -32,6 +32,8 @@ pub trait Game {
     fn soft_shadows() -> bool { false }
     /// ... for pools, and the sea from below or with moving sunlight on its bottom (`Picture.pool`, `Sea.below`, `Sea.caustics`), and waves on a beach (`Sea.surf`), ...
     fn pools() -> bool { false }
+    /// ... for rings and wakes on water (`Picture.ripples`), ...
+    fn ripples() -> bool { false }
     /// ... for reflections that fit a room (`Reflect.room`), ...
     fn rooms() -> bool { false }
     /// ... for other cameras on monitors (`Picture.screen`), ...
@@ -538,6 +540,7 @@ pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32) -> Picture {
     if G.cones() { r.note(p.mend_cones()) } else if (p.lamps.any { l => l.cone != 0.0 }) || !G.figures().is_empty() && (p.borne.any { b => b.lamp.cone != 0.0 }) { r.note(unsaid("has a lamp with a cone", "cones")) }
     if G.soft_shadows() { r.note(p.mend_soft()) } else if (p.lamps.any { l => l.size != 0.0 }) || !G.figures().is_empty() && (p.borne.any { b => b.lamp.size != 0.0 }) { r.note(unsaid("has a lamp with a `size`", "soft_shadows")) }
     if G.pools() { r.note(p.mend_pools()) } else if p.has_pools() { r.note(unsaid("has a pool, or a sea with `below`, `caustics` or `surf`", "pools")) ; p.pools.clear() }
+    if G.ripples() { r.note(p.mend_rings()) } else if !p.rings.is_empty() { r.note(unsaid("has rings on water", "ripples")) ; p.rings.clear() }
     if G.rooms() { r.note(p.mend_room()) } else if p.has_room() { r.note(unsaid("has a `reflect` with a `room`", "rooms")) ; if p.reflect is .Some(f) { p.reflect = .Some(Reflect { room: .None, ..f }) } }
     if !G.depth_of_field() && p.sharp_at > 0.0 { r.note(unsaid("uses `sharp_at`", "depth_of_field")) ; p.sharp_at = 0.0 }
     if G.meshes_change() { r.note(p.mend_meshes()) } else if !p.mesh_updates.is_empty() { r.note(unsaid("changes a shape", "meshes_change")) ; p.mesh_updates.clear() }

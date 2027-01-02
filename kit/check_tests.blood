@@ -381,6 +381,16 @@ test "bending the view ignores empty patches and reports numbers that are not fi
     assert p.mend_warps().is_empty()
 }
 
+test "rings on water need numbers, and only 64 are painted" {
+    let p = Picture.new()
+    let ring = Ripple { at: UP, radius: 1.0, long: 0.5, steep: 0.2 }
+    p.rings = [Ripple { radius: NONE, ..ring }, ring, Ripple { at: vec3(ENDLESS_FAR, 0.0, 0.0), ..ring }]
+    assert p.mend_rings().contains("Ring 0") && p.rings.len() == 1 && p.rings[0] == ring
+    assert p.mend_rings().is_empty()
+    for _ in 0..70u32 { p.rings.push(ring) }
+    assert p.mend_rings().contains("kit.ripples()") && p.rings.len() == 64
+}
+
 test "heat and the share of thermal vision stay in range" {
     let q = Picture.new()
     let eye = q.camera
@@ -399,6 +409,7 @@ test "heat and the share of thermal vision stay in range" {
 priv fn all_parts(mut p: Picture) {
     p.lamps.push(Lamp { at: UP, color: rgb(0xFFFFFF), way: AHEAD, cone: 0.6, size: 0.2 })
     p.pool(Liquid { at: UP })
+    p.rings.push(Ripple { at: UP, radius: 1.0, long: 0.5, steep: 0.2 })
     p.reflect = .Some(Reflect { room: .Some(ReflectionRoom { low: vec3(-1.0, -1.0, -1.0), high: vec3(1.0, 1.0, 1.0), at: Vec3 {} }) })
     p.sharp_at = 0.46
     p.thermal = 0.5
@@ -509,6 +520,7 @@ impl Game for Saying {
     fn cones() -> bool { true }
     fn soft_shadows() -> bool { true }
     fn pools() -> bool { true }
+    fn ripples() -> bool { true }
     fn rooms() -> bool { true }
     fn monitors() -> bool { true }
     fn wall_mirrors() -> bool { true }
@@ -539,7 +551,7 @@ test "soft shadows, pools, rooms, shapes behind walls, thermal vision and lost p
 test "a part that the game doesn't say it uses is left out and told, and stays when it says so" {
     let r = run<Silent>(1, 1)
     let p = r.picture(1.0)
-    assert !p.has_room() && p.reflect.is_some() && p.pools.is_empty() && p.mesh_updates.is_empty() && p.decals.is_empty() && p.screens.is_empty() && p.mirrors.is_empty() && p.warps.is_empty() && p.filter.is_none()
+    assert !p.has_room() && p.reflect.is_some() && p.pools.is_empty() && p.rings.is_empty() && p.mesh_updates.is_empty() && p.decals.is_empty() && p.screens.is_empty() && p.mirrors.is_empty() && p.warps.is_empty() && p.filter.is_none()
     assert p.lamps.len() == 1
     assert r.problem().contains("fn cones() -> bool { true }")
     assert p.sharp_at == 0.0
@@ -555,7 +567,7 @@ test "a part that the game doesn't say it uses is left out and told, and stays w
     let r = run<Saying>(1, 1)
     let p = r.picture(1.0)
     assert p.lamps.len() == 1 && p.lamps[0].cone == 0.6
-    assert p.has_room() && p.pools.len() == 1 && p.mesh_updates.len() == 1 && p.decals.len() == 1 && p.screens.len() == 1 && p.mirrors.len() == 1 && p.warps.len() == 1 && p.filter.is_some() && p.things[0].harm.shows() && p.sharp_at == 0.46 && p.things[0].refract == 0.5 && p.things[0].highlight.is_some() && p.thermal == 0.5
+    assert p.has_room() && p.pools.len() == 1 && p.rings.len() == 1 && p.mesh_updates.len() == 1 && p.decals.len() == 1 && p.screens.len() == 1 && p.mirrors.len() == 1 && p.warps.len() == 1 && p.filter.is_some() && p.things[0].harm.shows() && p.sharp_at == 0.46 && p.things[0].refract == 0.5 && p.things[0].highlight.is_some() && p.thermal == 0.5
     assert r.problem().is_empty()
 }
 

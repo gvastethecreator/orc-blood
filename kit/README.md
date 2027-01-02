@@ -48,6 +48,7 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `wreck.blood` | Things that crack and break where they are struck: clay, glass, stone, wood | `let w = kit.wreck(200)`, `let vases = w.kind(vase_bits(), .File(0))`, `w.stand(vases, at, kit.Turn {}, .Floor)`, `w.strike(at, way, 40.0)`, `w.step()`, `w.news`, `p.wreck(w)`; pieces from `orc crack` |
 | `ledge.blood` | Grab, shimmy, jump, climb and vault. Only solids count. Mesh colliders and heightfields have no rims here. | `kit.LedgeMode`, `kit.Ledge`, `kit.ledge()`, `ledge.active()`, `ledge.try_grab`, `ledge.step` |
 | `fluid.blood` | Water, mud and streams as the rules see them | `kit.Fluid`, `kit.water_plane(0.0, current)`, `kit.water_pool(basin, surface_y)`, `kit.swamp_pool(pit, surface_y, 3.0)`, `kit.fluid_at(fluids, at)` |
+| `ripples.blood` | Rings and wakes on water | `kit.ripples()`, `g.rings.splash(fluids, at, wide, speed)`, `g.rings.wake(fluids, at, wide, velocity)`, `g.rings.step()`, `p.ripples(g.rings)` in a game that says `ripples` |
 | `swim.blood` | Wade, swim, dive, climb out, sink in a bog | `kit.Swim`, `kit.swim()`, `swim.step(mut hero, want, rise, fluids, level)`, `swim.step_on(mut hero, want, rise, fluids, level, hills)`, `swim.pace()`, `swim.leap(mut hero, 0.6)` |
 | `impact.blood` | A hit that is felt: all stands still for a moment, and the camera shakes | `g.hit.lands(1.0)`, `let .Some(i) = g.hit.step(i) else { return }` |
 | `slowmo.blood` | Slow motion that keeps the same step | `kit.slowmo(0.25, 12)`, `g.slow.step(i, want)`, `g.slow.between(p.between)`, `g.slow.time(p.between)` |
@@ -601,12 +602,33 @@ At an edge or a jetty up to `climb` (0.6 m) above the water, swim towards it and
 - **Bogs:** `kit.swamp_pool(pit, 0.0, 3.0)` holds from the first step on and pulls down at 3 / 11 m/s. Holding up alone does not help. Until the chest is under, one can still get out at the edge. For a struggle let each press give a `leap` of 0.3. It lifts by that much, and at its top the bog has hold again. So from 2 m deep four presses a second bring one up in 2 seconds and ten in 1.4, but never higher than one leap above the mud. Kicking alone gets nobody out: push towards the edge as well. A smaller leap makes it harder, and with `!g.swim.underwater` in the question the bog has won once the eyes are under.
 - **Heavier:** a `buoyancy` below the walker's gravity (24) sinks whoever doesn't swim.
 - **To draw them:** a `kit.Fluid` shows nothing. Draw a lake with `p.sea`, a basin, stream or bog with `p.pool`, as high as `surface_y` and with `flow: river.current`.
-- **For the eye and ear:** `splashed` and `splash_speed` for spray and sound, `depth` and `in_fluid` for the figure's clip, `climbed` for the jump out.
+- **For the eye and ear:** `splashed` and `splash_speed` for spray and sound, `depth` and `in_fluid` for the figure's clip, `climbed` for the jump out. Rings and a wake: see below.
 - **For boats and things of your own:** `kit.fluid_at(fluids, at)` gives the fluid at a place, with `surface_y` and `current`. Ask a little below what floats.
 - **Loose things in water:** call `let under = barrel.float_in([g.lake], 0.5)` in every step before `barrel.step(g.level)`. The number is the weight against as much water: 0.2 a beach ball, 0.5 wood that lies half under, 0.9 ice, above 1 it sinks. A stream takes it along and round a post. Only a flat wall across the stream, or the exact middle of a post, holds it. `under` goes from 0 to 1, for a splash when it is no longer 0. In the hand it is left alone: call it after `hold_toward` and before `step`.
 - **A floating thing is one ball**, however long it is drawn: a log of 3 m with a ball of 0.2 m goes 1.3 m into a flat wall with its end. Draw it hardly longer than the ball, or take several props for it. Nothing holds those together, so the game has to.
 
 As when walking, the body is a ball at the feet. In a tunnel under water the head needs room of its own, and after moving somebody elsewhere start with a fresh `kit.swim()`.
+
+## Rings and wakes on water
+
+Water answers what moves in it: rings where something falls in, a wake behind whoever wades, swims or drives. Keep one `rings: kit.ripples()` for the whole game and say `fn ripples() -> bool { true }` in `impl kit.Game`.
+
+```blood
+let water = [g.lake, g.pond]
+g.rings.wake(water, g.hero.at, 0.4, g.hero.steer.velocity)
+g.rings.wake(water, g.raft.at, g.raft.radius, g.raft.velocity)
+if g.swim.splashed { g.rings.splash(water, g.hero.at, 0.4, g.swim.splash_speed) }
+g.rings.step()                                                         // once, after all of them
+p.ripples(g.rings)                                                     // in `draw`, beside `p.sea` or `p.pool`
+```
+
+- **They find the water by themselves**, in the same `kit.Fluid`s that `kit.Swim` gets. So ask in every step, on land too: on dry ground, on a bridge and deep below nothing happens. A fluid shows nothing itself: draw the water as high as its `surface_y`.
+- **`wide`** is half as wide as the thing is, metres. It makes the waves long or short: a pebble of 0.05 makes small rings that are soon gone, a raft of 1.2 long ones.
+- **`speed`** of a splash is how fast it falls in, metres a second, up or down. For something loose ask once, in the step in which `barrel.float_in(..)` is no longer 0.
+- **In a stream** the rings drift with `current`, and the wake goes by the speed against the water. What only drifts has none, and a post has one: `g.rings.wake(water, post, 0.3, kit.Vec3 {})`.
+- **Foam** comes with fast and large things. On a sea it goes by `Sea.foam`. Mud has none, and its rings are soon gone.
+- At most 64 are there at once, and a new one takes the place of the one that is nearly gone. A swimmer or a boat at full speed has about twenty.
+- They are light and foam on a flat surface. The water stays as high as it is, nothing is pushed, and rings don't come back from a wall. They lie on the sea, also seen from below, and on pools, but not in the mirror of a wet floor. They don't belong in a save.
 
 ## A camera with weight
 

@@ -29,6 +29,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `kit.Lift` is a lift with floors: `kit.lift(slab, [0.0, 4.0, 8.0]).doored(door)`, then `l.call(2)` and `l.step_by([hero])`. It stops for every call on its way, opens its door only where it stands, and waits for who stands under it.
 - `kit.WallRun` lets a walker run along a wall: `run.step(mut hero, want, level)` after the hero's step and before that of `kit.WallJump`, which jumps off it. `run.lean(camera, p.between, p.calm)` tips the picture a little.
 - `Prop.float_in` lets a loose thing float, drift with a stream or sink. `let under = barrel.float_in([g.lake], 0.5)` before `barrel.step(g.level)`. 0.5 is wood that lies half under, above 1 it sinks.
+- Rings and wakes on water, in a game that says `fn ripples() -> bool { true }`: keep a `rings: kit.ripples()`, call `g.rings.wake([g.lake], g.hero.at, 0.4, g.hero.steer.velocity)` in every step for whoever wades, swims or drives, `g.rings.splash([g.lake], at, 0.4, speed)` where something falls in, `g.rings.step()` once, and `p.ripples(g.rings)` in `draw`. They show on the sea, in the surf and on pools, and drift with the current. `orc help ripples`.
 - A figure can lose a part: `g.orc.sever(mut g.h, "shoulder.R", middle, size, fly)` takes off everything on that joint and lets it fall into the heap, `p.limb(arm, g.h)` draws it there in a game that says `fn severs() -> bool { true }`, and `a.lose(joint)` only takes it away. Any file with a skeleton will do.
 
 ### Mended

@@ -55,6 +55,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     if G.harms() { painter.has_harms() }
     if G.filters() { painter.has_filters() }
     if G.highlights() { painter.has_heat() }
+    if G.ripples() { painter.has_ripples() }
     if G.depth_of_field() { painter.prepare_with_focus(G.meshes(l)) } else { painter.prepare(G.meshes(l)) }
     let about = G.about()
     painter.reflections_are(about.reflections())

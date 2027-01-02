@@ -1,0 +1,65 @@
+/// Rings and wakes on water (kit.Ripples): they tilt the surface of the sea and of pools and lay foam on it. Their part of those shaders is put
+/// in only for a game that says `ripples`; no other names these texts, so they aren't in it.
+namespace plain
+
+priv const RINGS_LAYOUT: u32 = 6084
+priv const RINGS_GROUP: u32 = 6085
+priv const RINGS: u32 = 6086
+priv const MOST_RINGS: u64 = 64
+/// How many there are, a box round them, and two times four numbers for each, as ripples.wgsl has it.
+priv const RINGS_BYTES: u64 = 2080
+
+/// Each of these places is there once in sea.wgsl, below.wgsl or pool.wgsl: ripples_tests.blood looks.
+/// A pool mirrors only the plain light of the sky, so there they have to be steeper to be seen.
+priv const RING_CHANGES: [(str, str); 5] = [
+    ("let slope = slope_at(world, pixel * 0.5);\n", "let rung = rings_at(place);\n  let slope = slope_at(world, pixel * 0.5) + rung.xy;\n"),
+    ("* 0.9 * frame.sea_at.w);", "* 0.9 * frame.sea_at.w + rung.z * smoothstep(0.3, 0.7, torn) * (1.0 - 0.6 * saturate(pixel * 5.0)) * min(frame.sea_at.w, 1.0));"),
+    ("let slope = slope_at(s.way.xz * surface + sun.eye.xz, pixel);", "let slope = slope_at(s.way.xz * surface + sun.eye.xz, pixel) + rings_at(s.way * surface).xy;"),
+    ("let normal = normalize(vec3f(rolls.x * p.flow.z * 0.32, 1.0, rolls.y * p.flow.z * 0.32));", "let rung = rings_at(p.place);\n  let normal = normalize(vec3f(rolls.x * p.flow.z * 0.32 - rung.x * 2.5, 1.0, rolls.y * p.flow.z * 0.32 - rung.y * 2.5));"),
+    ("let foam = 1.0 - smoothstep(0.0, 0.13 + 0.06 * bend.x, margin);", "let foam = max(1.0 - smoothstep(0.0, 0.13 + 0.06 * bend.x, margin), saturate(rung.z) * (0.7 + 0.2 * bend.x));"),
+]
+
+/// Before `prepare`, which makes the shaders. So nothing has to be compiled when the first stone falls.
+fn Painter.has_ripples(mut p: Painter) {
+    p.ring_changes = [(at.clone(), new.clone()) for (at, new) in RING_CHANGES]
+    // the two shaders begin with these
+    for at in ["struct Spot {\n", "struct Patch {\n"] { p.ring_changes.push((at.clone(), "$RIPPLES_WGSL$at")) }
+}
+/// A shader of water, as this game needs it.
+fn Painter.ringed(p: Painter, code: str) -> str {
+    if p.ring_changes.is_empty() { return code.clone() }
+    let out = code.clone()
+    for (at, new) in p.ring_changes { out = swapped(out, at, new) }
+    out
+}
+fn Painter.prepare_rings(mut p: Painter) {
+    p.out.layout(RINGS_LAYOUT, [.Uniform, .Uniform])
+    p.out.buffer(RINGS, RINGS_BYTES, render.UNIFORM)
+    p.out.group(RINGS_GROUP, RINGS_LAYOUT, [(.Uniform, FRAME), (.Uniform, RINGS)])
+}
+/// What the shaders of water have in their first place.
+fn Painter.water_layout(p: Painter) -> u32 { if p.ring_changes.is_empty() { FRAME_LAYOUT } else { RINGS_LAYOUT } }
+fn Painter.water_group(p: Painter) -> u32 { if p.ring_changes.is_empty() { FRAME_GROUP } else { RINGS_GROUP } }
+
+/// Before the first pass that paints water.
+fn Painter.send_rings(mut p: Painter, picture: kit.Picture) {
+    let rows = std.bytes.Bytes.new()
+    let (count, low, high) = (0u64, kit.vec3(1.0e12, 0.0, 1.0e12), kit.vec3(-1.0e12, 0.0, -1.0e12))
+    for r in picture.rings {
+        if count == MOST_RINGS { break }
+        if !(r.radius >= 0.0 && r.long > 0.0 && r.steep > 0.0) { continue }
+        let at = r.at.minus(picture.camera.at)
+        let band = r.long * 0.8
+        if !put(mut rows, [at.x, at.y, at.z, r.radius, std.f32.TAU / r.long, r.steep.min(1.0), r.foam.clamp(0.0, 1.0), band]) { continue }
+        let round = r.radius + band * 2.4
+        low = kit.vec3(low.x.min(at.x - round), 0.0, low.z.min(at.z - round))
+        high = kit.vec3(high.x.max(at.x + round), 0.0, high.z.max(at.z + round))
+        count += 1
+    }
+    if count == 0 && !p.ringing { return }
+    p.ringing = count > 0
+    let head = std.bytes.Bytes.new()
+    let _ = put(mut head, [count.to_f32(), 0.0, 0.0, 0.0, low.x, low.z, high.x, high.z])
+    p.out.write_buffer(RINGS, 0, head.view_of())
+    if count > 0 { p.out.write_buffer(RINGS, 32, rows.view_of()) }
+}

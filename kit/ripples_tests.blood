@@ -1,0 +1,115 @@
+namespace kit
+
+fn ripple_lake() -> Fluid { water_plane(0.0, Vec3 {}) }
+fn ripple_picture(r: Ripples, between: f32) -> Picture {
+    let p = Picture.new()
+    p.between = between
+    p.ripples(r)
+    p
+}
+
+test "ripples: a splash is a ring on the water that grows, gets flat and is gone" {
+    let r = ripples()
+    r.splash([ripple_lake()], vec3(3.0, -0.4, 2.0), 0.4, 8.0)
+    assert r.count() == 1
+    let (radius, steep) = (0.0f32, 1.0f32)
+    for k in 0..240u32 {
+        r.step()
+        if r.count() == 0 { assert k > 60 ; break }
+        let ring = ripple_picture(r, 1.0).rings[0]
+        assert ring.at == vec3(3.0, 0.0, 2.0) && ring.radius > radius
+        if k > 6 { assert ring.steep < steep }
+        radius = ring.radius
+        steep = ring.steep
+    }
+    assert r.count() == 0 && radius > 1.0 && radius < 4.0 && steep < 0.01
+}
+
+test "ripples: nothing happens on dry land, on a bridge, deep below, or with a number that is none" {
+    let lake = ripple_lake()
+    let nan = std.f32.NAN
+    let r = ripples()
+    for (at, wide, speed) in [(vec3(0.0, 0.2, 0.0), 0.4f32, 8.0f32), (vec3(0.0, -3.0, 0.0), 0.4, 8.0), (vec3(0.0, -0.2, 0.0), 0.0, 8.0), (vec3(0.0, -0.2, 0.0), nan, 8.0),
+        (vec3(0.0, -0.2, 0.0), 0.4, nan), (vec3(0.0, -0.2, 0.0), 0.4, std.f32.INFINITY), (vec3(0.0, -0.2, 0.0), 0.4, 0.0), (vec3(nan, -0.2, 0.0), 0.4, 8.0)] {
+        r.splash([lake], at, wide, speed)
+        r.wake([lake], at, wide, vec3(speed, 0.0, 0.0))
+    }
+    r.splash([], vec3(0.0, -0.2, 0.0), 0.4, 8.0)
+    let basin = water_pool(block(vec3(0.0, -1.0, 0.0), vec3(4.0, 2.0, 4.0)), 0.0)
+    r.splash([basin], vec3(5.0, -0.2, 0.0), 0.4, 8.0)
+    assert r.count() == 0
+    // what stands exactly at the surface touches it, as a boat does
+    r.wake([lake], Vec3 {}, 1.2, vec3(4.0, 0.0, 0.0))
+    r.splash([basin], vec3(1.0, 0.0, 0.0), 0.4, 8.0)
+    assert r.count() == 2
+}
+
+test "ripples: who moves leaves rings evenly behind, on the way back too, and who drifts leaves none" {
+    let stream = water_plane(0.0, vec3(2.0, 0.0, 0.0))
+    let r = ripples()
+    for _ in 0..120u32 { r.wake([stream], vec3(0.0, -0.5, 0.0), 0.4, vec3(2.0, 0.0, 0.0)) ; r.step() }
+    assert r.count() == 0
+    // to stand in a stream is to move against it
+    for _ in 0..120u32 { r.wake([stream], vec3(0.0, -0.5, 0.0), 0.4, Vec3 {}) ; r.step() }
+    assert r.count() > 4
+    r.clear()
+    let x = 0.0f32
+    for k in 0..180u32 {
+        let speed = if k < 90 { 4.0f32 } else { -4.0 }
+        x += speed * STEP
+        r.wake([ripple_lake()], vec3(x, -0.5, 0.0), 0.4, vec3(speed, 0.0, 0.0))
+        r.step()
+        if k == 89 || k == 179 { assert r.count() >= 10 && r.count() <= 24 }
+    }
+    // the youngest is where the swimmer is
+    let rings = ripple_picture(r, 1.0).rings
+    assert (rings[rings.len() - 1].at.x - x).abs() < 0.5
+}
+
+test "ripples: a boat leaves its wake without a gap while the waves lift and lower it" {
+    for radius in [0.4f32, 1.2, 3.0] {
+        let b = boat(Vec3 {}, 0.0, radius)
+        let (r, high) = (ripples(), 0.0f32)
+        for k in 0..600u32 {
+            b.step(1.0, 0.0, 0.0, Vec3 {}, [])
+            r.wake([ripple_lake()], b.at, radius, b.velocity)
+            r.step()
+            high = high.max(b.at.y)
+            if k < 60 { continue }
+            let rings = ripple_picture(r, 1.0).rings
+            assert rings.len() > 0 && rings[rings.len() - 1].at.minus(b.at).level().length() < radius + 0.5
+        }
+        assert high > 0.05
+    }
+}
+
+test "ripples: they go with the stream, and between two steps they are between" {
+    let r = ripples()
+    r.splash([water_plane(1.0, vec3(3.0, 0.0, 0.0))], vec3(0.0, 0.8, 0.0), 0.5, 6.0)
+    for _ in 0..30u32 { r.step() }
+    let (a, b, c) = (ripple_picture(r, 0.0).rings[0], ripple_picture(r, 0.5).rings[0], ripple_picture(r, 1.0).rings[0])
+    assert (c.at.x - 1.5).abs() < 0.001 && c.at.y == 1.0 && (c.at.x - a.at.x - 0.05).abs() < 0.001
+    assert a.radius < b.radius && b.radius < c.radius && a.at.x < b.at.x && b.at.x < c.at.x
+}
+
+test "ripples: never more than 64, and a new one takes the place of the oldest" {
+    let r = ripples()
+    for k in 0..200u32 {
+        r.splash([ripple_lake()], vec3(k.to_f32(), 0.0, 0.0), 0.5, 5.0)
+        r.step()
+        assert r.count() <= 64
+    }
+    let rings = ripple_picture(r, 1.0).rings
+    assert rings.len() == 64 && rings.any({ w => w.at.x == 199.0 }) && rings.all({ w => w.at.x > 130.0 })
+}
+
+test "ripples: a little thing makes little rings, and mud stirs less than water" {
+    let (stone, log, bog) = (ripples(), ripples(), ripples())
+    let at = vec3(0.0, 0.0, 0.0)
+    stone.splash([ripple_lake()], at, 0.05, 6.0)
+    log.splash([ripple_lake()], at, 1.0, 6.0)
+    bog.splash([swamp_pool(block(vec3(0.0, -1.0, 0.0), vec3(4.0, 2.0, 4.0)), 0.0, 3.0)], at, 1.0, 6.0)
+    for _ in 0..12u32 { stone.step() ; log.step() ; bog.step() }
+    let (a, b, c) = (ripple_picture(stone, 1.0).rings[0], ripple_picture(log, 1.0).rings[0], ripple_picture(bog, 1.0).rings[0])
+    assert a.long < b.long && a.radius < b.radius && c.steep < b.steep && c.foam == 0.0 && b.foam > 0.0
+}

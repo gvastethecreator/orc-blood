@@ -35,6 +35,7 @@ impl kit.Game for Play {
     fn cones() -> bool { true }
     fn soft_shadows() -> bool { true }
     fn pools() -> bool { true }
+    fn ripples() -> bool { true }
     fn rooms() -> bool { true }
     fn monitors() -> bool { true }
     fn wall_mirrors() -> bool { true }
@@ -73,6 +74,7 @@ impl kit.Game for Play {
         p.painted_light = g.clock > 30
         p.sea = .Some(kit.Sea { level: -0.4, below: true, caustics: 0.5 })
         p.pool(kit.Liquid { at: kit.vec3(1.1, 0.02, 2.0), color: kit.rgb(0x296A70) })
+        p.rings.push(kit.Ripple { at: kit.vec3(1.1, 0.02, 2.0), radius: 0.6, long: 0.4, steep: 0.2, foam: 0.3 })
         p.wet = .Some(kit.Wet { level: 0.0, much: 0.45 })
         p.beams = .Some(kit.Beams { much: 0.04, reach: 18.0 })
         p.reflect = .Some(kit.Reflect { map: 0, room: .Some(kit.ReflectionRoom { low: kit.vec3(-8.0, 0.0, -20.0), high: kit.vec3(8.0, 4.0, 4.0), at: kit.vec3(0.0, 1.5, -2.0) }) })

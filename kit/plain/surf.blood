@@ -17,6 +17,6 @@ fn surf_of(sea: Option<kit.Sea>) -> f32 { if sea is .Some(s) { s.surf.clamp(0.0,
 /// Nothing to compile until a picture has such waves.
 fn Painter.prepare_surf(mut p: Painter) {
     p.surf_room = true
-    p.out.shader(SURF_SHADER, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$HEAVENS_WGSL$SURF_WGSL${surf_sea()}${p.below}")
-    p.out.pipeline(SURF, render.Pipeline { shader: SURF_SHADER, layouts: [FRAME_LAYOUT, p.light.layout(), DEPTH_LAYOUT, SEEN_LAYOUT], targets: [.Rgba16Float], cull: 0, blend: 1 })
+    p.out.shader(SURF_SHADER, p.ringed("$FRAME_WGSL${sun.WGSL}$AIR_WGSL$HEAVENS_WGSL$SURF_WGSL${surf_sea()}${p.below}"))
+    p.out.pipeline(SURF, render.Pipeline { shader: SURF_SHADER, layouts: [p.water_layout(), p.light.layout(), DEPTH_LAYOUT, SEEN_LAYOUT], targets: [.Rgba16Float], cull: 0, blend: 1 })
 }
