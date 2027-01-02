@@ -1352,7 +1352,7 @@ test "scenes: about omits when empty, lists when present, resets camera, keeps p
     let plain_buf: Vec<u8> = Vec.filled(256, 0u8)
     let plain_n = about<LampStatsGame>(mut plain_buf)
     let plain_text = try std.text.from_utf8_slice(plain_buf[0..plain_n.to_u64()])
-    assert plain_text is .Ok(t) && !t.contains("\"scenes\"")
+    assert plain_text is .Ok(t) && !t.contains("\"scenes\"") && !t.contains("\"store\"")
 
     let buf: Vec<u8> = Vec.filled(256, 0u8)
     let n = about<SceneGame>(mut buf)

@@ -24,9 +24,10 @@ priv fn filled(made: [Command]) -> u32 {
     many
 }
 
-test "the store and all that fills it stay under 32 MB on the medium level and under 16 on the low one, and the high one has none" {
-    for (level, most) in [(0u32, 16u64), (1, 32)] {
+test "the store and all that fills it stay under 32 MB on the medium level and under 16 on the low one, 24 in a game that asks for more, and the high one has none" {
+    for (level, larger, most) in [(0u32, false, 16u64), (0, true, 24), (1, false, 32)] {
         let p = Painter.new(level)
+        p.stored.larger = larger
         p.prepare([])
         let all = 0u64
         for _ in 0..20u32 { for c in painted(mut p, old_room(), 1536, 864) {
@@ -93,7 +94,7 @@ test "the card is told only what has changed in the table" {
     let p = Painter.new(1)
     p.prepare([])
     let q = old_room()
-    let all: Vec<u32> = Vec.filled((TILES_WIDE * rows_of(p.level)).to_u64() * 256 + MOST_ENTRIES, 0u32)
+    let all: Vec<u32> = Vec.filled((TILES_WIDE * rows_of(p.level, p.stored.larger)).to_u64() * 256 + MOST_ENTRIES, 0u32)
     for n in 0..30u32 {
         q.camera.at.x = 2.0 - n.to_f32() * 0.1
         for c in painted(mut p, q, 1536, 864) { if c.code == OP_WRITE_BUFFER && c.words[0] == STORE_TABLE { for k in 0..(c.words[2] / 4).to_u64() { all[(c.words[1] / 4).to_u64() + k] = c.words[3 + k] } } }
@@ -300,4 +301,50 @@ test "without a jump of the view no scene begins: who looks at the sky and down 
         }
         assert p.stored.sheets[0].there == FADE && p.wrong.is_empty()
     } }
+}
+
+struct Ages {}
+impl kit.Game for Ages {
+    fn about() -> kit.About { kit.about("ages") }
+    fn meshes(_level: u32) -> Vec<kit.Mesh> { [] }
+    fn wears() -> bool { true }
+    fn start(_seed: u64, _level: u32) -> Self { Ages {} }
+    fn step(mut g: Self, _i: kit.Input, mut _s: kit.Sound) {}
+    fn draw(_g: Self, mut p: kit.Picture) { p.add(kit.Thing { shape: .Box, at: kit.vec3(0.0, 0.0, 0.0) }) }
+    fn state(_g: Self) -> kit.State { .Playing }
+    fn numbers(_g: Self, mut _n: kit.Numbers) {}
+    fn auto(_g: Self) -> Option<kit.Moves> { .None }
+}
+struct AgesSharp {}
+impl kit.Game for AgesSharp {
+    fn about() -> kit.About { kit.about("ages") }
+    fn meshes(_level: u32) -> Vec<kit.Mesh> { [] }
+    fn wears() -> bool { true }
+    fn wears_sharp() -> bool { true }
+    fn start(_seed: u64, _level: u32) -> Self { AgesSharp {} }
+    fn step(mut g: Self, _i: kit.Input, mut _s: kit.Sound) {}
+    fn draw(_g: Self, mut p: kit.Picture) { p.add(kit.Thing { shape: .Box, at: kit.vec3(0.0, 0.0, 0.0) }) }
+    fn state(_g: Self) -> kit.State { .Playing }
+    fn numbers(_g: Self, mut _n: kit.Numbers) {}
+    fn auto(_g: Self) -> Option<kit.Moves> { .None }
+}
+priv fn told_about<G: kit.Game>() -> str {
+    let buf: Vec<u8> = Vec.filled(256, 0u8)
+    let n = about<G>(mut buf)
+    if (try std.text.from_utf8_slice(buf[0..n.to_u64()])) is .Ok(t) { t.clone() } else { "" }
+}
+// The larger store makes every second picture of a small card late (`rows_of`), so nobody may get it without asking.
+test "only a game that says wears_sharp gets the larger store, on the low level, from its start on" {
+    for level in [0u32, 1, 2] {
+        let s = open<Ages>(1, level)
+        assert !s.painter.stored.larger && !s.painter.worn.ready && s.painter.stored.tiles.all.is_empty()
+    }
+    // 4: the page begins anew, for the card had no room
+    for (level, larger, made, tiles) in [(0u32, true, true, 416u64), (4, false, true, 160), (1, false, false, 0), (2, false, false, 0)] {
+        let s = open<AgesSharp>(1, level)
+        assert s.painter.stored.larger == larger && s.painter.worn.ready == made
+        assert s.painter.stored.tiles.all.len() == tiles
+        assert s.painter.level == (if level == 4 { 0 } else { level })
+    }
+    assert !told_about<Ages>().contains("store") && told_about<AgesSharp>().contains("{\"store\":true,")
 }

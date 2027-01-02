@@ -19,6 +19,8 @@ priv const FINENESS: f32 = 1.0
 priv const ENOUGH: f32 = 72.0
 /// So much of it counts for what is out of view: if somebody turns round, it is there, only less fine.
 priv const BEHIND: f32 = 0.125
+/// The same for the larger store of the low level: it has room for more, and there each piece that is missing after a turn is seen most.
+priv const BEHIND_LARGER: f32 = 0.25
 /// After so many pictures without a change something counts as standing still. Some games move things only in every second picture.
 const STILL: u32 = 10
 /// What needs fewer points (some 13 pixels) is a speck and keeps its plain colour; what is out of view has to be larger, or a handful of bolts behind somebody's back
@@ -88,9 +90,9 @@ fn Sheet.root(s: Sheet, which: u64) -> u64 {
     level
 }
 
-/// A piece that should be there, whose it is among the sheets, and how many points it needs.
+/// A piece that should be there, whose it is among the sheets, how many points it needs, and whether anybody sees it.
 @derive(Copy)
-struct Want { piece: Patch, sheet: u64, points: f32 }
+struct Want { piece: Patch, sheet: u64, points: f32, seen: bool = true }
 /// What one needs to know of a sheet to choose: the eye and the sides of the view by the sheet's own axes.
 struct Look { eye: kit.Vec3, bounds: Vec<Bound> }
 fn look_at(s: Sheet, sight: Sight) -> Look {
@@ -121,17 +123,19 @@ priv fn points_and_seen(s: Sheet, look: Look, p: Patch, pixels: f32) -> (f32, bo
     (points, true)
 }
 /// Somebody who looks: the main camera, a monitor's or that of a mirror on a wall. `pixels`: how many for a metre one metre away.
-struct Watch { sight: Sight, pixels: f32 }
-/// As many points as the one needs who sees it best, and whether it is more than a speck for anybody. `looks`: one for each of `eyes`, for this sheet.
-priv fn points_for_all(s: Sheet, looks: [Look], eyes: [Watch], p: Patch) -> (f32, bool) {
-    let (most, counts) = (0.0f32, false)
+/// `behind`: how much that counts which lies outside the view.
+struct Watch { sight: Sight, pixels: f32, behind: f32 = BEHIND }
+/// As many points as the one needs who sees it best, whether it is more than a speck for anybody, and whether anybody sees it. `looks`: one for each of `eyes`, for this sheet.
+priv fn points_for_all(s: Sheet, looks: [Look], eyes: [Watch], p: Patch) -> (f32, bool, bool) {
+    let (most, counts, by_any) = (0.0f32, false, false)
     for k in 0..looks.len() {
         let (full, seen) = points_and_seen(s, looks[k], p, eyes[k].pixels)
-        let points = if seen { full } else { full * BEHIND }
+        let points = if seen { full } else { full * eyes[k].behind }
         most = most.max(points)
         if points >= (if seen { SPECK } else { SPECK_BEHIND }) { counts = true }
+        if seen { by_any = true }
     }
-    (most, counts)
+    (most, counts, by_any)
 }
 /// For one who looks alone.
 fn choose(sheets: [Sheet], sight: Sight, pixels: f32, room: u64) -> Vec<Want> { choose_for(sheets, [Watch { sight: Sight { eye: sight.eye, bounds: sight.bounds.clone() }, pixels }], room) }
@@ -151,8 +155,8 @@ fn choose_for(sheets: [Sheet], eyes: [Watch], room: u64) -> Vec<Want> {
             let wide = sheets[n].wide(root)
             for i in 0..std.num.max((hu * 2.0 / wide - 0.001).ceil().to_u64(), 1) { for j in 0..std.num.max((hv * 2.0 / wide - 0.001).ceil().to_u64(), 1) {
                 let piece = Patch { slot: sheets[n].slot, side, level: root, i, j }
-                let (points, counts) = points_for_all(sheets[n], looks[n], eyes, piece)
-                if counts { heaps[heap_of(points)].push(Want { piece, sheet: n, points }) ; many += 1 }
+                let (points, counts, seen) = points_for_all(sheets[n], looks[n], eyes, piece)
+                if counts { heaps[heap_of(points)].push(Want { piece, sheet: n, points, seen }) ; many += 1 }
             } }
         }
     }
@@ -171,12 +175,18 @@ fn choose_for(sheets: [Sheet], eyes: [Watch], room: u64) -> Vec<Want> {
             many -= 1
             for (x, y) in [(0u64, 0u64), (1, 0), (0, 1), (1, 1)] {
                 let half = Patch { slot: p.slot, side: p.side, level: p.level - 1, i: p.i * 2 + x, j: p.j * 2 + y }
-                let (points, _) = points_for_all(sheets[w.sheet], looks[w.sheet], eyes, half)
-                if points > 0.0 { heaps[std.num.min(heap_of(points), h)].push(Want { piece: half, sheet: w.sheet, points }) ; many += 1 }
+                let (points, _, seen) = points_for_all(sheets[w.sheet], looks[w.sheet], eyes, half)
+                if points > 0.0 { heaps[std.num.min(heap_of(points), h)].push(Want { piece: half, sheet: w.sheet, points, seen }) ; many += 1 }
             }
         }
     }
     out
+}
+/// For the larger store of the low level. What is in view is drawn first and what is behind afterwards, or after a turn the view would wait for the wall behind one's back.
+fn in_view_first(mut wants: Vec<Want>) {
+    let behind: Vec<Want> = [w for w in wants if !w.seen]
+    wants.retain { w => w.seen }
+    for w in behind { wants.push(w) }
 }
 
 /// What lies in a tile. `key` 0: nothing. `used`: the last picture that showed it; `made`: the picture in which it was drawn, from what, and with which

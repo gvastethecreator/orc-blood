@@ -21,7 +21,10 @@ export const SHAPES = ['float32x2', 'float32x3', 'float32x4', 'uint32', 'uint8x4
 export const NAMES = [, 'buffer', 'free', 'write_buffer', 'texture', , 'write_texture', 'sampler', 'shader', 'layout', 'group', 'pipeline', 'pass', 'use_pipeline', 'use_group', 'vertices', 'indices', 'draw', 'draw_indexed', 'end_pass', 'view', 'write_from_result', 'drop_result'];
 const LEAST = [, 3, 1, 3, 7, , 7, 5, 2, 1, 2, 13, 3, 1, 2, 3, 2, 4, 5, 0, 4, 8, 1];      // the fewest words after each code
 const IN_PASS = (op) => op >= 13 && op <= 19;
+const FOR_PIPELINES = (op) => op === 8 || op === 9 || op === 11;      // shaders, layouts and the pipelines themselves: these need nothing else of a stream
 const LIFECYCLE = new Set([1, 2, 4, 7, 8, 9, 10, 11, 20, 21, 22]);
+/** So many pipelines are made side by side on a phone. Each takes room as long, and a page that a phone closes for want of it can't mend itself. */
+export const FEW = 4;
 /** Stands in a pipeline's description until its shader is made. */
 const LATER = {};
 /** The first line of a shader whose pipelines nobody has to wait for: they are made beside the game, and until all of them are there each is drawn with the
@@ -159,6 +162,9 @@ export class Host {
     this.queue = [];               // what hasn't been begun yet of them: one in each picture (`run`), for the picture would stand still if all were begun at once
     this.later = [];               // the pipelines that are being made beside the game, and how many of them are still to come
     this.missing = 0;
+    this.together = null;          // a list as long as nothing is drawn yet: the pipelines that are being made side by side, until `ahead`
+    this.places = older ? FEW : Infinity;      // how many more of these may be under way; the page says `FEW` on every phone, whichever WebGPU it has
+    this.line = [];                // those that wait for a place
     this.textureBytes = 0;
     this.screenBytes = 0;
     this.bufferBytes = 0;
@@ -172,7 +178,9 @@ export class Host {
       if (this.oom) return;
       const memory = error?.name === 'GPUOutOfMemoryError' || error?.constructor?.name === 'GPUOutOfMemoryError' || !!(globalThis.GPUOutOfMemoryError && error instanceof GPUOutOfMemoryError);
       if (memory) this.oom = true;
-      onProblem({ kind: 'card', ...(memory && { memory: true }), text: error?.message || (memory ? 'out of graphics memory' : 'graphics card error') });
+      // So a card says it, too, that has no room left for a pipeline.
+      const inside = error?.constructor?.name === 'GPUInternalError';
+      onProblem({ kind: 'card', ...(memory && { memory: true }), ...(inside && { inside: true }), text: error?.message || (memory ? 'out of graphics memory' : 'graphics card error') });
     });
   }
   /** Enables pipeline spec capture for `orc speed --prices`. Left off in normal play and ordinary `orc speed`. */
@@ -238,6 +246,7 @@ export class Host {
     this.looking.length = 0;
     this.queue.length = this.later.length = 0;
     this.missing = 0;
+    this.together = null;
     this.textureBytes = 0;
     this.screenBytes = 0;
     this.bufferBytes = 0;
@@ -271,10 +280,10 @@ export class Host {
     if (!this.beside || !(meanwhile || stands)) make();
     this.put(id, { kind: 'shader', get module() { return make(); }, code, meanwhile, stands });
   }
-  /** Plays one picture's commands and says what it drew. `stream` is four-byte aligned. */
+  /** Plays one picture's commands and says what it drew. `stream` is four-byte aligned. `forPipelines`: only what pipelines are made of, or all but that (`ahead`). */
   run(stream, opts = null) {
     if (stream.byteLength > this.peakWaitingBytes) this.peakWaitingBytes = stream.byteLength;
-    const { device } = this, overrides = opts?.overrides ?? null, skipBuffers = opts?.skipBuffers ?? null, timer = opts?.timestamp ?? null;
+    const { device } = this, overrides = opts?.overrides ?? null, skipBuffers = opts?.skipBuffers ?? null, timer = opts?.timestamp ?? null, part = opts?.forPipelines ?? null;
     const drawn = { passes: 0, draws: 0, instances: 0, triangles: 0, ...(skipBuffers ? { skipped: 0 } : {}) };
     const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2), f = new Float32Array(stream.buffer, stream.byteOffset, stream.length >> 2);
     const encoder = device.createCommandEncoder();
@@ -286,6 +295,7 @@ export class Host {
         const n = w[p + 1], a = p + 2, id = w[a];
         if (!NAMES[op]) bad(`there is no command ${op}`, 'The game and this orc are of different versions, or bytes were written past the end of a command.');
         if (!(n >= LEAST[op]) || a + n > w.length) bad('it is cut off');
+        if (part !== null && FOR_PIPELINES(op) !== part) { p = a + n; continue; }
         if (IN_PASS(op) !== !!pass) bad(pass ? 'it stands inside a pass' : 'it stands outside a pass', pass ? 'Make and write things before `pass`, or after `end_pass`.' : 'Draw between `pass` and `end_pass`.');
         p = a + n;
         const payload = (at) => { if (w[at] > (a + n - at - 1) * 4) bad('its bytes are cut off'); return stream.subarray((at + 1) * 4, (at + 1) * 4 + w[at]); };
@@ -340,7 +350,11 @@ export class Host {
           case 11: {
             const spec = w.subarray(a + 1, p), { meanwhile, stands } = this.get(spec[0], 'shader'), instead = stands ? stands.get(id) : meanwhile && id + meanwhile;
             if (instead && this.beside) this.pipelineBeside(id, instead, spec, stands);
-            else this.put(id, { kind: 'pipeline', pipeline: this.pipeline(spec), ...(this.pricing && { spec: spec.slice(), shader: spec[0], slots: spec[11] }) });
+            else {
+              const o = { kind: 'pipeline', pipeline: this.together ? null : this.pipeline(spec), ...(this.pricing && { spec: spec.slice(), shader: spec[0], slots: spec[11] }) };
+              this.put(id, o);
+              if (this.together) { o.soon = this.pipelineSpec(spec); this.together.push(this.pipelineSoon(o)); }
+            }
             break;
           }
           case 12: {
@@ -366,7 +380,7 @@ export class Host {
             const po = this.get(id, 'pipeline');
             hasSlot0 = (po.slots ?? 1) > 0;
             stands = po.pipeline ? null : po.stands;
-            pass.setPipeline(overrides?.get(id) ?? po.pipeline ?? po.instead);
+            pass.setPipeline(overrides?.get(id) ?? this.usable(po));
             break;
           }
           case 14: pass.setBindGroup(id, this.get(stands?.get(w[a + 1]) ?? w[a + 1], 'group').group); break;
@@ -481,13 +495,37 @@ export class Host {
     return { ok: errors.length === 0, overrides, swappedPipelines: overrides.size, swappedShaders, errors };
   }
   pipeline(w, overrideModule = null) { return this.device.createRenderPipeline(this.pipelineSpec(w, overrideModule)); }
+  /** One of those that are made side by side, when there is a place for it. If the browser refuses it, it is asked again in the usual way, and says what is wrong as it always does. */
+  async pipelineSoon(o) {
+    const gen = this.runId;
+    if (this.places) this.places -= 1; else await new Promise((free) => { this.line.push(free); });
+    try {
+      if (gen === this.runId && !o.pipeline) await this.device.createRenderPipelineAsync(o.soon).then((made) => { o.pipeline ??= made; }, () => { this.usable(o); });
+    } finally { if (this.line.length) this.line.shift()(); else this.places += 1; }
+  }
+  /** What a pass draws with. One that is still on its way has another in its place, or else is made at once, for a pass can't wait. */
+  usable(o) { return o.pipeline ?? (o.instead ? this.usable(o.instead) : (o.pipeline = this.device.createRenderPipeline(o.soon))); }
+  /** For a picture that can wait: has the pipelines of its stream made side by side, and waits for these and for those that were asked for before. Then the stream
+   *  is for `run`, with what this gives back, so that each command is followed once. From then on a pipeline is made when it is asked for. */
+  async ahead(stream) {
+    const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2), made = new Set(), freed = new Set();
+    for (let p = 0; p < w.length; p += 2 + w[p + 1]) if (w[p] === 2 || FOR_PIPELINES(w[p])) (w[p] === 2 ? freed : made).add(w[p + 2]);
+    // A number that is freed and given anew within one picture has to stay in its order.
+    const apart = ![...made].some((id) => freed.has(id));
+    this.together ??= [];
+    if (apart) this.run(stream, { forPipelines: true });
+    const all = this.together;
+    this.together = null;
+    await Promise.all(all);
+    return apart ? { forPipelines: false } : null;
+  }
   /** Has a pipeline made beside the game. Until all of these are there, each is drawn with the one numbered `instead`; then all change between two pictures. */
   pipelineBeside(id, instead, w, stands = null) {
     // that one may still be on its way itself: then what stands for it stands for this one, too, with the groups that go with it
-    const other = this.get(instead, 'pipeline');
+    const other = this.get(instead, 'pipeline'), late = !other.pipeline && !!other.instead;
     // what can be refused comes first, so that nothing is counted that never comes
     const spec = this.pipelineSpec(w, LATER), { 0: shader } = w, from = this.get(shader, 'shader');
-    const o = { kind: 'pipeline', pipeline: null, instead: other.pipeline ?? other.instead, stands: stands ?? (other.pipeline ? null : other.stands) };
+    const o = { kind: 'pipeline', pipeline: null, instead: late ? other.instead : other, stands: stands ?? (late ? other.stands : null) };
     this.put(id, o);
     const gen = this.runId;
     this.later.push(o);

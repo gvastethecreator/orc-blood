@@ -96,6 +96,10 @@ pub struct HeapPart {
     pub reach: Vec3
     /// A shard: its box is thicker than it is itself.
     curved: bool = false
+    /// The frame it hangs in or came out of, 0 for none: see `Heap.in_frame`.
+    frame: u32 = 0
+    /// Of a board of a leaf the way through the leaf, and the way its boards run: see `Heap.in_leaf`.
+    leaf: Option<(Vec3, Vec3)> = .None
     /// Its real corners, in `Heap.tips`: from which one on, and how many. 0: it is a box.
     tip: u32 = 0
     tips: u32 = 0
@@ -218,6 +222,8 @@ priv struct HeapMate { a: u32, b: u32, give: f32, seen: bool
     first: f32 = 0.0
     way_a: Turn = Turn {}
     way_b: Turn = Turn {}
+    /// One fell past the other when it came loose: they don't touch before they have parted once.
+    past: bool = false
 }
 @derive(Copy)
 priv struct HeapLean { a: u32, b: u32, at_a: Vec3, at_b: Vec3, way_a: Turn, way_b: Turn }
@@ -443,6 +449,19 @@ priv fn HeapNear.chosen(m: HeapNear, mut meet: HeapMeet) {
         if best <= 0.0 { return }
     }
 }
+/// What hangs in a frame, such as the shards of a pane, all with the same number: one that comes loose falls past those that still hang there, and isn't
+/// held up by them. Loose ones are solid to each other, and so is what has come to rest. 0 takes it out of the frame.
+pub fn Heap.in_frame(mut h: Heap, part: u32, frame: u32) { if h.knows(part) { h.parts[part].frame = frame ; h.parts[part].leaf = .None } }
+/// The same for the boards of a door, which is as thin as they are. `face` goes through the leaf, `along` the way its boards run. One that is knocked loose isn't clamped by those beside it as long as it is between them, or it would stick there with nothing under it. What stands under it carries it, and once it is out, in front or behind, the leaf is as solid to it as anything.
+pub fn Heap.in_leaf(mut h: Heap, part: u32, frame: u32, face: Vec3, along: Vec3) { if h.knows(part) { h.parts[part].frame = frame ; h.parts[part].leaf = .Some((face, along)) } }
+/// Whether that is so for these two, which touch in the direction `n`.
+priv fn Heap.beside(h: Heap, a: u32, b: u32, n: Vec3) -> bool {
+    let (p, q) = (h.parts[a], h.parts[b])
+    if p.frame == 0 || p.frame != q.frame || (p.body != HEAP_WORLD && q.body != HEAP_WORLD) { return false }
+    let .Some((face, along)) = p.leaf else { return false }
+    if n.dot(along).abs() > 0.7 { return false }
+    p.mid.minus(q.mid).dot(face).abs() < p.along(face) + q.along(face) - 0.008
+}
 /// A bent or very thin piece, such as a shard of a pot: it doesn't stand on its edge or its tip as its box would, but falls over and lies.
 pub fn Heap.bends(mut h: Heap, part: u32) { if h.knows(part) { h.parts[part].curved = true } }
 /// Where a shard is touched. Flat on something, its rim carries it all round, as a box. Upright only a line below its middle does, for there is no more of it.
@@ -617,7 +636,18 @@ fn Heap.lay(mut h: Heap, part: u32, mid: Vec3, way: Turn) {
 /// For a save: how a body moves, or that it sleeps.
 fn Heap.goes_on(mut h: Heap, body: u32, v: Vec3, spin: Vec3, asleep: bool) {
     if !h.lives(body) { return }
-    if asleep { h.bodies[body].asleep = true ; h.go[body] = HeapGo {} } else { h.launch(body, v, spin) }
+    if asleep { h.bodies[body].asleep = true ; h.go[body] = HeapGo {} ; return }
+    h.launch(body, v, spin)
+    // what was as fast as anything may be is to the last digit as fast again: limited twice, it would be rounded twice, and go another way than without the save
+    if v.length() < HEAP_MOST_GO * 1.0001 { h.go[body].v = v }
+    if spin.length() < HEAP_MOST_SPIN * 1.0001 { h.go[body].w = spin }
+}
+fn Heap.wakes_all(mut h: Heap) { for b in 1..h.bodies.len() { h.wake(b.to_u32()) } }
+/// How many have been stirred since the last step, and wakes those that came after the first `quiet` of them, for whoever can't wait for the next step.
+fn Heap.stirred(h: Heap) -> u64 { h.disturbed.len() }
+fn Heap.wakes_since(mut h: Heap, quiet: u64) {
+    for b in h.disturbed.view_of()[std.num.min(quiet, h.disturbed.len())..].to_vec() { h.wake(b) }
+    h.disturbed.truncate(quiet)
 }
 /// For a save, last of all: what sleeps lies on what it touches, and nothing is stirred by having been put there.
 fn Heap.lies_as_it_did(mut h: Heap) {
@@ -643,7 +673,7 @@ fn Heap.lies_as_it_did(mut h: Heap) {
 /// A body that lies still becomes part of the world where it is, and makes room for another. `free` loosens it again.
 pub fn Heap.settle(mut h: Heap, body: u32) {
     if !h.lives(body) || !h.bodies[body].asleep { return }
-    for p in mut h.parts { if p.body == body { p.body = HEAP_WORLD ; p.at = p.mid ; p.turn = p.way ; p.was_mid = p.mid ; p.was_way = p.way } }
+    for p in mut h.parts { if p.body == body { p.frame = 0 ; p.body = HEAP_WORLD ; p.at = p.mid ; p.turn = p.way ; p.was_mid = p.mid ; p.was_way = p.way } }
     h.drop_body(body)
 }
 /// Remembers which boxes of these lie in others that stay behind.
@@ -653,7 +683,9 @@ priv fn Heap.pair_up(mut h: Heap, list: [u32], own: Vec<bool>, from: u32) {
         let (m, r) = (h.parts[p].mid, h.parts[p].reach)
         for q in 0..h.parts.len().to_u32() {
             // only what it grew up with: in a pile a deep touch is a touch
-            if !h.parts[q].on || q == p || h.parts[q].body != from { continue }
+            // and what is just falling past it out of the same frame
+            let past = h.parts[p].frame != 0 && h.parts[q].frame == h.parts[p].frame && h.parts[p].leaf is .None
+            if !h.parts[q].on || q == p || h.parts[q].body != from && !past { continue }
             let (d, s) = (h.parts[q].mid.minus(m), h.parts[q].reach.plus(r))
             if d.x.abs() >= s.x || d.y.abs() >= s.y || d.z.abs() >= s.z || own[q] { continue }
             let (a, b) = if p < q { (p, q) } else { (q, p) }
@@ -663,7 +695,7 @@ priv fn Heap.pair_up(mut h: Heap, list: [u32], own: Vec<bool>, from: u32) {
             if deep < 0.002 { continue }
             let known = false
             for m in h.mates { if m.a == a && m.b == b { known = true } }
-            if !known { h.mates.push(HeapMate { a, b, give: deep, seen: true, first: deep, way_a: h.parts[a].way, way_b: h.parts[b].way }) }
+            if !known { h.mates.push(HeapMate { a, b, give: deep, seen: true, first: deep, way_a: h.parts[a].way, way_b: h.parts[b].way, past: past && h.parts[q].body != from }) }
         }
     }
 }
@@ -934,6 +966,7 @@ priv fn Heap.look(mut h: Heap) {
             if h.ends[b] > end { break }
             let bb = h.parts[b].body
             if ba == bb || !h.parts[b].on { continue }
+            if h.parts[a].frame != 0 && h.parts[a].frame == h.parts[b].frame && h.parts[a].leaf is .None && (ba == HEAP_WORLD || bb == HEAP_WORLD) { continue }
             let (mb, rb) = (h.parts[b].mid, h.parts[b].reach)
             let near = HEAP_NEAR + h.far[a] + h.far[b]
             if (ma.y - mb.y).abs() > ra.y + rb.y + near || (ma.z - mb.z).abs() > ra.z + rb.z + near || (ma.x - mb.x).abs() > ra.x + rb.x + near { continue }
@@ -995,12 +1028,17 @@ priv fn Heap.on_floor(mut h: Heap, a: u32, floor: f32, mut meet: HeapMeet) {
 
 /// Puts a touch down with its best four places; a piece that lies on the ground on its real corners keeps all sixteen: with four, and even with eight, its rim drops in between, and it trembles.
 priv fn Heap.touch(mut h: Heap, a: u32, b: u32, mut meet: HeapMeet) {
+    if a != HEAP_FLOOR && h.beside(a, b, meet.n) {
+        for m in mut h.mates { if m.a == a && m.b == b { m.seen = true } }
+        return
+    }
     if a != HEAP_FLOOR && h.parts[a].curved { h.parts[a].carried(mut meet) }
     if h.parts[b].curved { h.parts[b].carried(mut meet) }
     if a != HEAP_FLOOR && !h.mates.is_empty() {
         let (fine, way_a, way_b) = (h.fine, h.parts[a].way, h.parts[b].way)
         for m in mut h.mates {
             if m.a != a || m.b != b { continue }
+            if m.past { m.seen = true ; return }
             let deep: f32 = 0.0
             for k in 0..meet.many { deep = deep.max(-meet.gap[k]) }
             m.give = m.give.min(deep)

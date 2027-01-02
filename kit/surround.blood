@@ -1,0 +1,182 @@
+/// Several round one: only so many go at them at a time, and the others wait all round with room between them.
+///
+///     pack: kit.surround(1)                                  // in `start`: one at a time
+///
+///     g.pack.step(g.hero.at, [w.at for w in g.wolves], [w.hurt == 0 for w in g.wolves])      // in every step: who is able to go
+///     for k in 0..g.wolves.len() {
+///         let to = g.pack.place(k).minus(g.wolves[k].at).level()       // the hero when it goes, else its place in the ring
+///         g.wolves[k].walk.step(to.times(2.0).at_most(1.0), false, false, g.level)
+///         if g.pack.goes(k) && to.length() < 1.2 { .. it bites ..  g.pack.done(k) }
+///     }
+///
+/// Without it all of them press on at once: the player can't answer, and they hide each other. It knows nothing of walls or floors. Whoever is still far off
+/// goes by a `kit.Ways` and takes to its place when it is near.
+namespace kit
+
+pub struct Surround {
+    /// So many go at once.
+    pub most: u32 = 1
+    /// Steps from the end of a turn to the next one.
+    pub pause: u32 = 40
+    /// Who has just had a turn lets the others go first for so many steps.
+    pub rest: u32 = 180
+    /// A turn that nobody ends with `done` is over after so many steps.
+    pub longest: u32 = 300
+    /// Only who is nearer than this gets a turn, metres, counted level: somebody a floor higher counts as near. `able` says that they can't.
+    /// Who waits in a ring further out than this gets none: for a crowd of more than about 90 raise it.
+    pub reach: f32 = 8.0
+    /// How far from the middle the nearest ring waits, and how much room each one has on it, metres. Who finds no room there waits further out.
+    pub away: f32 = 3.0
+    pub room: f32 = 1.4
+    priv all: Vec<Waits> = []
+    priv middle: Vec3 = Vec3 {}
+    priv quiet: u32 = 0
+}
+/// `turn`: steps in its turn, 0 when it waits. `since`: steps since the last one. `yaw`: where on its ring it stands, seen from the middle.
+@derive(Copy, Eq)
+priv struct Waits { turn: u32 = 0, since: u32 = 0, ring: u32 = NO_RING, yaw: f32 = 0.0 }
+priv const NO_RING: u32 = std.u32.MAX
+
+/// Who has just had a turn counts as so many metres further off.
+priv const RESTING: f32 = 6.0
+/// Each second of waiting counts as so many metres nearer. Without an end to it, or in a large crowd those at the back never get a turn.
+priv const WAITED: f32 = 0.5
+/// Who is new counts as waiting for so many steps already, and not for ever: a stream of new ones must not keep the others waiting.
+priv const AS_NEW: u32 = 600
+/// Who waits in a ring gives it up only to somebody so many metres nearer.
+priv const KEEPS: f32 = 0.8
+/// Where it stands may be so far beside its place, radians, before the place comes after it, and so fast it does, in one step.
+priv const OFF_ITS_PLACE: f32 = 0.6
+priv const AFTER: f32 = 0.05
+
+pub fn surround(most: u32) -> Surround { Surround { most } }
+
+/// One step. `middle` is the one they are after, `places` where all of them are, `able` who could go now: not hurt, not busy. `[]` is all of them.
+/// Keep their order. When one is gone, tell `leave`; new ones come at the end.
+pub fn Surround.step(mut s: Surround, middle: Vec3, places: [Vec3], able: [bool]) {
+    let many = places.len()
+    s.all.truncate(many)
+    while s.all.len() < many { s.all.push(Waits { since: std.num.max(AS_NEW, s.rest) }) }
+    if !middle.is_finite() { return }
+    s.middle = middle
+    let far = [p.minus(middle).level().length() for p in places]
+    let can = [far[k].is_finite() && (able.is_empty() || (k < able.len() && able[k])) for k in 0..many]
+    let going: u32 = 0
+    for k in 0..many {
+        let w = s.all[k]
+        if w.turn > 0 && can[k] && w.turn < s.longest { s.all[k].turn += 1 ; going += 1 } else if w.turn > 0 { s.done(k) } else { s.all[k].since = later(w.since) }
+    }
+    if s.quiet > 0 { s.quiet -= 1 }
+    while going < s.most && s.quiet == 0 {
+        let .Some(k) = s.next(far, can) else { break }
+        s.all[k].turn = 1
+        s.all[k].ring = NO_RING
+        going += 1
+        // not two in the same step
+        s.quiet = std.num.min(s.pause, 12)
+    }
+    s.take_rings(far)
+    s.spread(places)
+}
+
+/// Whether number `k` has its turn.
+pub fn Surround.goes(s: Surround, k: u64) -> bool { k < s.all.len() && s.all[k].turn > 0 }
+/// Steps that the turn of number `k` lasts already, 0 when it has none.
+pub fn Surround.turn_steps(s: Surround, k: u64) -> u32 { if k < s.all.len() { s.all[k].turn } else { 0 } }
+
+/// Where number `k` belongs: the middle while it has its turn, else its place in a ring. Walk there, and look at the middle.
+pub fn Surround.place(s: Surround, k: u64) -> Vec3 {
+    if k >= s.all.len() || s.all[k].ring == NO_RING { return s.middle }
+    s.middle.plus(way_of(s.all[k].yaw, 0.0).times(s.ring_far(s.all[k].ring)))
+}
+
+/// The turn of number `k` is over: it has struck, or was struck. After the pause it is somebody else's.
+pub fn Surround.done(mut s: Surround, k: u64) {
+    if k >= s.all.len() || s.all[k].turn == 0 { return }
+    s.all[k].turn = 0
+    s.all[k].since = 0
+    s.quiet = std.num.max(s.quiet, s.pause)
+}
+
+/// Number `k` has fallen or is gone, and everybody behind moves up, as when it is taken out of a list.
+pub fn Surround.leave(mut s: Surround, k: u64) {
+    if k >= s.all.len() { return }
+    s.done(k)
+    for i in k + 1..s.all.len() { s.all[i - 1] = s.all[i] }
+    let left = s.all.len() - 1
+    s.all.truncate(left)
+}
+
+/// The nearest one, and who has waited long counts as nearer.
+priv fn Surround.next(s: Surround, far: [f32], can: [bool]) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least: f32 = 0.0
+    for k in 0..s.all.len() {
+        let w = s.all[k]
+        if w.turn > 0 || !can[k] || !(far[k] <= s.reach) { continue }
+        let waited = w.since.to_f32() * STEP
+        let score = far[k] - waited * WAITED + if w.since < s.rest { RESTING } else { 0.0 }
+        if best.is_none() || score < least { best = .Some(k) ; least = score }
+    }
+    best
+}
+
+priv fn Surround.ring_far(s: Surround, ring: u32) -> f32 { s.own_away() + ring.to_f32() * s.own_room() }
+priv fn Surround.own_away(s: Surround) -> f32 { if s.away.is_finite() { s.away.max(0.5) } else { 3.0 } }
+priv fn Surround.own_room(s: Surround) -> f32 { if s.room.is_finite() { s.room.max(0.3) } else { 1.4 } }
+
+/// The nearest ones get the nearest ring.
+priv fn Surround.take_rings(mut s: Surround, far: [f32]) {
+    let row: Vec<(f32, u64)> = []
+    for k in 0..s.all.len() {
+        if s.all[k].turn > 0 { continue }
+        if !far[k].is_finite() { s.all[k].ring = NO_RING ; continue }
+        // whoever has a place counts by it, so that nobody loses it by a step to the side
+        row.push((if s.all[k].ring == NO_RING { far[k] } else { far[k].min(s.ring_far(s.all[k].ring)) - KEEPS }, k))
+    }
+    row.sort_by { (a: (f32, u64), b: (f32, u64)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { a.1.cmp(b.1) } }
+    let (ring, free) = (0u32, s.ring_holds(0))
+    for (_, k) in row {
+        if free == 0 { ring += 1 ; free = s.ring_holds(ring) }
+        free -= 1
+        // new in the rings: where it comes from. `spread` finds the yaw.
+        if s.all[k].ring == NO_RING { s.all[k].yaw = std.f32.NAN }
+        s.all[k].ring = ring
+    }
+}
+priv fn Surround.ring_holds(s: Surround, ring: u32) -> u32 { (std.f32.TAU * s.ring_far(ring) / s.own_room()).floor().clamp(1.0, 1000.0).to_u32() }
+
+/// Gives each one room on its ring. They move no further than they have to, and once there is room nothing moves any more.
+priv fn Surround.spread(mut s: Surround, places: [Vec3]) {
+    let rings: u32 = 0
+    for k in 0..s.all.len() {
+        let w = s.all[k]
+        if w.ring == NO_RING { continue }
+        rings = std.num.max(rings, w.ring + 1)
+        let out = places[k].minus(s.middle).level()
+        // who stands right on the middle goes out by its number
+        let stands = if out.length() > 0.05 { yaw_of(out) } else { turn_between(0.0, k.to_f32() * 2.4) }
+        if !w.yaw.is_finite() { s.all[k].yaw = stands ; continue }
+        // when the middle walks through the ring, nobody runs round it or through it to the far side
+        let off = turn_between(w.yaw, stands)
+        if off.abs() > OFF_ITS_PLACE { s.all[k].yaw = turn_between(0.0, w.yaw + off.clamp(-AFTER, AFTER)) }
+    }
+    for ring in 0..rings {
+        let on: Vec<u64> = []
+        for k in 0..s.all.len() { if s.all[k].ring == ring { on.push(k) } }
+        if on.len() < 2 { continue }
+        // a little less than the room there is, or a full ring would never come to rest
+        let gap = (s.own_room() / s.ring_far(ring)).min(std.f32.TAU / on.len().to_f32() * 0.98)
+        for _ in 0..4u32 {
+            on.sort_by { (a: u64, b: u64) -> std.Ordering => if s.all[a].yaw < s.all[b].yaw { .Less } else if s.all[a].yaw > s.all[b].yaw { .Greater } else { a.cmp(b) } }
+            let push = Vec.filled(on.len(), 0.0f32)
+            for i in 0..on.len() {
+                let j = if i + 1 < on.len() { i + 1 } else { 0 }
+                let between = s.all[on[j]].yaw - s.all[on[i]].yaw + if j == 0 { std.f32.TAU } else { 0.0 }
+                let lacks = gap - between
+                if lacks > 0.002 { push[i] -= lacks * 0.3 ; push[j] += lacks * 0.3 }
+            }
+            for i in 0..on.len() { if push[i] != 0.0 { s.all[on[i]].yaw = turn_between(0.0, s.all[on[i]].yaw + push[i].clamp(-AFTER, AFTER)) } }
+        }
+    }
+}

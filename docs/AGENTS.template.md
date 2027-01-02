@@ -2,7 +2,7 @@
 
 This is an **ORC BLOOD** game written in pure **Blood 0.0.29** (`caps: []`, single-player 3D). Game code emits a portable drawing command stream and WGSL shaders and is not tied to the browser; today `orc` ships with a built-in WebGPU browser runner (`orc open`, `orc publish`) and headless software rendering (`orc see`), while a native desktop or other host is meant to read the same `engine/cli/CONTRACT.md` stream without changing game code (no native runner ships in `orc` yet).
 
-Start in `game/game.blood` with `impl kit.Game for Play`, read `engine/kit/README.md`, and leave `game/web.blood` untouched. If there is a `PERSON.md`, read it first when you change who the player talks to.
+Start in `game/game.blood` with `impl kit.Game for Play`, read `engine/kit/README.md`, and leave `game/web.blood` untouched.
 
 Read one file at a time. Many agents' tools show only the beginning of a long output, and several files in one `cat` are soon too long. `engine/kit/README.md` is long: `grep -n '^## ' engine/kit/README.md` shows its parts, read the one you need. Read every other file above 30 KB, such as `engine/docs/models.md`, in parts too (`wc -c` shows the size).
 

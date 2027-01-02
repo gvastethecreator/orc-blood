@@ -6,7 +6,7 @@ To make a game, on Linux x86-64, a Mac with Apple silicon or Windows x86-64 (tri
 
 - `git clone https://github.com/TheOrcDev/orc-blood`
 - `node orc-blood/cli/orc.mjs doctor --install` (brings what is missing: 480 MB to download the first time, about 1 GB on the disk; on Windows 950 MB and 1.2 GB)
-- `node orc-blood/cli/orc.mjs new my-game --from space` (or `--from arena`, `--from talk`)
+- `node orc-blood/cli/orc.mjs new my-game --from space` (or `--from arena`)
 - Go into `my-game` and read `AGENTS.md` there.
 
 ## Working with an agent

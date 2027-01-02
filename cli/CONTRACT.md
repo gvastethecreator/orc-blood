@@ -25,11 +25,11 @@ Blood drops the `@export`s of a fetched package, so they stand in a small entry 
 |---|---|
 | `orc_abi() -> u32` | `1`, the version of this contract |
 | `orc_about(out: [u8]) -> u32` | JSON, see below: the game's name, its actions and what the mouse does |
-| `orc_new(seed: u64, level: u32) -> u64` | A new game. `level` is the picture quality: 0 low, 1 medium, 2 high |
+| `orc_new(seed: u64, level: u32) -> u64` | A new game. `level` is the picture quality: 0 low, 1 medium, 2 high. 4 is low with less room on the card for what old surfaces show; the page only asks a game for it whose `orc_about` has `"store": true` |
 | `orc_step(h, held: u32, look_x: f32, look_y: f32, point_x: f32, point_y: f32, wheel: f32)` | One step of 1/60 second |
 | `orc_draw(h, width: u32, height: u32, between: f32)` | Writes the commands for one picture. `between`, 0 to 1, is how far the screen is from the last step but one to the last one; the tools always give 1 |
 | `orc_commands(h, out: [u8]) -> u32` | The command stream, with the codes of `commands.blood` in the engine's package `render` |
-| `orc_clear(h)` | Empties the stream. The host calls it once it has played it, after a picture and also between two files or jobs when what they bring is large |
+| `orc_clear(h)` | Empties the stream. The host calls it once it has played it, after a picture, before the first one, and also between two files or jobs when what they bring is large |
 | `orc_numbers(h, out: [u8]) -> u32` | What the game says about itself, see below |
 | `orc_camera(h, out: [f32]) -> u32` | 11 numbers: eye x y z, ahead x y z (length 1), up x y z, the lens up and down in radians, the near distance. The free camera while one is set |
 | `orc_problem(h, out: [u8]) -> u32` | Why the game can't go on, in a sentence. Nothing while it can |
@@ -49,6 +49,7 @@ Blood drops the `@export`s of a fetched package, so they stand in a small entry 
 - `"touch": true`: one finger is enough for this game. The page then doesn't say on a phone that it needs a keyboard, the first finger is `Mouse0`, and `point_x`, `point_y` are where it is before `Mouse0` counts as held. Other fingers are passed over. Without the entry nothing changes.
 - `"thumbs": [1, 2]`: a stick and keys on the screen, for several fingers, while fingers play. The stick is there when an action that uses a direction of the pad has no key here, and appears where a thumb comes down on the lower left. The numbers are the actions that get a key, each once, six at most, the first the largest; a key shows its action's name. With `mouse` `look` a finger beside them turns the view; else it is what it is without the entry. The page then doesn't say on a phone that it needs a keyboard. Without the entry nothing changes.
 - `"font": "NAME.ttf"`: the letters for the texts of `orc_words`, a .ttf below `assets/`, named as `orc_want` names files. The page has it before the first picture, or begins with its own letters when it doesn't come. Its own also stand in for signs that the file hasn't. Without the entry nothing changes.
+- `"store": true`: the game wants more room on the card for what old surfaces show on low (`wears_sharp`). If on low the card runs out of memory before the first step, the page begins anew with less room for that (`level` 4) before it gives up. Without the entry nothing changes.
 - `"later": true`: some of the game's files may come while one plays. Then `orc_waits` has to be there, and without it the game is refused. Without the entry nothing changes.
 - `"saves": "three-moons"`: the game keeps something between two visits, under this name: 1 to 64 small letters, digits and `-`. It then has `orc_save` and `orc_load`, see "Saves". Without the entry nothing is kept, and the page never looks for a save.
 - `"link": true` beside `saves`: the player can take their progress along as a link, see "Saves". Without the entry nothing changes, and such a link is passed over.

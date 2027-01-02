@@ -230,3 +230,43 @@ test "after a turn the whole view is there half as fine within a quarter of a se
         for a in t.all { assert a.softness(t.now) == 0 }
     }
 }
+
+// What is wanted, as `fill_store` asks for it: for the larger store of the low level what is behind counts twice as much, and what is in view comes first.
+priv fn as_low_asks(larger: bool, sheets: [Sheet], at: kit.Vec3, to: kit.Vec3, room: u64) -> Vec<Want> {
+    let wants = choose_for(sheets, [Watch { sight: from_to(at, to), pixels: PIXELS, behind: if larger { BEHIND_LARGER } else { BEHIND } }], room)
+    if larger { in_view_first(mut wants) }
+    wants
+}
+// How many steps coarser than it is seen what is in view is, so many pictures after a turn: the middle of all, and the worst.
+priv fn lacking(larger: bool, many: u64, most: u64, pictures: u64) -> (f32, u64) {
+    let sheets = a_room()
+    let t = Tiles.new(many)
+    let _ = lay_out(mut sheets, many)
+    let (sun, eye) = (kit.vec3(0.3, 0.9, 0.2).unit(), kit.vec3(0.5, 1.6, 0.5))
+    let _ = t.step(as_low_asks(larger, sheets, eye, kit.vec3(-1.3, 1.2, -2.0), t.room()), sheets, sun, many, many)
+    let wants = as_low_asks(larger, sheets, eye, kit.vec3(2.3, 1.2, 3.0), t.room())
+    for _ in 0..pictures { let _ = t.step(wants, sheets, sun, most, most / 2) }
+    let (worst, sum, all) = (0u64, 0.0f32, 0u64)
+    let has: Set<u64> = Set.new()
+    for a in t.all { if a.key != 0 && a.used == t.now { has.insert(a.key) } }
+    for w in choose(sheets, from_to(eye, kit.vec3(2.3, 1.2, 3.0)), PIXELS, 20000) {
+        let (points, seen) = points_and_seen(sheets[w.sheet], look_at(sheets[w.sheet], from_to(eye, kit.vec3(2.3, 1.2, 3.0))), w.piece, PIXELS)
+        if !seen || points < 20.0 { continue }
+        let lacks = 9u64
+        for by in 0..9u64 { if has.contains(w.piece.above(by).key()) { lacks = by ; break } }
+        if lacks == 9 && w.piece.level > 0 { let some = 0u32 ; for (x, y) in [(0u64, 0u64), (1, 0), (0, 1), (1, 1)] { if has.contains((Patch { slot: w.piece.slot, side: w.piece.side, level: w.piece.level - 1, i: w.piece.i * 2 + x, j: w.piece.j * 2 + y }).key()) { some += 1 } } ; if some == 4 { lacks = 0 } }
+        worst = std.num.max(worst, lacks)
+        sum += lacks.to_f32()
+        all += 1
+    }
+    (sum / all.to_f32(), worst)
+}
+// The larger store of the low level (`wears_sharp`) has more to draw with as many pieces in each picture. What is behind one's back must not come before what is in view.
+test "with the larger store of the low level the view after a turn is at no moment coarser than with the usual one, and in the end much finer" {
+    for n in [1u64, 4, 8, 15, 30, 60] {
+        let (before, now) = (lacking(false, 160, 8, n), lacking(true, 416, 8, n))
+        assert now.0 <= before.0
+        assert now.1 <= before.1
+    }
+    assert lacking(true, 416, 8, 60).0 < lacking(false, 160, 8, 60).0 * 0.6
+}

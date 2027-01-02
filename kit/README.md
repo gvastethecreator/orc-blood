@@ -40,7 +40,10 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `mount.blood` | A gun on a stand, or the upper body of a walking machine: aim within an arc, turn only so fast, kick | `kit.Mount`, `kit.mount(at, base_yaw, yaw_limit, min_tilt, max_tilt)`, `gun.step(i.now.look_x, i.now.look_y)`, `gun.aim_ray(0.9)`, `gun.kick(0.025, 0.008)`, `gun.follow_base(hips, legs_yaw)`, `gun.step_to(hero.at)`, `gun.world_yaw()`, `gun.seen_at(p.between)`, `gun.seen_turn(p.between)`, `gun.seen_camera(eye, 60.0, p.between)` |
 | `ways.blood` | One way round walls and up stairs for a whole crowd | `g.ways.lead_to(goal)`, `g.ways.from(at)`, `kit.apart_all(radius, places)` |
 | `herd.blood` | A crowd that gathers round a goal and comes to rest there | `let go = g.herd.step(g.ways, places)`, `g.herd.looks(k)`, `g.herd.arrived(k)` |
+| `companion.blood` | Somebody who keeps the hero company, beside them and out of the view | `friend: kit.companion()`, `g.friend.step(g.dog.at, g.hero.at, g.eye.seen(1.0), g.level)`, `step_on(.., land)`, `g.friend.lost()`, `g.friend.stays` |
+| `surround.blood` | Several round one: so many go at a time, the others wait all round with room between them | `pack: kit.surround(1)`, `g.pack.step(g.hero.at, places, able)`, `g.pack.goes(k)`, `g.pack.turn_steps(k)`, `g.pack.place(k)`, `g.pack.done(k)`, `g.pack.leave(k)` |
 | `patrol.blood` | A guard that walks a list of stops and waits at each | `kit.patrol([gate, well], 60)`, `g.round.goal()`, `g.round.step(there)`, `g.ways.lead_to(goal)`, `g.ways.far(at).is_none()` then `g.round.skip()`, `g.round.resume(from)` |
+| `unseen.blood` | Places that no screen shows, so that nobody pops up | `let view = kit.unseen(g.eye.seen(1.0))`, `view.hides(at, level)`, `view.hides_on(at, level, hills)`, `view.place(from, yaw, 12.0, 40.0, level, wants)`, `view.place_on(from, yaw, 12.0, 40.0, level, hills, wants)` |
 | `wall_jump.blood` | Jump again after landing or from another wall that faces a different way. Only solids count, not mesh colliders or heightfields. | Keep `let jump = kit.wall_jump()` and call `jump.step(mut hero, i.pressed(JUMP), level)` after `hero.step` |
 | `wall_run.blood` | Running along a wall. The jump off it is `kit.wall_jump` | `kit.wall_run()`, `run.step(mut hero, want, level)` after `hero.step` and before the step of the wall jump, `run.began`, `run.side`, `run.active()`, `run.along()`, `run.share()`, `run.lean(camera, p.between, p.calm)` |
 | `flight.blood` | Bursts in the air, a jet with fuel, a parachute, a wingsuit and a drone | `kit.BoostPack`, `kit.boost_pack(2)`, `boost.step(mut hero, i.pressed(JUMP), want)`, `boost.charges`, `kit.Jetpack`, `kit.jetpack(3.5)`, `pack.step(mut hero, i.holds(BOOST), want)`, `pack.thrusting`, `pack.fuel.share()`, `kit.Glider`, `kit.parachute()`, `kit.wingsuit()`, `wings.step(mut hero, steer, pull, wind, level)`, `wings.step_on`, `wings.seen_turn(between)`, `kit.Drone`, `kit.drone(at)`, `eye.step(right, ahead, rise, look_x, look_y, level)`, `eye.step_on`, `eye.camera(between, 60.0)`, `eye.out_of_range` |
@@ -523,6 +526,43 @@ if g.round.goal() is .Some(goal) {
 
 `wait: 60` waits one second at each stop. `back` turns around at the end instead of looping to the first, and waits once at each end. After a chase, `resume(from)` goes on with the nearest stop in a straight line.
 
+**Somebody comes or goes, and nobody sees it:** who appears in the open looks like a mistake. In the game's `step`, after the camera's own, `kit.Unseen` says whether a place shows, and finds one that doesn't:
+
+```blood
+let (was, view) = (kit.unseen(g.eye.seen(0.0)), kit.unseen(g.eye.seen(1.0)))    // for somebody 1.8 m high. A bear: kit.unseen(g.eye.seen(1.0), 2.4, 0.9)
+if was.hides(g.deer.at, g.level) && view.hides(g.deer.at, g.level) { g.deer_here = false }
+let ways = g.ways                                          // after lead_to(g.hero.at)
+let come = view.place(g.hero.at, g.eye.yaw + std.f32.PI, 12.0, 40.0, g.level, { (at: kit.Vec3) -> bool => ways.far(at).is_some() })
+if come is .Some(at) { if was.hides(at, g.level) { g.pack.push(kit.walker(at)) } }
+```
+
+It asks for the camera before this step and the one after it, for the pictures between two steps are drawn from between them: with one alone somebody can pop up while the player turns fast. It counts every shape of screen at once, for the rules never learn which one the player has. Solids hide somebody too, but only if nothing of them shows: leave windows and fences out of the list. Where two solids hide somebody together, a gap of up to 4 cm between them may go unnoticed, for somebody over 2.5 m high up to a sixty-fourth of that. Hills and meshes of triangles are looked at every 20 cm, so a slit in a mesh can go unnoticed up to there. `place` looks along the yaw first and then further round to both sides, from 12 to 40 metres away here. It gives a place on the ground with room to stand. What a walker of that size can't walk up is no ground: no crate, no table, no roof, and no platform that only a jump leads to. The last part is the game's own word: here, whether one can walk from there. In the open with a camera high above there may be none, so ask again some steps later and not in every step. With hills use `hides_on` and `place_on`. Leave somebody time to walk in: who comes from just beside the picture is there at once. To find nothing takes long, with 300 solids in reach up to a few milliseconds: then ask again half a second later, not in every step. So does somebody behind a wall of many small blocks, 0.3 milliseconds for blocks of a metre and 5 for blocks of 25 cm. Give it one large solid for the whole wall.
+
+**One at a time, and the others wait round them:** when all of a crowd strike at once the player can't answer, and those in front hide the rest. `kit.Surround` says whose turn it is and where the others stand. It moves nobody:
+
+```blood
+// pack: kit.surround(1) in `start`, as many wolves as you like
+g.pack.step(g.hero.at, [w.at for w in g.wolves], [])       // the last list: who is able to go. [] is all of them
+for k in 0..g.wolves.len() {
+    let to = g.pack.place(k).minus(g.wolves[k].at).level()
+    g.wolves[k].step(to.times(2.0).at_most(1.0), false, false, g.level)
+    if g.pack.goes(k) && to.length() < 1.2 { g.hurt += 1 ; g.pack.done(k) }
+}
+```
+
+`place(k)` is the hero for the one whose turn it is, and a place in a ring for the others: `away` metres off, each with `room`, and further out when the ring is full. The nearest goes first, and the longer somebody waits the sooner it is their turn, so that in a large crowd nobody is left out. Only who waits further out than `reach` gets no turn: for more than about 90 raise it. After `done` comes a pause of `pause` steps. A turn that nobody ends is over after `longest` steps, so nobody blocks the others. Hurt, busy or on the run is `false` in the last list. Tell `leave(k)` as soon as number `k` falls and take it out of the list there, or a dead one keeps its place in the ring. It knows nothing of walls or floors: who stands a floor higher is `false` in the last list. Far off let them come with `kit.Ways`, and take `place` for the last metres. Show who goes, by colour, voice or a step forward, or the player can't tell.
+
+**A friend comes along:** a dog, a child to bring home, a second fighter. `kit.Companion` says which way it goes: beside the hero where there is room, out of the player's view of them, and by the hero's own way round every corner. It needs no map:
+
+```blood
+// friend: kit.companion(), dog: kit.walker(g.hero.at.plus(kit.vec3(1.5, 0.0, 0.0))) in `start`
+let go = g.friend.step(g.dog.at, g.hero.at, g.eye.seen(1.0), g.level)
+g.dog.step(go, false, false, g.level)
+if g.friend.lost() { g.calls += 1 }                        // it can't come after: the game decides
+```
+
+Give its walker a little more speed than the hero's (`steer.speed`), or it can't catch up. Its walker's `radius` and the one here have to be the same. It doesn't jump: before a gap, or an edge too high to walk over, it waits, and after `patience` steps, or further than `leash` metres away, `lost()` is true until it gets on again or the game puts its walker elsewhere. `stays = true` leaves it where it is. `beside` is how far from the hero it stands, `radius` and `high` are its size. For a large one, such as a horse, `beside` has to grow, or it stands in the view. It remembers the last 64 m of the hero's way: after `stays` and a longer walk round corners it is lost. At rest it stands still, and looks where the game turns it. On hills and meshes use `step_on`.
+
 ## Changing posture
 
 Start with `kit.stance()`. Before walking choose `.Stand`, `.Crouch`, `.Crawl` or `.Squeeze`. Use the resulting speed and height, even if the change was blocked.
@@ -1002,6 +1042,139 @@ The card needs a moment for it that is free. It has no `express`, for what the p
 - Ready questions for a mouse and a finger: `p.words.tap(.Bottom, 0.0, 17.0, 90.0, 8.5, ASK, "Any bread left?")` makes that place a button for the action `ASK`; draw its text there yourself. Lay them lower when `g.baker.hears()` is false, or a published game has a gap where the line was. With `.touch()` in `about` the game can be played on a phone.
 - In a play: `type baker How old are you?` and `leave baker`.
 
+### A whole person, short
+
+This is a whole `game/game.blood` with one person in it, and its card is under "A real voice" below. It runs as it stands, and the engine's tests build it from this page. For a game of your own take the talking and leave the looks: a model or a figure of yours goes where the cylinder and the ball are.
+
+```blood
+/// A baker by the door: two things to ask, and both of them change something.
+namespace game
+
+const TALK: u32 = 0
+const BREAD: u32 = 1
+const OVEN: u32 = 2
+const BYE: u32 = 3
+const AGAIN: u32 = 4
+const STANDS: kit.Vec3 = kit.Vec3 { x: 0.0, y: 0.0, z: -2.0 }
+const WHITE: kit.Color = kit.Color { r: 240, g: 232, b: 214 }
+
+/// The action and its key, the moment on the card, what the player says, and the written line.
+struct Question { action: u32, key: str, moment: str, said: str, line: str }
+fn questions() -> Vec<Question> {
+    [
+        Question { action: BREAD, key: "1", moment: "bread", said: "Any bread left?", line: "One loaf. It is yesterday's." },
+        Question { action: OVEN, key: "2", moment: "oven", said: "Why is the oven cold?", line: "No wood. The cart never came." },
+        Question { action: BYE, key: "3", moment: "bye", said: "Good night.", line: "Night. Mind the step." },
+    ]
+}
+
+pub struct Play {
+    baker: kit.Talk
+    /// What was asked. The rules go by this, never by what was answered.
+    bread: bool = false
+    oven: bool = false
+    /// Both are asked, and the last answer has come.
+    done: bool = false
+    leaving: bool = false
+    you: str = ""
+    line: str = ""
+}
+/// What is here and what one can do with it now. The keys, the words on the screen and `orc sense` go by the same.
+fn may_ask(g: Play) -> bool { g.baker.is_open() && !g.baker.waiting() && !g.leaving }
+fn mood(g: Play) -> str { if g.done { "friendly" } else { "gruff" } }
+
+impl kit.Game for Play {
+    fn about() -> kit.About {
+        kit.about("The Cold Oven").saves("cold-oven", 1).touch()
+            .action("talk", ["KeyE"]).action("bread", ["Digit1"]).action("oven", ["Digit2"]).action("bye", ["Digit3"]).action("again", ["KeyR"])
+    }
+    fn meshes(_level: u32) -> Vec<kit.Mesh> { [] }
+    fn start(_seed: u64, _level: u32) -> Self { Play { baker: kit.talk("baker") } }
+
+    fn step(mut g: Self, i: kit.Input, mut _s: kit.Sound) {
+        if i.pressed(AGAIN) { g = Play.start(0, 0) ; return }
+        if g.baker.left() { g.baker.end() }                     // Escape, or the cross beside the line
+        if !g.baker.is_open() {
+            if i.pressed(TALK) { g.baker.meet() ; g.leaving = false ; g.you = "" ; g.line = "Yes?" }
+        } else if may_ask(g) {
+            if g.baker.typed() is .Some(words) {
+                g.baker.ask_free("talk", words, "Say that again?")
+                g.you = words
+            } else {
+                for q in questions() {
+                    if !i.pressed(q.action) { continue }
+                    // what follows is decided here, whatever the answer will be
+                    if q.action == BREAD { g.bread = true }
+                    if q.action == OVEN { g.oven = true }
+                    if q.action == BYE { g.leaving = true }
+                    g.baker.ask(q.moment, q.said, q.line)
+                    g.you = q.said.clone()
+                    break                                       // two keys at once are one question, the first
+                }
+            }
+        }
+        g.baker.step()
+        if g.baker.says() is .Some(line) {
+            g.line = line
+            if g.bread && g.oven { g.done = true }
+            if g.leaving { g.baker.end() }
+        }
+    }
+    fn told(mut g: Self, text: str) { g.baker.told(text) }
+    fn asks(g: Self) -> str { g.baker.question() }
+    fn senses(g: Self, mut s: kit.Senses) {
+        s.me(kit.vec3(0.0, 0.0, -0.6), 0.0)
+        let baker = g.baker.sensed("baker", STANDS, TALK)
+        if may_ask(g) { for q in questions() { baker = baker.can(q.moment, q.action, 1.6) } }
+        s.thing(baker)
+    }
+
+    fn state(g: Self) -> kit.State { if g.done { .Won } else { .Playing } }
+    fn numbers(g: Self, mut n: kit.Numbers) {
+        n.word("baker", g.baker.sensed("baker", STANDS, TALK).state)
+        n.word("mood", mood(g))
+        n.count("letters", g.line.char_count().to_i64())
+        n.flag("talks", g.baker.is_open()) ; n.flag("bread", g.bread) ; n.flag("oven", g.oven) ; n.flag("lost", g.baker.lost())
+    }
+    fn auto(g: Self) -> Option<kit.Moves> {
+        .Some(kit.Moves { held: if !g.baker.is_open() { kit.holding([TALK]) } else if !may_ask(g) { 0 } else if !g.bread { kit.holding([BREAD]) } else { kit.holding([OVEN]) } })
+    }
+    fn save(g: Self, mut s: kit.Save) {
+        g.baker.save("baker", mut s)
+        s.flag("bread", g.bread) ; s.flag("oven", g.oven) ; s.flag("done", g.done) ; s.flag("leaving", g.leaving)
+        s.text("you", g.you) ; s.text("line", g.line)
+    }
+    fn load(mut g: Self, s: kit.Saved) -> bool {
+        g.baker.load("baker", s)
+        g.bread = s.flag("bread") ?? false ; g.oven = s.flag("oven") ?? false ; g.done = s.flag("done") ?? false ; g.leaving = s.flag("leaving") ?? false
+        g.you = s.text("you", 200) ?? "" ; g.line = s.text("line", 600) ?? ""
+        true
+    }
+
+    fn draw(g: Self, mut p: kit.Picture) {
+        p.camera = kit.camera(kit.vec3(0.0, 1.6, 1.0), kit.vec3(0.0, 1.1, -2.0), 45.0)
+        p.add(kit.Thing { shape: .Cylinder, at: STANDS.plus(kit.vec3(0.0, 0.7, 0.0)), size: kit.vec3(0.5, 1.4, 0.4), color: kit.rgb(0xB9A98F), stuff: .Cloth })
+        p.add(kit.Thing { shape: .Ball, at: STANDS.plus(kit.vec3(0.0, 1.57, 0.0)), size: kit.vec3(0.24, 0.3, 0.25), color: kit.rgb(0xC79A7B) })
+
+        let _ = p.words.paragraph(.Top, 0.0, 5.0, 90.0, 3.6, WHITE, g.you)
+        let _ = p.words.paragraph(.Top, 0.0, 15.0, 90.0, 4.6, WHITE, if g.baker.waiting() { ". . ." } else { g.line.clone() })
+        if !g.baker.is_open() {
+            p.words.text(.Bottom, 0.0, 8.0, 4.5, WHITE, "E   Talk to the baker, ${mood(g)}")
+            p.words.tap(.Bottom, 0.0, 6.0, 90.0, 8.5, TALK, "Talk to the baker")
+            return
+        }
+        p.words.field(.Bottom, 0.0, 4.0, 90.0, 4.0, g.baker, "Ask the baker anything")
+        if !may_ask(g) || g.baker.typing() { return }          // on a phone the keyboard takes half of the picture
+        let y: f32 = if g.baker.hears() { 42.5 } else { 30.5 }
+        for q in questions() {
+            y -= 8.5
+            p.words.text(.Bottom, 0.0, y + 2.0, 4.5, WHITE, "${q.key}   ${q.said}")
+            p.words.tap(.Bottom, 0.0, y, 90.0, 8.5, q.action, q.said)
+        }
+    }
+}
+```
+
 ### A real voice
 
 Two kinds of files in `talk/`, beside `game/`. They never go into the game, its page or what `orc publish` makes.
@@ -1023,7 +1196,10 @@ Two kinds of files in `talk/`, beside `game/`. They never go into the game, its 
       "may": ["It costs two coins."],
       "never": ["cellar"],
       "mood": "Glad of the company."
-    }
+    },
+    "oven": {"express": "The oven is cold, because the cart with the wood never came."},
+    "bye": {"express": "A short good night, and that there is a step to mind."},
+    "talk": {"free": true, "may": ["The shop is hers, and was her mother's before."]}
   },
   "remembers": {"paid": "The player paid twice for the bread."}
 }
@@ -1419,6 +1595,7 @@ p.wreck(g.w)
 - **What holds:** `.Floor` nothing, and the thing stands on its lowest point. `.Frame` the shards at the edge of a pane. `.Within(low, high)` all pieces that touch this box, in the thing's own space: a door's hinges.
 - **What stands can be hit as well,** by a falling rock as by a hammer. A thing with `.Floor` that stands on another one falls when that breaks. On a `w.block` it stays.
 - What comes loose together falls as one body and may break again where it lands. `news` has `.Mark`, `.Crack`, `.Chip`, `.Break` and `.Land` of the last step, with `stuff`, `at`, `much` (0 to 1) and `kg`: for sound and dust.
+- **Broken glass that shines:** `w.bends_view = 0.15` and `fn refracts() -> bool { true }` in `impl kit.Game`. Loose shards then tint and slightly bend what is seen through them, and the sun flashes in them as they turn. More than 0.3 tears apart what stands behind a shard. All of them use one copy of the picture, so a nearer shard hides one behind it.
 - **Saves:** `g.w.save(mut s, "wreck")` in `save`, `g.w.load(s, "wreck")` in `load`, after `start` has put the things up. What lay lies there again, what flew flies on. A thing is known again by its cut and its place, so new things and another order do no harm; one that was moved stands whole, and `w.missing` counts it. One that was cut anew with `orc crack` since is open where it was open, and what had fallen lies about where it lay, in the new pieces: its rules file keeps the earlier cuts for that, so leave it there when you cut anew. `load` is false only when the save itself is damaged. Whole things cost nothing, a broken one some 2 KB of the 200 that a save may have.
 - **Only what is closed can break.** `--close` shuts flat holes, such as an open bottom; `--thick 0.005` gives a sheet a back. A file of many solids is cut one by one, and those that touch hold together there.
 - At most 60 pieces a thing, and none ever gets smaller than it was prepared. Crumbs and dust are yours, from `news`. A thing is of one stuff: a door with iron bands is a door and bands.
@@ -1643,7 +1820,7 @@ A game fills `kit.Picture` and never paints. What it gets without asking: sunlig
 - Glass (`BLEND`) is painted with other panes, ordered by the middle of the pose. Use it for visors and lenses. Figures also show holes with `MASK`. Both sides of every triangle are drawn, and `doubleSided` turns the normal towards the side you see.
 - For a blow from the front, call `a.jolt("chest", kit.RIGHT, 0.35, 14)` before `step`. The chest and its children lean back. A negative angle about `kit.RIGHT` bows them forward. A positive angle about `kit.AHEAD` tips them to the actor's right. The hit peaks on that step and fades over the next 14. Use up to 16 joints, ±1.4 radians and 1 to 180 steps. Another hit on a joint replaces its turn. A seventeenth joint waits for a new hit after one of the first 16 has settled.
 - In `draw`, `p.sign_on(a, "hand.R", kit.Sign { at: kit.UP.times(0.08), text: "12" })` puts the sign on the hand, with the axes of `held`. Joint signs wholly outside the picture do not count towards the limit. It faces the actor. To face out, set `turn: kit.turn_about(kit.UP, std.f32.PI)` on the sign.
-- **What a figure loses:** `sever` takes everything off that hangs on a joint and lets it fall into a `kit.heap`. To draw what fell with `p.limb`, say `fn severs() -> bool { true }` in `impl kit.Game`. Any file with a skeleton will do. Where it was joined the skin closes to a point.
+- **What a figure loses:** `sever` takes everything off that hangs on a joint and lets it fall into a `kit.heap`. A game in which limbs can come off says so once: `fn severs() -> bool { true }`. Later versions will rely on it. The line stands in `impl kit.Game`, and without it `p.limb` draws nothing. Any file with a skeleton will do. Where it was joined the skin closes to a point.
 
   ```blood
   // in the struct `h: kit.Heap`, `arms: Vec<kit.LostLimb>`. In `step`, when the blow strikes:
@@ -1657,7 +1834,7 @@ A game fills `kit.Picture` and never paints. What it gets without asking: sunlig
   for arm in g.arms { p.limb(arm, g.h) }
   ```
 
-  It is `.None` when that joint was lost before. The limb begins where the figure had it, in the pose of that step, and comes to lie along its box. Walls and steps that it should meet go into the heap with `h.add`. What the lost hand held isn't drawn any more: let it fall yourself. The figure goes on as before, so give it another walk, and ask `a.has_lost("shoulder.R")` before a blow with that arm. `a.lose("hand.R")` takes a part away with nothing that falls, and `a.regrow("hand.R")` brings it back: these two need no word. The kit doesn't know what hangs on what. A hand that went with its arm can be taken off once more, and then a box falls that nobody sees, so ask `a.has_lost("shoulder.R")` first. Somebody carried with `p.actor_on` has their true place only in the picture: their arm falls from where the actor itself stands.
+  It is `.None` when that joint was lost before. The limb begins where the figure had it, in the pose of that step, and comes to lie along its box. Walls and steps that it should meet go into the heap with `h.add`. What the lost hand held isn't drawn any more: let it fall yourself. The figure goes on as before, so give it another walk, and ask `a.has_lost("shoulder.R")` before a blow with that arm. `a.lose("hand.R")` takes a part away with nothing that falls, and `a.regrow("hand.R")` brings it back. The kit doesn't know what hangs on what. A hand that went with its arm can be taken off once more, and then a box falls that nobody sees, so ask `a.has_lost("shoulder.R")` first. Somebody carried with `p.actor_on` has their true place only in the picture: their arm falls from where the actor itself stands.
 - `a.hide("Hat")` hides every part using that material. `a.hide_camera("Head")` keeps its shadow. `a.show_part("Head")` restores it. `a.tint_part("Coat", kit.rgb(0xff8040))` multiplies the figure's colour on that material until `a.clear_tint("Coat")`. Each list holds 16 names. When full, it ignores new names until you clear one. `a.opacity = 0.25` draws a translucent cloak with the glass. Like glass, a translucent figure stays out of live monitors, wall mirrors and wet floor reflections, even at `opacity = 0.99`. Inner and back faces show through it. The shadow stays solid until the figure disappears at 0.001. Set `a.casts = false` to drop it sooner. What the figure holds stays visible. Hiding a material also turns off its light. Tinting it colours the light it gives. Hidden parts do not count towards the triangles in `orc see --inspect`.
 - A figure gives off less light as its opacity falls. Set `a.lights = false` to keep the figure glowing without lighting its surroundings.
 - `color` tints the whole figure, `glow` is for its glowing parts as in a model, and what glows lights what is near it.
@@ -1736,7 +1913,8 @@ p.add(kit.Thing { .., stuff: .Brick, wear: .Some(kit.worn(0.9)) })     // one th
 - `.Plaster` is a wall of plaster in the thing's `color`. New it is smooth; old it comes off in plates with a thickness and shows the brick behind.
 - Things of the same size and `seed` have the same spots: give each stone and each board of a row its own `seed`.
 - Plain stone and old stone look different: plain `.Stone` has large dark cracks, and old stone is rough and has none of them, from the smallest age on. So where both stand side by side give the plain one a small age too, such as `wear: .Some(kit.worn(0.2))`, and let a wall that grows old slowly begin there and not at 0.
-- What it costs: on the low and the medium level what boxes show is drawn once and kept on the card, 32 MB at most (16 on the low level), so build rooms of boxes there. The first picture is finished behind the loading page, so loading takes longer: on the card named below it came after 0.87 seconds instead of 0.70 on medium, after 0.79 instead of 0.70 on low, and no later on high. Those were games opened before; a first visit takes longer. Later it comes in small portions: after a quick turn, when a new place comes into view, or when one steps straight back from a wall, it can be a little soft for a moment, and what turns old in the middle of the game does so in about a second. Where another scene begins, such as a saved game loaded from a menu, everything old stands there old from the first picture on, and that one picture takes longer. A scene begins where most things are others than in the picture before and the camera has jumped by more than a metre. Without such a jump, what is old right after a picture without anything old in it, such as an old room behind the door of a new one, stands there new for a moment and then ages: so let the camera of a menu stand somewhere else than the player. On the low level 16 MB are too little for a whole room in view: its walls stay clearly soft. Measured on a Radeon 610M, a small card built into a desktop's processor, at 1920x1080, on a walk through an old room beside the same walk with everything new: on medium about 1.1 ms more for a picture in the middle and 2.8 ms in the worst of 2,400, on low about the same in the middle and 2.0 ms more in the worst of 1,200. Everything that isn't a box, and all of it on the high level, is worked out in each picture: on high the same walk took 31 ms more for a picture, 77 instead of 46, and the first one 173 ms more, so a card like that should stay on medium. The patterns for it take 39 MB there. The processor works out what touches what, and does all of it again in each picture in which a box moves: among 500 old boxes that is nothing one would notice, among 2,000 it took a desktop's processor about 2.5 ms more than without wear. What is neither old nor a box, a cylinder or a plane moves for nothing.
+- What it costs: on the low and the medium level what boxes show is drawn once and kept on the card, 32 MB at most (16 on the low level), so build rooms of boxes there. The first picture is finished behind the loading page, so loading takes longer: on the card named below it came after 0.87 seconds instead of 0.70 on medium, after 0.79 instead of 0.70 on low, and no later on high. Those were games opened before; a first visit takes longer. Later it comes in small portions: after a quick turn, when a new place comes into view, or when one steps straight back from a wall, it can be a little soft for a moment, and what turns old in the middle of the game does so in about a second. Where another scene begins, such as a saved game loaded from a menu, everything old stands there old from the first picture on, and that one picture takes longer. A scene begins where most things are others than in the picture before and the camera has jumped by more than a metre. Without such a jump, what is old right after a picture without anything old in it, such as an old room behind the door of a new one, stands there new for a moment and then ages: so let the camera of a menu stand somewhere else than the player. On the low level 16 MB are too little for a whole room in view: its walls stay clearly soft, unless the game says `wears_sharp` (next point). Measured on a Radeon 610M, a small card built into a desktop's processor, at 1920x1080, on a walk through an old room beside the same walk with everything new: on medium about 1.1 ms more for a picture in the middle and 2.8 ms in the worst of 2,400, on low about the same in the middle and 3.3 ms more in the worst of 2,400. Everything that isn't a box, and all of it on the high level, is worked out in each picture: on high the same walk took 31 ms more for a picture, 77 instead of 46, and the first one 173 ms more, so a card like that should stay on medium. The patterns for it take 39 MB there. The processor works out what touches what, and does all of it again in each picture in which a box moves: among 500 old boxes that is nothing one would notice, among 2,000 it took a desktop's processor about 2.5 ms more than without wear. What is neither old nor a box, a cylinder or a plane moves for nothing.
+- Sharper on the low level: `fn wears_sharp() -> bool { true }` beside `wears` gives old surfaces 24 MB on the card there in place of 16. Bricks, tiles and torn plaster are then there in a whole room where they are a blur otherwise, only a little softer than on medium, and after a quick turn what is in view gets sharp before what is behind. Smooth movement pays for it: on the walk and the card of the point above, 45 of 100 pictures then took longer than a sixtieth of a second, 12 without it, and 5 with everything new; in the middle a picture took 1.1 ms more. So say it only where a slow card has time left, such as in a game with few things in view or one in which little moves. The room on the card is taken at the start: with nothing old yet the first picture came after 0.73 seconds instead of 0.38, and in return the change from a menu into an old room took 0.04 seconds instead of 0.3. If the card hasn't got that room, the page begins anew by itself with the usual 16 MB, before anybody plays, so a page that was given medium can begin up to three times. No real phone has been tried with it yet. Medium and high stay as they are.
 - What moves keeps its spots. What changes its size is plain until it has stayed the same for ten pictures, and on the low and the medium level so is what rolls or tumbles without being a box. What is old and harmed (`harm`) shows only the harm.
 - Not yet: glass, cutouts, figures, crowds, and models with pictures of their own stay as they are. Balls, cylinders, models and own shapes get all but the broken outline. The finest looks, such as brush strokes and the lip of each flake, are left to the high level.
 

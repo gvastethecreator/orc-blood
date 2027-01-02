@@ -652,8 +652,9 @@ export class Game {
   }
   // The shapes of models and decoded pictures wait among the commands for the next picture. Many large ones would outgrow the memory
   // a game can have, so whoever has a card (`flush`) takes them on the way, and whoever has none and looks at no picture lets them go (`drops`).
-  handOver() {
-    if (!(this.flush || this.drops) || this.waits() < WAITING) return;
+  // With a `least` of 1 they go whenever there are any.
+  handOver(least = WAITING) {
+    if (!(this.flush || this.drops) || this.waits() < least) return;
     const stream = this.drops ? null : this.taken();
     this.clear();
     if (stream) this.flush(stream);

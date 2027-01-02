@@ -70,7 +70,7 @@ pub struct Thing {
     pub rough: f32 = 0.6
     /// 1 for bare metal, 0 for everything else.
     pub metal: f32 = 0.0
-    /// From 0 (the ordinary finish) to 1. Above 0 the shape becomes glass that bends the view.
+    /// From 0 (the ordinary finish) to 1. Above 0 the shape becomes glass that bends the view. With `glow: 1.0` the sun flashes in it.
     pub refract: f32 = 0.0
     /// What it is made of. A model says that by the names of its materials.
     pub stuff: Stuff = Stuff.Plain

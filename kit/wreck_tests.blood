@@ -123,6 +123,102 @@ test "a hard blow in the middle of a door knocks a hole into it, and the door st
     // the corners on both sides still hang on it
     for q in [0u32, 5, 18, 23] { assert !w.heap.moves(w.things[t].shards[q].part) }
 }
+test "a board knocked out of a door goes out behind it: never towards whoever struck it, never sideways through the others, and none sticks between them" {
+    let loose: u32 = 0
+    for k in 0..64u32 {
+        let w = wreck(100)
+        w.heap.lay_floor(.Some(0.0))
+        // nine long boards, each in two
+        let boards = lump(.Wood, (9, 2, 1), vec3(0.9, 2.0, 0.044), 600.0, nobody)
+        let t = put(mut w, boards, Vec3 {}, Turn {}, if k < 48 { .Within(vec3(-0.46, 0.0, -1.0), vec3(-0.44, 2.0, 1.0)) } else { .Within(vec3(-0.46, 1.96, -1.0), vec3(0.46, 2.0, 1.0)) })
+        w.throws = (k * 17).to_u64()
+        let _ = w.strike(vec3([-0.15f32, 0.05, 0.20, 0.35][(k % 4).to_u64()], [0.7f32, 0.9, 1.12, 1.35][(k / 4 % 4).to_u64()], 0.022), HERE, 60.0)
+        let out = [s.part for s in w.things[t].shards if w.heap.moves(s.part)]
+        loose += out.len().to_u32()
+        let was: Vec<Vec3> = [w.heap.parts[p].mid for p in out]
+        for _ in 0..180u32 {
+            w.step()
+            for n in 0..out.len() {
+                if !w.heap.knows(out[n]) { continue }
+                let mid = w.heap.parts[out[n]].mid
+                // the blow goes towards -z. One that topples with its foot on the floor may slip forward a little with it
+                if w.heap.lowest(out[n]) > 0.05 { assert mid.z < 0.08 }
+                if mid.z.abs() < 0.03 { assert (mid.x - was[n].x).abs() < 0.08 }
+            }
+        }
+        // after three seconds none hangs in the leaf with nothing under it: it lies on the floor, or stands on the end of a board that still holds
+        for p in out {
+            if !w.heap.knows(p) || w.heap.parts[p].mid.z.abs() > 0.03 || w.heap.lowest(p) < 0.05 { continue }
+            let under = false
+            for s in w.things[t].shards { let q = w.heap.parts[s.part] ; if s.part != p && (q.mid.x - w.heap.parts[p].mid.x).abs() < 0.1 && (q.mid.y + q.half.y - w.heap.lowest(p)).abs() < 0.03 { under = true } }
+            assert under
+        }
+    }
+    assert loose >= 64
+}
+test "a board that comes loose without a blow through its leaf goes out to the side to which it moves already" {
+    let face = vec3(0.0, 0.0, 1.0)
+    let (down, slow) = (vec3(0.0, -1.0, 0.0), vec3(0.3, -1.0, -0.05))
+    assert out_of_leaf(face, down, slow).z < 0.0 && out_of_leaf(face, down, slow.times(-1.0)).z > 0.0
+    // a blow through it decides, whichever way the board moves
+    assert out_of_leaf(face, HERE, slow.times(-1.0)).z < 0.0
+}
+test "what is struck off a door that lies on the floor goes as anything does, and not out of the leaf that once stood" {
+    let broke: u32 = 0
+    for k in 0..12u32 {
+        let w = wreck(100)
+        w.heap.lay_floor(.Some(0.0))
+        let t = put(mut w, lump(.Wood, (9, 2, 1), vec3(0.9, 2.0, 0.044), 600.0, nobody), Vec3 {}, Turn {}, .Within(vec3(-0.46, 0.0, -1.0), vec3(-0.44, 2.0, 1.0)))
+        w.throws = (k * 17).to_u64()
+        for y in [0.5f32, 1.5] { let _ = w.strike(vec3(-0.35, y, 0.022), HERE, 90.0) }
+        for _ in 0..400u32 { w.step() }
+        // the heaviest that lies there, from above
+        let (most, at, top) = (0.0f32, 0u32, Vec3 {})
+        for b in 1..w.heap.bodies.len() { if w.heap.bodies[b].on && w.heap.bodies[b].mass > most { most = w.heap.bodies[b].mass ; at = b.to_u32() } }
+        if most < 6.0 || w.heap.bodies[at.to_u64()].at.y > 0.2 { continue }
+        for s in w.things[t].shards { let p = w.heap.parts[s.part] ; if p.body == at && p.mid.y > top.y { top = p.mid } }
+        let was = [w.heap.parts[s.part].body for s in w.things[t].shards]
+        let _ = w.strike(top, vec3(0.0, -1.0, 0.0), 120.0)
+        for q in 0..was.len() {
+            let body = w.heap.parts[w.things[t].shards[q].part].body
+            if was[q] != at || body == at || body == HEAP_WORLD { continue }
+            broke += 1
+            // out of the old leaf it would go straight along z
+            assert w.heap.speed_at(body, w.heap.bodies[body.to_u64()].at).x.abs() > 0.00001
+        }
+    }
+    assert broke >= 4
+}
+test "wood without a grain is no leaf: everything carries what breaks off it" {
+    let w = wreck(100)
+    let b = lump(.Wood, (9, 2, 1), vec3(0.9, 2.0, 0.044), 600.0, nobody)
+    b.grain = Vec3 {}
+    let t = put(mut w, move b, Vec3 {}, Turn {}, .Within(vec3(-0.46, 0.0, -1.0), vec3(-0.44, 2.0, 1.0)))
+    let _ = w.strike(vec3(0.05, 1.35, 0.022), HERE, 60.0)
+    assert !w.things[t].shards.is_empty()
+    for s in w.things[t].shards { assert w.heap.parts[s.part].leaf is .None }
+}
+test "the upper end of a thick post that is struck off never sinks into its own stump" {
+    let off: u32 = 0
+    for k in 0..16u32 {
+        let w = wreck(100)
+        w.heap.lay_floor(.Some(0.0))
+        let t = put(mut w, lump(.Wood, (2, 8, 2), vec3(0.16, 2.0, 0.16), 600.0, nobody), Vec3 {}, Turn {}, .Within(vec3(-0.1, 0.0, -0.1), vec3(0.1, 0.1, 0.1)))
+        w.throws = (k * 17).to_u64()
+        let _ = w.strike(vec3(0.0, 0.7 + 0.15 * (k % 4).to_f32(), 0.08), HERE, 400.0)
+        for h in w.things[t].shards { if w.heap.moves(h.part) { off += 1 } }
+        for _ in 0..180u32 {
+            w.step()
+            for a in w.things[t].shards { for b in w.things[t].shards {
+                if !w.heap.moves(a.part) || w.heap.moves(b.part) || a.gone || b.gone { continue }
+                // the pieces are 8 cm wide and 25 cm high: so near, one is inside the other
+                let d = w.heap.parts[a.part].mid.minus(w.heap.parts[b.part].mid)
+                assert d.x.abs() > 0.05 || d.z.abs() > 0.05 || d.y.abs() > 0.15
+            } }
+        }
+    }
+    assert off >= 16
+}
 test "a tap on glass only cracks it; harder, and the frame keeps what it holds, but not all of it for ever" {
     let w = wreck(100)
     let t = put(mut w, window(), Vec3 {}, Turn {}, .Frame)
@@ -130,6 +226,8 @@ test "a tap on glass only cracks it; harder, and the frame keeps what it holds, 
     assert w.heap.loose == 0 && hurt_in(w, t) > 0.0
     let _ = w.strike(vec3(-0.48, 0.6, 0.0), HERE, 18.0)
     let hangs: fn(Wreck) -> u32 = { (w: Wreck) -> u32 => let n: u32 = 0 ; for s in w.things[0].shards { if !s.gone && !w.heap.moves(s.part) { n += 1 } } ; n }
+    // the long shards have come away by then, and nothing has slipped yet
+    for _ in 0..31u32 { w.step() }
     let first = hangs(w)
     assert first >= 4 && w.heap.loose >= 4
     for _ in 0..130u32 { w.step() }
@@ -145,6 +243,9 @@ test "what the frame can't hold slips first, seen and heard, and then falls, one
     let many = w.things[t].drops.len()
     assert many > 1
     let hung = [w.heap.parts[s.part].mid for s in w.things[t].shards]
+    // the long ones that only hang on for a moment don't slip first
+    let long = [false for _ in w.things[t].shards]
+    for (q, _) in w.things[t].late { long[q] = true }
     let heard: u32 = 0
     for _ in 0..240u32 {
         let before = [w.heap.moves(s.part) for s in w.things[t].shards]
@@ -153,7 +254,7 @@ test "what the frame can't hold slips first, seen and heard, and then falls, one
         let fell: u32 = 0
         for q in 0..before.len() {
             let part = w.things[t].shards[q].part
-            if w.things[t].shards[q].gone || before[q] || !w.heap.moves(part) { continue }
+            if w.things[t].shards[q].gone || before[q] || !w.heap.moves(part) || long[q] { continue }
             fell += 1
             // it had slipped, and now it tips
             assert hung[q].minus(w.heap.parts[part].mid).length() > 0.008
@@ -240,13 +341,45 @@ test "a loose shard of glass takes the lines along its broken sides with it" {
     }
     assert lines >= 8
 }
-test "a shard that gets loose tips out of the pane at once" {
+test "a shard tips out of the pane as soon as it gets loose, and a pane never sinks as one sheet" {
     let w = wreck(100)
     let t = put(mut w, window(), Vec3 {}, Turn {}, .Frame)
     let _ = w.strike(vec3(-0.48, 0.6, 0.0), HERE, 18.0)
-    let loose: u32 = 0
-    for s in w.things[t].shards { if !s.gone && w.heap.moves(s.part) { loose += 1 ; assert w.heap.spin(w.heap.parts[s.part].body).length() > 0.8 } }
-    assert loose >= 4
+    let (loose, moments): (u32, u32) = (0, 0)
+    let was = [false for _ in w.things[t].shards]
+    // a neighbour may touch it just then, so each has four steps to begin to turn
+    let still = [0u32 for _ in w.things[t].shards]
+    for step in 0..32u32 {
+        let fresh: u32 = 0
+        for q in 0..was.len() {
+            let s = w.things[t].shards[q]
+            if s.gone || !w.heap.moves(s.part) { continue }
+            if still[q] < 99 { still[q] = if w.heap.spin(w.heap.parts[s.part].body).length() > 0.8 { 99 } else { still[q] + 1 } ; assert still[q] == 99 || still[q] < 4 }
+            if was[q] { continue }
+            was[q] = true
+            fresh += 1
+        }
+        if fresh > 0 { moments += 1 }
+        // after the blow itself never many at once, to the last one
+        assert step == 0 || fresh <= 2
+        loose += fresh
+        w.step()
+    }
+    assert loose >= 12 && moments >= 10
+}
+test "a save made while long shards still hang there lets them fall after loading as well" {
+    let w = wreck(200)
+    let t = put(mut w, window(), Vec3 {}, Turn {}, .Frame)
+    let _ = w.strike(vec3(-0.48, 0.6, 0.0), HERE, 18.0)
+    for _ in 0..3u32 { w.step() }
+    assert w.things[t].late.len() >= 3
+    let waits = [q for (q, _) in w.things[t].late]
+    let v = wreck(200)
+    let _ = put(mut v, window(), Vec3 {}, Turn {}, .Frame)
+    let .Some(s) = read_save(std.bytes.of_str(saved(w)), 1) else { assert false ; return }
+    assert v.load(s, "wreck") && v.things[t].late.len() == waits.len() && saved(v) == saved(w)
+    for _ in 0..32u32 { v.step() }
+    for q in waits { assert v.things[t].shards[q].gone || v.heap.moves(v.things[t].shards[q].part) }
 }
 test "all rests in the end, nothing under the floor, and few things are told in a step" {
     let w = wreck(200)
@@ -918,4 +1051,99 @@ test "a hold is lent to nothing that stands on the floor" {
     let _ = put(mut v, window(), Vec3 {}, Turn {}, .Floor)
     let .Some(s) = read_save(std.bytes.of_str(saved(w)), 1) else { assert false ; return }
     if v.load(s, "wreck") { assert v.things[0].lent.is_empty() }
+}
+test "a save right after several hard blows on one pane is taken, and each shard waits in it once" {
+    for blows in [2u32, 4, 8] {
+        let w = wreck(200)
+        let t = put(mut w, window(), Vec3 {}, Turn {}, .Frame)
+        for k in 0..blows { let _ = w.strike(vec3(-0.45 + 0.12 * k.to_f32(), 0.3 + 0.1 * k.to_f32(), 0.0), HERE, 100.0) }
+        let times = [0u32 for _ in w.things[t].shards]
+        for (q, _) in w.things[t].late { times[q] += 1 }
+        for (q, _) in w.things[t].drops { times[q] += 1 }
+        for n in times { assert n <= 1 }
+        let .Some(s) = read_save(std.bytes.of_str(saved(w)), 1) else { assert false ; return }
+        let v = wreck(200)
+        let _ = put(mut v, window(), Vec3 {}, Turn {}, .Frame)
+        assert v.load(s, "wreck") && v.missing == 0 && saved(v) == saved(w)
+    }
+}
+test "a pane that was cut anew is open where a long shard still hung for a moment" {
+    let w = wreck(200)
+    let t = put(mut w, window(), Vec3 {}, Turn {}, .Frame)
+    let _ = w.strike(vec3(-0.48, 0.6, 0.0), HERE, 18.0)
+    for _ in 0..3u32 { w.step() }
+    let hung = [w.heap.parts[w.things[t].shards[q].part].mid for (q, _) in w.things[t].late]
+    assert hung.len() >= 3
+    let .Some(s) = read_save(std.bytes.of_str(saved(w)), 1) else { assert false ; return }
+    let (p, j, r) = rows_of(window())
+    let v = wreck(200)
+    let fresh = lump(.Glass, (5, 7, 1), vec3(1.0, 1.2, 0.005), 2500.0, { (p: Vec3) -> bool => p.x.abs() > 0.4 || p.y < 0.15 || p.y > 1.05 })
+    let n = put(mut v, fresh.before(p, j, r), Vec3 {}, Turn {}, .Frame)
+    assert v.load(s, "wreck") && v.missing == 0 && !v.whole(n)
+    for at in hung {
+        for q in v.things[n].shards {
+            let p = v.heap.parts[q.part]
+            // no piece that still stands covers the middle of one that hung there
+            if !q.gone && !v.heap.moves(q.part) { assert (p.mid.x - at.x).abs() > p.half.x || (p.mid.y - at.y).abs() > p.half.y }
+        }
+    }
+}
+test "what comes loose out of a pane falls past what still hangs there, and is down in well under a second" {
+    let w = wreck(200)
+    let _ = w.block(vec3(0.0, -0.05, 0.0), vec3(2.0, 0.1, 2.0))
+    let t = put(mut w, window(), Vec3 {}, Turn {}, .Frame)
+    let _ = w.strike(vec3(0.0, 0.6, 0.0), HERE, 20.0)
+    let many = w.things[t].shards.len()
+    let loose: Vec<u32> = Vec.filled(many, 999)
+    for step in 0..60u32 {
+        w.step()
+        for q in 0..many {
+            let s = w.things[t].shards[q]
+            if s.gone || !w.heap.moves(s.part) { continue }
+            if loose[q] == 999 { loose[q] = step }
+            // from the top of 1.2 m a stone takes half a second; a shard turns, too, and may touch another loose one on its way
+            if step >= loose[q] + 42 { assert w.heap.parts[s.part].mid.y < 0.5 }
+        }
+    }
+    let down: u32 = 0
+    for n in loose { if n != 999 { down += 1 } }
+    assert down >= 12
+}
+test "only loose shards of glass bend the view, only when asked, and they light nothing" {
+    let w = wreck(100)
+    let _ = put(mut w, window(), Vec3 {}, Turn {}, .Frame)
+    let _ = w.strike(vec3(-0.48, 0.6, 0.0), HERE, 18.0)
+    for _ in 0..10u32 { w.step() }
+    let plain = Picture.new()
+    plain.wreck(w)
+    assert !(plain.things.any { t => t.refract > 0.0 || t.glow > 0.0 })
+    w.bends_view = 0.5
+    let p = Picture.new()
+    p.wreck(w)
+    let bent: u32 = 0
+    for t in p.things { if t.refract > 0.0 { bent += 1 ; assert !t.lights && !t.casts } }
+    assert bent > 0 && bent <= w.heap.loose
+    assert p.things.len() == plain.things.len()
+    // at rest the sun doesn't flash in them any more
+    for _ in 0..600u32 { w.step() }
+    let after = Picture.new()
+    after.wreck(w)
+    assert !(after.things.any { t => t.refract > 0.0 && t.glow > 0.2 })
+}
+test "a blow from above opens a heavy rock, and its halves tip and lie where they were instead of rolling away" {
+    let w = wreck(200)
+    w.heap.lay_floor(.Some(0.0))
+    let _ = put(mut w, lump(.Stone, (4, 3, 4), vec3(0.6, 0.45, 0.6), 2600.0, { (_: Vec3) -> bool => false }), vec3(0.0, 0.0, 0.0), Turn {}, .Floor)
+    let _ = w.strike(vec3(0.05, 0.44, 0.0), vec3(0.0, -1.0, 0.0), 70.0)
+    let all: f32 = 0.0
+    for b in 1..w.heap.bodies.len() { if w.heap.bodies[b].on { all += w.heap.bodies[b].mass } }
+    let big: Vec<(u32, Vec3)> = []
+    for b in 1..w.heap.bodies.len() { if w.heap.bodies[b].on && w.heap.bodies[b].mass > all * 0.3 { big.push((b.to_u32(), w.heap.bodies[b].at)) } }
+    assert !big.is_empty()
+    for _ in 0..120u32 { w.step() }
+    for (b, was) in big {
+        if !w.heap.lives(b) { continue }
+        assert w.heap.bodies[b].at.minus(was).level().length() < 0.35
+        assert w.heap.spin(b).length() < 0.3
+    }
 }

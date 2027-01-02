@@ -1,0 +1,168 @@
+namespace kit
+
+/// Everybody walks to their place at 5 m/s at most. Who goes strikes within 1.2 m, and that ends the turn. Gives how often each has struck.
+fn hunt(mut s: Surround, middle: Vec3, mut at: Vec<Vec3>, steps: u32) -> Vec<u32> {
+    let struck: Vec<u32> = Vec.filled(at.len(), 0u32)
+    for _ in 0..steps {
+        s.step(middle, at.clone(), [])
+        for k in 0..at.len() {
+            let to = s.place(k).minus(at[k]).level()
+            at[k] = at[k].plus(to.at_most(5.0 * STEP))
+            if s.goes(k) && to.length() < 1.2 { struck[k] += 1 ; s.done(k) }
+        }
+    }
+    struck
+}
+fn round_about(many: u32, far: f32) -> Vec<Vec3> { [way_of(k.to_f32() * 2.4, 0.0).times(far + 0.1 * k.to_f32()) for k in 0..many] }
+fn going(s: Surround, many: u64) -> u32 { let n: u32 = 0 ; for k in 0..many { if s.goes(k) { n += 1 } } ; n }
+
+test "surround: never more than so many go at once, and the next one only after the pause" {
+    for most in [1u32, 2, 3] {
+        let (s, at) = (surround(most), round_about(7, 4.0))
+        let (top, last_end, was): (u32, u32, u32) = (0, 1000000, 0)
+        for t in 0..1200u32 {
+            s.step(Vec3 {}, at.clone(), [])
+            let now = going(s, 7)
+            assert now <= most
+            top = std.num.max(top, now)
+            if most == 1 && now == 1 && was == 0 && last_end < t { assert t - last_end >= 40 }
+            was = now
+            if t % 90 == 89 { for k in 0..7u64 { if s.goes(k) { s.done(k) ; was = 0 ; last_end = t ; break } } }
+        }
+        assert top == most
+    }
+}
+
+test "surround: the nearest goes first, everybody gets their turn, and nobody twice while others wait" {
+    let s = surround(1)
+    s.step(Vec3 {}, [vec3(5.0, 0.0, 0.0), vec3(0.0, 0.0, 3.5), vec3(-6.0, 0.0, 0.0)], [])
+    assert s.goes(1) && !s.goes(0) && !s.goes(2) && s.turn_steps(1) == 1 && s.turn_steps(0) == 0
+    let (all, at) = (surround(1), round_about(6, 4.0))
+    let struck = hunt(mut all, Vec3 {}, mut at, 3600)
+    let (least, most) = (1000u32, 0u32)
+    for n in struck { least = std.num.min(least, n) ; most = std.num.max(most, n) }
+    assert least >= 4 && most <= least + 2
+}
+
+test "surround: in a large crowd nobody is left out, also when new ones keep coming" {
+    for (many, most) in [(13u32, 1u32), (20, 1), (20, 2), (30, 1)] {
+        let (all, at) = (surround(most), round_about(many, 4.0))
+        let struck = hunt(mut all, Vec3 {}, mut at, 18000)
+        let (least, top) = (1000u32, 0u32)
+        for n in struck { least = std.num.min(least, n) ; top = std.num.max(top, n) }
+        assert least >= 4 && top <= least * 2
+    }
+    // every second turn or so somebody new comes near, and the six from before still get theirs
+    let (s, at) = (surround(1), round_about(6, 4.0))
+    let had: Vec<u32> = Vec.filled(6, 0u32)
+    for _ in 0..24u32 {
+        let struck = hunt(mut s, Vec3 {}, mut at, 200)
+        for k in 0..6u64 { had[k] += struck[k] }
+        at.push(vec3(2.0, 0.0, 0.0))
+    }
+    for n in had { assert n >= 1 }
+}
+
+test "surround: who is not able, or too far off, gets no turn, and one that stops being able loses it" {
+    let (s, at) = (surround(1), [vec3(2.0, 0.0, 0.0), vec3(0.0, 0.0, 5.0), vec3(30.0, 0.0, 0.0)])
+    s.step(Vec3 {}, at, [false, true, true])
+    assert s.goes(1)
+    for _ in 0..50u32 { s.step(Vec3 {}, at, [false, false, true]) ; assert going(s, 3) == 0 }
+    s.step(Vec3 {}, at, [true, false, true])
+    assert s.goes(0)
+    // a list that is too short says no for the rest
+    let short = surround(3)
+    for _ in 0..100u32 { short.step(Vec3 {}, at, [true]) }
+    assert short.goes(0) && !short.goes(1)
+}
+
+test "surround: a turn that nobody ends is over by itself" {
+    let (s, at) = (surround(1), round_about(3, 4.0))
+    let had = [false, false, false]
+    for _ in 0..1100u32 { s.step(Vec3 {}, at.clone(), []) ; for k in 0..3u64 { if s.goes(k) { had[k] = true ; assert s.turn_steps(k) <= 300 } } }
+    assert had == [true, true, true]
+}
+
+test "surround: at rest they have room and nothing moves any more" {
+    for many in [1u32, 2, 5, 13, 30, 60] {
+        // all of them come from nearly the same side, as through a door
+        let at = [vec3(5.0 + 0.2 * (k % 7).to_f32(), 0.0, 0.3 * (k / 7).to_f32()) for k in 0..many]
+        let s = surround(0)
+        let _ = hunt(mut s, Vec3 {}, mut at, 1500)
+        for a in 0..at.len() { for b in a + 1..at.len() { assert at[a].far_from(at[b]) > 1.05 } }
+        let before = at.clone()
+        let _ = hunt(mut s, Vec3 {}, mut at, 120)
+        for k in 0..at.len() { assert at[k].far_from(before[k]) < 0.002 && near(at[k].length(), s.place(k).length()) }
+    }
+}
+
+test "surround: who stands well already stays there" {
+    let at: Vec<Vec3> = [vec3(3.0, 0.0, 0.0), vec3(-3.0, 0.0, 0.0), vec3(0.0, 0.0, 3.0)]
+    let (s, before) = (surround(0), at.clone())
+    let _ = hunt(mut s, Vec3 {}, mut at, 300)
+    for k in 0..3u64 { assert at[k].far_from(before[k]) < 0.01 }
+}
+
+test "surround: when the middle walks through the ring nobody runs round it, and the places never jump" {
+    let (s, at) = (surround(0), round_about(8, 3.0))
+    let _ = hunt(mut s, Vec3 {}, mut at, 400)
+    let (hero, was) = (Vec3 {}, [s.place(k) for k in 0..8u64])
+    for t in 0..600u32 {
+        if t < 200 { hero.x += 6.0 * STEP }
+        s.step(hero, at.clone(), [])
+        for k in 0..8u64 {
+            let place = s.place(k)
+            // what the middle goes, the slide along the ring, and a change to the next ring
+            assert place.far_from(was[k]) < 6.0 * STEP + 5.0 * 0.3 + 1.5
+            was[k] = place
+            at[k] = at[k].plus(place.minus(at[k]).at_most(7.0 * STEP))
+        }
+    }
+    for a in 0..8u64 { for b in a + 1..8 { assert at[a].far_from(at[b]) > 1.05 } }
+}
+
+test "surround: one that is gone leaves the others as they are, and frees its turn" {
+    let (s, at) = (surround(1), round_about(4, 4.0))
+    for _ in 0..30u32 { s.step(Vec3 {}, at.clone(), []) }
+    assert s.goes(0)
+    let (b, c) = (s.place(1), s.place(2))
+    s.leave(0)
+    assert going(s, 4) == 0 && s.place(0) == b && s.place(1) == c
+    s.leave(99)
+    let _ = at.remove(0)?
+    for _ in 0..39u32 { s.step(Vec3 {}, at.clone(), []) ; assert going(s, 3) == 0 }
+    for _ in 0..3u32 { s.step(Vec3 {}, at.clone(), []) }
+    assert going(s, 3) == 1
+}
+
+test "surround: odd numbers and nobody at all do no harm" {
+    let (none, endless) = (std.f32.NAN, std.f32.INFINITY)
+    let empty = surround(1)
+    empty.step(Vec3 {}, [], [])
+    assert !empty.goes(0) && empty.place(3) == (Vec3 {})
+    empty.done(0) ; empty.leave(0)
+    // all in one spot, and right on the middle
+    let pile = surround(1)
+    for _ in 0..600u32 { pile.step(Vec3 {}, Vec.filled(9, Vec3 {}), []) ; for k in 0..9u64 { assert pile.place(k).is_finite() } }
+    for bad in [none, endless, -endless, -4.0, 0.0, 1.0e30] {
+        let s = surround(2)
+        s.away = bad ; s.room = bad ; s.reach = bad
+        for t in 0..60u32 {
+            let middle = if t % 7 == 3 { vec3(none, 0.0, 0.0) } else { Vec3 {} }
+            s.step(middle, [vec3(4.0, 0.0, 0.0), vec3(none, 0.0, 1.0), vec3(endless, 0.0, 0.0), vec3(-3.0, 0.0, 1.0)], [])
+            for k in 0..4u64 { assert s.place(k).is_finite() }
+            assert !s.goes(1) && !s.goes(2)
+        }
+    }
+    // numbers that change while it runs
+    let (s, at) = (surround(2), round_about(6, 4.0))
+    for t in 0..400u32 { s.most = t % 3 ; s.away = 1.0 + (t % 50).to_f32() * 0.1 ; s.longest = t % 5 ; s.step(Vec3 {}, at.clone(), []) ; for k in 0..6u64 { assert s.place(k).is_finite() } }
+}
+
+test "surround: the same calls give the same to the bit" {
+    let (a, b) = (surround(2), surround(2))
+    let (x, y) = (round_about(15, 5.0), round_about(15, 5.0))
+    let _ = hunt(mut a, vec3(1.0, 0.0, 2.0), mut x, 700)
+    let _ = hunt(mut b, vec3(1.0, 0.0, 2.0), mut y, 700)
+    assert x == y
+}

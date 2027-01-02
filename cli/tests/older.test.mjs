@@ -170,7 +170,7 @@ for (const name of ['low', 'medium', 'high']) for (const [light, steps] of [['us
   } finally { await stage.close(); }
 });
 
-test('a chip that lacks what the figures need says so, and no page gets larger than such a chip takes', async () => {
+test('a chip that lacks what the figures need says so, no page gets larger than such a chip takes, and its pipelines are made side by side', async () => {
   const { game, bytes } = await every(), stage = await Stage.open(game, bytes, { width: 320, height: 180, level: 'low' });
   try {
     const page = await stage.browser.newPage({ viewport: { width: 320, height: 180 } });
@@ -191,9 +191,13 @@ test('a chip that lacks what the figures need says so, and no page gets larger t
     await maker.close();
     const wide = await stage.browser.newPage({ viewport: { width: 2000, height: 40 }, deviceScaleFactor: 2 });
     await wide.addInitScript(onlyOlder, null);
+    await wide.addInitScript(() => { const D = GPUDevice.prototype; window.made = { alone: 0, together: 0 }; for (const [how, name] of [['alone', 'createRenderPipeline'], ['together', 'createRenderPipelineAsync']]) { const own = D[name]; D[name] = function counted(d) { if (!performance.getEntriesByName('orc-first-picture').length) window.made[how] += 1; return own.call(this, d); }; } });
     await wide.goto(`${stage.address}/?level=low`);
-    await wide.waitForFunction(() => document.querySelector('canvas').width > 300 || !document.querySelector('#stop').hidden, null, { timeout: 60000 });
+    await wide.waitForFunction(() => performance.getEntriesByName('orc-first-picture').length || !document.querySelector('#stop').hidden, null, { timeout: 60000 });
     assert.deepEqual(await wide.evaluate(() => [document.querySelector('canvas').width, document.querySelector('#stop').hidden]), [2730, true]);
+    // One after the other they would keep whoever comes for the first time waiting for many seconds.
+    const { alone, together } = await wide.evaluate(() => window.made);
+    assert.ok(together > 50 && !alone, `before the first picture ${together} pipelines are made together and ${alone} alone`);
   } finally { await stage.close(); }
 });
 

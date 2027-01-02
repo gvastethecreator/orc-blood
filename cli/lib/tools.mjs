@@ -22,7 +22,7 @@ export const systemName = `${process.platform}-${process.arch}`;
 /** Where programs of this computer's user keep their data: on Windows not the part that goes along to other computers. */
 const DATA = process.env.XDG_DATA_HOME || (WINDOWS ? process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData/Local') : path.join(os.homedir(), '.local/share'));
 export const HOME = path.resolve(process.env.ORC_HOME || path.join(DATA, 'orc-blood'));
-export const SYSTEMS = 'Use Linux on x86-64, a Mac with Apple silicon, or Windows on x86-64.';
+export const SYSTEMS = `${systemName === 'darwin-x64' ? 'Blood has no build for Intel Macs yet. ' : ''}Use Linux on x86-64, a Mac with Apple silicon, or Windows on x86-64.`;
 export const ENGINE_SYSTEMS = 'Optional Firefox and WebKit browser-host checks are pinned for Linux on x86-64.';
 
 // To change a version, change its number and sums here (for Blood also in every workspace.blood), and run all tests
