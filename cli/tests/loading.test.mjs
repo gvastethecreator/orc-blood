@@ -347,9 +347,11 @@ impl kit.Game for Play {
     assert.deepEqual(asked, later.slice(0, 3));
     assert.ok(await go(() => sign.isVisible()), 'the second room has to wait');
     assert.equal(await sign.innerText(), 'Loading');
-    assert.match(await words(), /room 1 steps 60\b/);
+    // it notices with its first picture of that room, and no more than six steps lie between two pictures while files are on their way
+    const stood = await words();
+    assert.match(stood, /room 1 steps 6[0-5]\b/);
     await page.clock.runFor(1500);
-    assert.match(await words(), /room 1 steps 60\b/);
+    assert.equal(await words(), stood);
     assert.equal(held.length, 3);
     wait = false;
     await held[0].fulfill({ status: 503, body: '' });

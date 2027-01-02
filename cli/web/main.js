@@ -362,6 +362,7 @@ function sounds({ game, module, settings }, listen, here) {
 }
 
 const PAUSE = 1500;      // milliseconds between two pictures
+const MOST_STEPS = 6;    // in one turn of the page
 /** A quiet page over everything while the game's files come: its name, and a line for how many are there. */
 function curtain(name) {
   const page = document.createElement('div'), title = page.appendChild(document.createElement('div')), track = page.appendChild(document.createElement('div')), line = track.appendChild(document.createElement('div'));
@@ -651,6 +652,8 @@ function live(o, cover, again = false) {
     for (const f of sound.preloadFiles) coming.wanted.push(`assets/${f}`);
     for (const p of sound.preload()) { asked += 1; p.then(() => { coming.news = performance.now(); answered += 1; }); }
   }
+  /** Whether every file that was asked for is here and unpacked. */
+  const allHere = () => answered === asked && workers.every((w) => !w.busy);
   /** Sees to files and jobs. True when there was something new. */
   const background = () => {
     const before = asked;
@@ -669,7 +672,7 @@ function live(o, cover, again = false) {
   let last = null, owed = 0;
   // What waits at the card, and when the picture before was handed over.
   const ahead = new Ahead();
-  let drawnAt = null;
+  let drawnAt = null, unseen = 0;      // steps since that picture
   // Whoever names a level gets that one, fixed. Else the game may choose by how long its pictures really take.
   const tells = game.i.has('orc_took') && !Object.hasOwn(LEVELS, params.get('level') ?? '');
   let work = 0, waiting = false, paused = false, pauses = 0;
@@ -758,13 +761,15 @@ function live(o, cover, again = false) {
       settings.poll();
       if (settings.open) { requestAnimationFrame(frame); return; }
       // After a pause the game goes on where it was, it doesn't run after the clock.
-      owed = Math.min(owed + (last === null ? 0 : (now - last) / 1000 * STEPS), 6);
+      owed = Math.min(owed + (last === null ? 0 : (now - last) / 1000 * STEPS), MOST_STEPS);
       const between = last === null ? 0 : now - last;
       last = now;
       const still = stands(now, between);
       if (!still && !game.steps && owed >= 1) keeper?.enter();      // the first step and its picture
       const stepFrom = performance.now();
-      while (!still && owed >= 1) {
+      // Only by drawing does a game notice that it lacks a file and has to stand still. So while one is on its way it goes no further without a picture
+      // than it may in one turn.
+      while (!still && owed >= 1 && (unseen < MOST_STEPS || allHere())) {
         let held = settings.step();
         settings.actions.forEach((a, k) => { if (taps.has(`Tap${k}`) || a.keys.some((c) => keys.has(c) || clicked.has(c) || taps.has(c))) held |= 1 << k; });
         const bound = mouse === 'look' ? { look: [look[0] + settings.look[0], look[1] + settings.look[1]], point: [0, 0] } : { look: [0, 0], point: mouse === 'point' ? [...point] : [0, 0] };
@@ -780,6 +785,7 @@ function live(o, cover, again = false) {
         look.fill(0);
         wheel = 0;
         owed -= 1;
+        unseen += 1;
       }
       const stepMs = performance.now() - stepFrom;
       falls.played(game.steps);
@@ -797,6 +803,7 @@ function live(o, cover, again = false) {
       }
       const since = drawnAt === null ? between : now - drawnAt;
       drawnAt = now;
+      unseen = 0;
       const samplePanel = !!statsPanel && stats.due(now);
       // Sample waitingBytes right before draw() clears the stream, only at panel cadence so ordinary frames do zero extra WASM calls.
       const preDrawWaiting = samplePanel && !game.i.dead ? game.waits() : undefined;
@@ -829,7 +836,7 @@ function live(o, cover, again = false) {
       background();
       const why = game.problem();
       if (why) throw Error(why);
-      if (answered === asked && workers.every((w) => !w.busy)) return true;
+      if (allHere()) return true;
     }
     return false;
   };
